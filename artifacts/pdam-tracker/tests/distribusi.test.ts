@@ -1,0 +1,189 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  awalTampil,
+  daftarSpam,
+  diagnosa,
+  neraca,
+  pasokanBak,
+  produksiSumber,
+  statusBak,
+  statusSumber,
+  type Bak,
+  type DistribusiState,
+  type Pembacaan,
+  type Sumber,
+  type SumberInput,
+  type Valve,
+  type Zona,
+} from '../src/lib/distribusi.ts';
+
+const JAM = 3600000;
+const bak: Bak = { id: 1, nama: 'Bak A', spam: 'SPAM A', tinggi: 6, luasDasar: 100, batasBawah: 2, batasAtas: 5, satuanTekanan: 'bar', targetTahan: 6, lat: null, lng: null, isDemo: false };
+const sumber: Sumber = { id: 1, nama: 'Sumber A', jenis: 'mata_air', kapasitas: 20, ambangWaspada: 70, lat: null, lng: null, bakIds: [1], isDemo: false };
+const valve = (id: number, bakId = 1): Valve => ({ id, bakId, nama: 'Valve ' + id, putaranPenuh: 20, ambangWaspada: 50, isDemo: false });
+const zona: Zona[] = [
+  { kodeWilayah: 'W1', valveId: 1, isDemo: false },
+  { kodeWilayah: 'W2', valveId: 2, isDemo: false },
+];
+const debit = (id: number, t: number, q: number, sumberId = 1): SumberInput => ({
+  id, sumberId, waktu: new Date(t).toISOString(), debit: q, catatan: null, petugas: 'uji', isDemo: false, bisaEdit: false, edit: null,
+});
+const baca = (id: number, t: number, tinggi: number, bakId = 1): Pembacaan => ({
+  id, bakId, waktu: new Date(t).toISOString(), tinggi, tekanan: null, catatan: null, petugas: 'uji', isDemo: false, bisaEdit: false, edit: null,
+});
+const dekat = (a: number, b: number, pesan?: string) => assert.ok(Math.abs(a - b) < 1e-6, pesan ?? a + ' != ' + b);
+
+test('statusBak: batas kritis, rendah, normal, hampir penuh', () => {
+  assert.equal(statusBak(bak, 0.99).label, 'Kritis');
+  assert.equal(statusBak(bak, 1).label, 'Rendah');
+  assert.equal(statusBak(bak, 1.99).tingkat, 'waspada');
+  assert.equal(statusBak(bak, 2).label, 'Normal');
+  assert.equal(statusBak(bak, 5).label, 'Normal');
+  assert.equal(statusBak(bak, 5.01).label, 'Hampir penuh');
+});
+
+test('statusSumber: mati, turun, normal tepat di ambang', () => {
+  assert.deepEqual(statusSumber(sumber, 0), { label: 'Mati', tingkat: 'terganggu' });
+  assert.equal(statusSumber(sumber, 11).label, 'Turun');
+  assert.equal(statusSumber(sumber, 14).label, 'Normal');
+  assert.equal(statusSumber(sumber, 13.99).label, 'Turun');
+});
+
+test('neraca: laju, arah, dan jam sampai batas', () => {
+  assert.equal(neraca(bak, baca(2, 0, 3), null), null);
+  const turun = neraca(bak, baca(2, 2 * JAM, 3), baca(1, 0, 3.72))!;
+  dekat(turun.dv, -72);
+  dekat(turun.laju, -10);
+  assert.equal(turun.arah, 'turun');
+  dekat(turun.jamSampaiBatas!, 300 / 36);
+  const naik = neraca(bak, baca(2, 2 * JAM, 3.72), baca(1, 0, 3))!;
+  assert.equal(naik.arah, 'naik');
+  dekat(naik.jamSampaiBatas!, 228 / 36);
+  const stabil = neraca(bak, baca(2, 2 * JAM, 3), baca(1, 0, 3))!;
+  assert.equal(stabil.arah, 'stabil');
+  assert.equal(stabil.jamSampaiBatas, null);
+});
+
+test('diagnosa: valve normal, waspada, tertutup, belum diisi', () => {
+  const d = diagnosa(bak, 3, [valve(1), valve(2), valve(3), valve(4)], new Map([[1, 10], [2, 5], [3, 0], [4, null]]), zona);
+  assert.equal(d.bakStatus?.label, 'Normal');
+  assert.deepEqual(d.valves.map((v) => v.tingkat), ['normal', 'waspada', 'terganggu', 'normal']);
+  assert.deepEqual(d.valves.map((v) => v.bukaanPct), [50, 25, 0, null]);
+  assert.equal(d.valves[3].alasan, 'Putaran valve belum diisi');
+  assert.equal(d.perWilayah.get('W1'), 'normal');
+  assert.equal(d.perWilayah.get('W2'), 'waspada');
+});
+
+test('diagnosa: bak rendah dan kritis turun ke semua zona', () => {
+  const rendah = diagnosa(bak, 1.5, [valve(1), valve(2)], new Map([[1, 20], [2, 5]]), zona);
+  assert.deepEqual(rendah.valves.map((v) => v.tingkat), ['waspada', 'waspada']);
+  assert.deepEqual(rendah.valves.map((v) => v.tingkatValve), ['normal', 'waspada']);
+  assert.equal(rendah.valves[0].alasan, 'Tinggi air bak rendah');
+  assert.match(rendah.valves[1].alasan, /dan tinggi air bak rendah$/);
+  const kritis = diagnosa(bak, 0.5, [valve(1)], new Map([[1, 20]]), zona);
+  assert.equal(kritis.valves[0].tingkat, 'terganggu');
+  assert.equal(kritis.perWilayah.get('W1'), 'terganggu');
+});
+
+test('diagnosa: sumber turun membuat zona waspada walau bak dan valve normal', () => {
+  const state = { sumber: [sumber], sumberTerakhir: [debit(1, 0, 11)] };
+  const pasokan = pasokanBak(state, 1);
+  assert.equal(pasokan.tingkat, 'waspada');
+  assert.equal(pasokan.alasan, 'debit Sumber A turun');
+  const d = diagnosa(bak, 3.34, [valve(1)], new Map([[1, 10]]), zona, pasokan);
+  assert.equal(d.valves[0].tingkatValve, 'normal');
+  assert.equal(d.valves[0].tingkat, 'waspada');
+  assert.equal(d.valves[0].alasan, 'Pasokan bak berkurang: debit Sumber A turun');
+  assert.equal(pasokanBak({ sumber: [sumber], sumberTerakhir: [debit(1, 0, 0)] }, 1).alasan, 'Sumber A mati');
+  assert.equal(pasokanBak(state, 2).tingkat, 'normal');
+});
+
+test('diagnosa: hanya valve milik bak yang dihitung', () => {
+  const d = diagnosa(bak, 3, [valve(1), valve(9, 2)], new Map([[1, 10], [9, 0]]), zona);
+  assert.deepEqual(d.valves.map((v) => v.valve.id), [1]);
+});
+
+test('produksiSumber: debit tetap satu hari = debit x 86,4', () => {
+  const awal = new Date(2026, 0, 10).getTime();
+  const p = produksiSumber(sumber, [debit(1, awal, 17.5)], awal, awal + 24 * JAM);
+  dekat(p.total, 1512);
+  dekat(p.jam, 24);
+  assert.equal(p.hari.length, 1);
+  assert.equal(p.hari[0].tanggal, '2026-01-10');
+  dekat(p.rata!, 17.5);
+  assert.equal(p.jumlahCatatan, 1);
+});
+
+test('produksiSumber: debit berubah, mati, dan menyala lagi', () => {
+  const awal = new Date(2026, 0, 10).getTime();
+  const p = produksiSumber(
+    sumber,
+    [debit(1, awal, 20), debit(2, awal + 6 * JAM, 0), debit(3, awal + 12 * JAM, 10), debit(9, awal, 99, 2)],
+    awal,
+    awal + 24 * JAM,
+  );
+  dekat(p.total, 20 * 3.6 * 6 + 10 * 3.6 * 12);
+  dekat(p.jamMati, 6);
+  dekat(p.jamTurun, 12);
+  assert.equal(p.kaliMati, 1);
+  assert.equal(p.min, 0);
+  assert.equal(p.max, 20);
+  dekat(p.jedaTerpanjang, 12);
+  assert.equal(p.jumlahCatatan, 3);
+});
+
+test('produksiSumber: catatan sebelum rentang berlaku di awal rentang, waktu tanpa catatan tidak dihitung', () => {
+  const awal = new Date(2026, 0, 10).getTime();
+  const sebelum = produksiSumber(sumber, [debit(1, awal - 5 * JAM, 10)], awal, awal + 24 * JAM);
+  dekat(sebelum.total, 10 * 3.6 * 24);
+  assert.equal(sebelum.jumlahCatatan, 0);
+  const tengah = produksiSumber(sumber, [debit(1, awal + 12 * JAM, 10)], awal, awal + 24 * JAM);
+  dekat(tengah.total, 10 * 3.6 * 12);
+  dekat(tengah.jam, 12);
+  const kosong = produksiSumber(sumber, [], awal, awal + 24 * JAM);
+  assert.equal(kosong.total, 0);
+  assert.equal(kosong.rata, null);
+  assert.equal(kosong.min, null);
+});
+
+test('produksiSumber: dibagi per hari dan per bulan pada tengah malam lokal', () => {
+  const awal = new Date(2026, 0, 31, 12).getTime();
+  const p = produksiSumber(sumber, [debit(1, awal, 10)], awal, awal + 24 * JAM);
+  assert.deepEqual(p.hari.map((h) => h.tanggal), ['2026-01-31', '2026-02-01']);
+  dekat(p.hari[0].m3, 432);
+  dekat(p.hari[1].m3, 432);
+  assert.deepEqual(p.bulan.map((b) => b.bulan), ['2026-01', '2026-02']);
+  dekat(p.bulan[0].m3 + p.bulan[1].m3, p.total);
+});
+
+test('daftarSpam: bak dikelompokkan per nama SPAM, tanpa nama di urutan akhir', () => {
+  const state: DistribusiState = {
+    sumber: [{ ...sumber, bakIds: [1, 3] }],
+    sumberArsip: [],
+    sumberInputs: [],
+    sumberTerakhir: [],
+    bak: [{ ...bak, id: 2, nama: 'Bak Z', spam: null }, bak, { ...bak, id: 3, nama: 'Bak C', spam: 'SPAM B', isDemo: true }],
+    valves: [],
+    valvesArsip: [],
+    zona: [],
+    pembacaan: [],
+    valveInputs: [],
+    pembacaanTerakhir: [],
+    valveTerakhir: [],
+  };
+  const s = daftarSpam(state);
+  assert.deepEqual(s.map((x) => x.nama), ['SPAM A', 'SPAM B', 'Belum masuk SPAM']);
+  assert.deepEqual(s.map((x) => x.sumber.length), [1, 1, 0]);
+  assert.deepEqual(s.map((x) => x.isDemo), [false, true, false]);
+  assert.equal(s[2].bernama, false);
+});
+
+test('awalTampil: grafik dimulai dekat catatan pertama bila data baru sedikit', () => {
+  const awal = 0, akhir = 30 * 24 * JAM;
+  assert.equal(awalTampil(awal, akhir, []), awal);
+  assert.equal(awalTampil(awal, akhir, [2 * 24 * JAM]), awal);
+  assert.equal(awalTampil(awal, akhir, [-JAM, 28 * 24 * JAM]), awal);
+  const t = awalTampil(awal, akhir, [28 * 24 * JAM]);
+  assert.ok(t > awal && t < 28 * 24 * JAM);
+});
