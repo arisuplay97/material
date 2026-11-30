@@ -2,6 +2,7 @@ import {
   ensureAuthTables,
   getSql,
   hashPassword,
+  normalizeIds,
   normalizeModules,
   passwordProblem,
   readBody,
@@ -18,12 +19,14 @@ function formatUser(r: any) {
     username: r.username,
     isAdmin: Boolean(r.is_admin),
     modules: String(r.modules || '').split(',').filter(Boolean),
+    sumberIds: normalizeIds(r.sumber_ids),
+    bakIds: normalizeIds(r.bak_ids),
     isActive: Boolean(r.is_active),
     createdAt: r.created_at,
   };
 }
 
-const COLUMNS = 'id, name, username, is_admin, modules, is_active, created_at';
+const COLUMNS = 'id, name, username, is_admin, modules, sumber_ids, bak_ids, is_active, created_at';
 
 /** Kelola akun. Seluruh aksi khusus admin. */
 export default async function handler(req: any, res: any) {
@@ -58,9 +61,9 @@ export default async function handler(req: any, res: any) {
       if (existing.length > 0) return res.status(409).json({ ok: false, error: 'Username sudah dipakai.' });
 
       const rows: any = await sql.query(
-        `INSERT INTO app_users (name, username, password_hash, is_admin, modules)
-         VALUES ($1, $2, $3, $4, $5) RETURNING ${COLUMNS}`,
-        [name, username, hashPassword(body.password), isAdmin, modules.join(',')],
+        `INSERT INTO app_users (name, username, password_hash, is_admin, modules, sumber_ids, bak_ids)
+         VALUES ($1, $2, $3, $4, $5, $6::int[], $7::int[]) RETURNING ${COLUMNS}`,
+        [name, username, hashPassword(body.password), isAdmin, modules.join(','), normalizeIds(body.sumberIds), normalizeIds(body.bakIds)],
       );
       return res.status(201).json({ ok: true, user: formatUser(rows[0]) });
     }
@@ -75,9 +78,9 @@ export default async function handler(req: any, res: any) {
       const sets: string[] = [];
       const params: any[] = [];
       let bumpSession = false;
-      const push = (col: string, val: any) => {
+      const push = (col: string, val: any, tipe = '') => {
         params.push(val);
-        sets.push(`${col} = $${params.length}`);
+        sets.push(`${col} = $${params.length}${tipe}`);
       };
 
       if (body.name !== undefined) {
@@ -86,6 +89,8 @@ export default async function handler(req: any, res: any) {
         push('name', name);
       }
       if (body.modules !== undefined) push('modules', normalizeModules(body.modules).join(','));
+      if (body.sumberIds !== undefined) push('sumber_ids', normalizeIds(body.sumberIds), '::int[]');
+      if (body.bakIds !== undefined) push('bak_ids', normalizeIds(body.bakIds), '::int[]');
 
       const nextAdmin = body.isAdmin !== undefined ? Boolean(body.isAdmin) : Boolean(target.is_admin);
       const nextActive = body.isActive !== undefined ? Boolean(body.isActive) : Boolean(target.is_active);

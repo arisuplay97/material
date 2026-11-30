@@ -1,4 +1,4 @@
-import { getSql, readBody, getQuery, requireUser, serverError, type Sql, type SessionUser } from './_lib/auth.js';
+import { bolehBak, bolehSumber, getSql, readBody, getQuery, requireUser, serverError, type Sql, type SessionUser } from './_lib/auth.js';
 
 /**
  * Distribusi: bak, valve, zona (kode wilayah) dan input petugas.
@@ -233,6 +233,8 @@ type Jenis = 'pembacaan' | 'valve' | 'sumber';
 type Kueri = ReturnType<Sql['query']>;
 const HAK_ISI = { pembacaan: 'in_bak', valve: 'in_valve', sumber: 'in_sumber' } as const;
 const bolehIsi = (user: SessionUser, jenis: Jenis) => user.modules.includes('distribusi') && user.modules.includes(HAK_ISI[jenis]);
+const tolakLokasi = (res: any, apa: string) =>
+  res.status(403).json({ ok: false, error: `Akun Anda tidak ditugaskan mengisi ${apa} ini.` });
 const JENIS_SUMBER = ['mata_air', 'sumur', 'intake', 'ipa', 'lain'];
 
 async function readState(sql: Sql, user: SessionUser, hari: number) {
@@ -268,7 +270,7 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
     catatan: r.catatan,
     petugas: r.petugas_nama,
     isDemo: r.is_demo,
-    bisaEdit: bolehIsi(user, 'sumber') && bolehEdit(user, r),
+    bisaEdit: bolehIsi(user, 'sumber') && bolehSumber(user, r.sumber_id) && bolehEdit(user, r),
     edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
   });
   const [bak, valves, zona, pembacaan, valveInputs]: any[] = await Promise.all([
@@ -304,9 +306,10 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
     catatan: r.catatan,
     petugas: r.petugas_nama,
     isDemo: r.is_demo,
-    bisaEdit: bolehIsi(user, 'pembacaan') && bolehEdit(user, r),
+    bisaEdit: bolehIsi(user, 'pembacaan') && bolehBak(user, r.bak_id) && bolehEdit(user, r),
     edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
   });
+  const bakValve = new Map<number, number>(valves.map((v: any) => [v.id, v.bak_id]));
   const mapValveInput = (r: any) => ({
     id: Number(r.id),
     valveId: r.valve_id,
@@ -315,7 +318,7 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
     catatan: r.catatan,
     petugas: r.petugas_nama,
     isDemo: r.is_demo,
-    bisaEdit: bolehIsi(user, 'valve') && bolehEdit(user, r),
+    bisaEdit: bolehIsi(user, 'valve') && bolehBak(user, bakValve.get(r.valve_id) ?? 0) && bolehEdit(user, r),
     edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
   });
   return {
@@ -361,6 +364,7 @@ function mapValve(v: any) {
 async function addPembacaan(sql: Sql, user: SessionUser, body: any, res: any) {
   const bakRows: any = await sql.query('SELECT id, tinggi_m FROM dist_bak WHERE id = $1', [num(body.bakId) || 0]);
   if (bakRows.length === 0) return bad(res, 'Bak tidak ditemukan.');
+  if (!bolehBak(user, bakRows[0].id)) return tolakLokasi(res, 'bak');
   const kapasitas = Number(bakRows[0].tinggi_m);
   const tinggi = num(body.tinggi);
   if (!(tinggi >= 0 && tinggi <= kapasitas)) return bad(res, `Isi tinggi air antara 0 dan ${kapasitas} m.`);
@@ -382,6 +386,7 @@ async function addPembacaan(sql: Sql, user: SessionUser, body: any, res: any) {
 async function addSumberInput(sql: Sql, user: SessionUser, body: any, res: any) {
   const rows: any = await sql.query('SELECT id FROM dist_sumber WHERE id = $1 AND aktif', [num(body.sumberId) || 0]);
   if (rows.length === 0) return bad(res, 'Sumber tidak ditemukan.');
+  if (!bolehSumber(user, rows[0].id)) return tolakLokasi(res, 'sumber');
   const debit = num(body.debit);
   if (!(debit >= 0 && debit <= 5000)) return bad(res, 'Isi debit antara 0 dan 5.000 L/detik. Isi 0 kalau sumber mati.');
   const waktu = parseWaktu(body.waktu);
@@ -399,12 +404,13 @@ async function addValveInput(sql: Sql, user: SessionUser, body: any, res: any) {
   if (items.length === 0) return bad(res, 'Tidak ada putaran valve yang diisi.');
   const waktu = parseWaktu(body.waktu);
   if (!waktu) return bad(res, 'Waktu input tidak valid atau berada di masa depan.');
-  const valves: any = await sql.query('SELECT id, nama, putaran_penuh FROM dist_valve WHERE aktif');
+  const valves: any = await sql.query('SELECT id, bak_id, nama, putaran_penuh FROM dist_valve WHERE aktif');
   const byId = new Map<number, any>(valves.map((v: any) => [v.id, v]));
   const rows: [number, number][] = [];
   for (const it of items) {
     const valve = byId.get(num(it.valveId));
     if (!valve) return bad(res, 'Valve tidak ditemukan.');
+    if (!bolehBak(user, valve.bak_id)) return tolakLokasi(res, 'valve di bak');
     const putaran = num(it.putaran);
     const penuh = Number(valve.putaran_penuh);
     if (!(putaran >= 0 && putaran <= penuh)) {
@@ -432,6 +438,12 @@ async function editInput(sql: Sql, user: SessionUser, jenis: Jenis, body: any, r
   const r = rows[0];
   if (!r) return bad(res, 'Catatan tidak ditemukan.');
   if (r.is_demo) return bad(res, 'Data contoh tidak bisa diedit.');
+  if (jenis === 'sumber' && !bolehSumber(user, r.sumber_id)) return tolakLokasi(res, 'sumber');
+  if (jenis === 'pembacaan' && !bolehBak(user, r.bak_id)) return tolakLokasi(res, 'bak');
+  if (jenis === 'valve') {
+    const v: any = await sql.query('SELECT bak_id FROM dist_valve WHERE id = $1', [r.valve_id]);
+    if (!bolehBak(user, v[0]?.bak_id ?? 0)) return tolakLokasi(res, 'valve di bak');
+  }
   if (!bolehEdit(user, r)) {
     return res.status(403).json({ ok: false, error: 'Catatan ini hanya bisa diedit oleh petugas yang mengisinya dalam 24 jam, atau oleh admin.' });
   }

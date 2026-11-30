@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { Plus, Pencil } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { INPUT_DISTRIBUSI, MODULE_OPTIONS, ModuleKey } from '@/lib/access';
+import { useDistribusi } from '@/lib/distribusi';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,6 +23,8 @@ interface Account {
   username: string;
   isAdmin: boolean;
   modules: ModuleKey[];
+  sumberIds: number[];
+  bakIds: number[];
   isActive: boolean;
 }
 
@@ -32,9 +35,46 @@ interface FormState {
   password: string;
   isAdmin: boolean;
   modules: ModuleKey[];
+  sumberIds: number[];
+  bakIds: number[];
 }
 
-const EMPTY_FORM: FormState = { id: null, name: '', username: '', password: '', isAdmin: false, modules: [] };
+const EMPTY_FORM: FormState = { id: null, name: '', username: '', password: '', isAdmin: false, modules: [], sumberIds: [], bakIds: [] };
+
+/** Daftar centang lokasi tugas. Tidak ada yang dicentang berarti semua lokasi. */
+function PilihLokasi({
+  judul,
+  semua,
+  daftar,
+  terpilih,
+  onUbah,
+}: {
+  judul: string;
+  semua: string;
+  daftar: { id: number; nama: string }[];
+  terpilih: number[];
+  onUbah: (ids: number[]) => void;
+}) {
+  // Id yang sudah tidak ada di Master dibuang saat daftar diubah.
+  const ada = terpilih.filter((id) => daftar.some((d) => d.id === id));
+  return (
+    <div className="space-y-1.5">
+      <div className="text-[12.5px] font-medium">{judul}</div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+        {daftar.map((d) => (
+          <label key={d.id} className="flex items-center gap-2 text-[12.5px]">
+            <Checkbox
+              checked={ada.includes(d.id)}
+              onCheckedChange={(v) => onUbah(v === true ? [...ada, d.id] : ada.filter((id) => id !== d.id))}
+            />
+            {d.nama}
+          </label>
+        ))}
+      </div>
+      <p className="text-[12px] text-[#71717a]">{ada.length === 0 ? semua : 'Hanya yang dicentang.'}</p>
+    </div>
+  );
+}
 
 async function api(method: string, body?: unknown) {
   const res = await fetch('/api/users', {
@@ -61,6 +101,7 @@ export function UserAccounts() {
   const [loadError, setLoadError] = useState('');
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
+  const { data: distribusi } = useDistribusi(1);
 
   const load = useCallback(async () => {
     try {
@@ -105,6 +146,8 @@ export function UserAccounts() {
           id: form.id,
           name: form.name,
           modules: form.modules,
+          sumberIds: form.sumberIds,
+          bakIds: form.bakIds,
           ...(isSelf(form.id) ? {} : { isAdmin: form.isAdmin }),
           ...(form.password ? { password: form.password } : {}),
         });
@@ -184,7 +227,7 @@ export function UserAccounts() {
                         variant="outline"
                         size="sm"
                         onClick={() =>
-                          setForm({ id: a.id, name: a.name, username: a.username, password: '', isAdmin: a.isAdmin, modules: a.modules })
+                          setForm({ id: a.id, name: a.name, username: a.username, password: '', isAdmin: a.isAdmin, modules: a.modules, sumberIds: a.sumberIds ?? [], bakIds: a.bakIds ?? [] })
                         }
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -300,6 +343,29 @@ export function UserAccounts() {
                         )}
                       </label>
                     ))}
+                  </div>
+                )}
+
+                {!form.isAdmin && form.modules.includes('distribusi') && distribusi && (
+                  <div className="space-y-3 rounded-lg border border-[#e4e4e7] dark:border-zinc-700 px-3 py-2.5">
+                    {form.modules.includes('in_sumber') && distribusi.sumber.length > 0 && (
+                      <PilihLokasi
+                        judul="Sumber yang boleh diisi"
+                        semua="Tidak ada yang dicentang: boleh mengisi semua sumber."
+                        daftar={distribusi.sumber}
+                        terpilih={form.sumberIds}
+                        onUbah={(sumberIds) => setForm({ ...form, sumberIds })}
+                      />
+                    )}
+                    {(form.modules.includes('in_bak') || form.modules.includes('in_valve')) && distribusi.bak.length > 0 && (
+                      <PilihLokasi
+                        judul="Bak yang boleh diisi (tinggi air dan putaran valvenya)"
+                        semua="Tidak ada yang dicentang: boleh mengisi semua bak."
+                        daftar={distribusi.bak}
+                        terpilih={form.bakIds}
+                        onUbah={(bakIds) => setForm({ ...form, bakIds })}
+                      />
+                    )}
                   </div>
                 )}
               </div>

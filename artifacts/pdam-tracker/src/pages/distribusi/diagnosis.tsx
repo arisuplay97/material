@@ -29,7 +29,7 @@ const desimal = (s: string) => parseFloat(s.replace(',', '.'));
 const teks = (n: number) => String(n).replace('.', ',');
 
 export default function DiagnosisDistribusi() {
-  const { user, can } = useAuth();
+  const { user, can, bolehIsiBak } = useAuth();
   const { data, loading, error, muat } = useDistribusi(31);
   const { pelanggan, wilayah } = usePdamData();
   const [tinggi, setTinggi] = useState('');
@@ -109,8 +109,8 @@ export default function DiagnosisDistribusi() {
     return p !== null && p !== undefined && (!lama || Math.abs(p - lama.putaran) > 0.0001);
   });
   const adaPerubahan = tinggiBerubah || valveBerubah.length > 0;
-  const bolehBak = can('in_bak');
-  const bolehValve = can('in_valve');
+  const bolehBak = can('in_bak') && bolehIsiBak(bak.id);
+  const bolehValve = can('in_valve') && bolehIsiBak(bak.id);
   const bolehInput = bolehBak || bolehValve;
 
   const total: Record<Tingkat, number> = { normal: 0, waspada: 0, terganggu: 0 };

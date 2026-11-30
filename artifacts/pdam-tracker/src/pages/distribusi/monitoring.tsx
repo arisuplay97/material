@@ -108,7 +108,7 @@ function Tren({ bak, rows }: { bak: Bak; rows: Pembacaan[] }) {
 }
 
 export default function MonitoringBak() {
-  const { user, can } = useAuth();
+  const { user, can, bolehIsiBak } = useAuth();
   const { data, error, loading, muat } = useDistribusi(31);
   const [rentang, setRentang] = useState(7);
   const [tinggi, setTinggi] = useState('');
@@ -138,7 +138,7 @@ export default function MonitoringBak() {
   }
 
   const u = satuanLabel(bak);
-  const bolehInput = can('in_bak');
+  const bolehInput = can('in_bak') && bolehIsiBak(bak.id);
 
   const simpan = async (e: React.FormEvent) => {
     e.preventDefault();

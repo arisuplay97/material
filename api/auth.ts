@@ -65,7 +65,7 @@ export default async function handler(req: any, res: any) {
       }
 
       const rows: any = await sql.query(
-        `SELECT id, name, username, password_hash, is_admin, modules, is_active, session_version
+        `SELECT id, name, username, password_hash, is_admin, modules, sumber_ids, bak_ids, is_active, session_version
          FROM app_users WHERE username = $1`,
         [username],
       );

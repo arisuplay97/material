@@ -11,6 +11,9 @@ export interface UserProfile {
   department: string;
   /** Modul yang boleh dibuka akun ini (admin: semua). */
   modules: import('@/lib/access').ModuleKey[];
+  /** Sumber dan bak yang boleh diisi akun ini. Kosong berarti semuanya. */
+  sumberIds: number[];
+  bakIds: number[];
 }
 
 export interface WilayahAcuan {

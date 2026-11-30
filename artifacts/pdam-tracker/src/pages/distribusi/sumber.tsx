@@ -67,7 +67,7 @@ const RENTANG = [
 ];
 
 export default function SumberAir() {
-  const { user, can } = useAuth();
+  const { user, can, bolehIsiSumber } = useAuth();
   const [rentang, setRentang] = useState(30);
   // Minimal 31 hari supaya catatan terakhir dan pembandingnya tetap ada di rentang pendek.
   const { data, error, loading, muat } = useDistribusi(Math.max(31, rentang + 1));
@@ -78,7 +78,8 @@ export default function SumberAir() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [menyimpan, setMenyimpan] = useState(false);
 
-  const sumber = data?.sumber.find((s) => s.id === pilih) ?? data?.sumber[0];
+  // Tanpa pilihan, buka sumber yang ditugaskan ke akun ini lebih dulu.
+  const sumber = data?.sumber.find((s) => s.id === pilih) ?? data?.sumber.find((s) => bolehIsiSumber(s.id)) ?? data?.sumber[0];
   const semua = useMemo(() => (data && sumber ? data.sumberInputs.filter((i) => i.sumberId === sumber.id) : []), [data, sumber]);
 
   const dalamRentang = useMemo(() => {
@@ -106,7 +107,7 @@ export default function SumberAir() {
   const usia = terakhir ? Date.now() - new Date(terakhir.waktu).getTime() : 0;
   const usang = usia > 12 * 3600000;
   const bakDiisi = data.bak.filter((b) => sumber.bakIds.includes(b.id));
-  const bolehInput = can('in_sumber');
+  const bolehInput = can('in_sumber') && bolehIsiSumber(sumber.id);
 
   const simpan = async (nilai: string) => {
     const q = parseFloat(nilai.replace(',', '.'));

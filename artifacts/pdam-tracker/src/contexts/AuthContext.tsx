@@ -17,6 +17,10 @@ interface AuthContextType {
   login: (username: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   can: (module: ModuleKey) => boolean;
+  /** Akun boleh mengisi debit sumber ini. Penegakan sebenarnya ada di server. */
+  bolehIsiSumber: (sumberId: number) => boolean;
+  /** Akun boleh mengisi tinggi air bak ini, dan putaran valve di bak ini. */
+  bolehIsiBak: (bakId: number) => boolean;
 }
 
 interface ApiUser {
@@ -25,6 +29,8 @@ interface ApiUser {
   username: string;
   isAdmin: boolean;
   modules: ModuleKey[];
+  sumberIds?: number[];
+  bakIds?: number[];
 }
 
 function toProfile(u: ApiUser): UserProfile {
@@ -35,6 +41,8 @@ function toProfile(u: ApiUser): UserProfile {
     role: u.isAdmin ? 'admin' : 'petugas',
     department: u.isAdmin ? 'Administrator' : 'Petugas',
     modules: u.modules,
+    sumberIds: u.sumberIds ?? [],
+    bakIds: u.bakIds ?? [],
   };
 }
 
@@ -103,7 +111,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const can = useCallback((module: ModuleKey) => Boolean(user?.modules.includes(module)), [user]);
 
-  const value = useMemo(() => ({ user, loading, login, logout, can }), [user, loading, login, logout, can]);
+  const bolehIsiSumber = useCallback(
+    (id: number) => Boolean(user) && (user!.sumberIds.length === 0 || user!.sumberIds.includes(id)),
+    [user],
+  );
+  const bolehIsiBak = useCallback(
+    (id: number) => Boolean(user) && (user!.bakIds.length === 0 || user!.bakIds.includes(id)),
+    [user],
+  );
+
+  const value = useMemo(
+    () => ({ user, loading, login, logout, can, bolehIsiSumber, bolehIsiBak }),
+    [user, loading, login, logout, can, bolehIsiSumber, bolehIsiBak],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

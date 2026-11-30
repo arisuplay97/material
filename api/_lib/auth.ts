@@ -25,6 +25,24 @@ export interface SessionUser {
   username: string;
   isAdmin: boolean;
   modules: ModuleKey[];
+  /** Sumber dan bak yang boleh diisi akun ini. Kosong berarti semuanya. Admin selalu kosong. */
+  sumberIds: number[];
+  bakIds: number[];
+}
+
+/** Daftar id dari masukan bebas: bilangan bulat positif, tanpa ganda, paling banyak 200. */
+export function normalizeIds(input: unknown): number[] {
+  if (!Array.isArray(input)) return [];
+  const ids = input.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 2147483647);
+  return [...new Set(ids)].slice(0, 200);
+}
+
+/** Akun boleh mengisi sumber atau bak ini bila daftarnya kosong (semua) atau memuat id tersebut. */
+export function bolehSumber(user: SessionUser, sumberId: number): boolean {
+  return user.sumberIds.length === 0 || user.sumberIds.includes(Number(sumberId));
+}
+export function bolehBak(user: SessionUser, bakId: number): boolean {
+  return user.bakIds.length === 0 || user.bakIds.includes(Number(bakId));
 }
 
 const COOKIE_NAME = 'pdam_session';
@@ -62,6 +80,8 @@ export async function ensureAuthTables(sql: Sql): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
+  await sql.query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS sumber_ids INT[] NOT NULL DEFAULT '{}'`);
+  await sql.query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS bak_ids INT[] NOT NULL DEFAULT '{}'`);
   await sql.query(`
     CREATE TABLE IF NOT EXISTS app_login_attempts (
       id BIGSERIAL PRIMARY KEY,
@@ -153,6 +173,8 @@ export function toSessionUser(row: any): SessionUser {
     username: row.username,
     isAdmin,
     modules: isAdmin ? [...MODULES] : parseModules(row.modules),
+    sumberIds: isAdmin ? [] : normalizeIds(row.sumber_ids),
+    bakIds: isAdmin ? [] : normalizeIds(row.bak_ids),
   };
 }
 
@@ -176,8 +198,9 @@ export async function getSessionUser(req: any, sql: Sql): Promise<SessionUser | 
   if (!data.u || !data.e || data.e < Math.floor(Date.now() / 1000)) return null;
 
   try {
+    await ensureAuthTables(sql);
     const rows: any = await sql.query(
-      `SELECT id, name, username, is_admin, modules, is_active, session_version FROM app_users WHERE id = $1`,
+      `SELECT id, name, username, is_admin, modules, sumber_ids, bak_ids, is_active, session_version FROM app_users WHERE id = $1`,
       [data.u],
     );
     const row = rows?.[0];
