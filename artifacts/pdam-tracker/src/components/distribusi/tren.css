@@ -1,0 +1,31 @@
+.tren-garis {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.tren-batang {
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tren-garis {
+    animation: tren-gambar 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .tren-luas {
+    animation: tren-muncul 0.7s ease-out 0.25s both;
+  }
+  .tren-batang {
+    animation: tren-tumbuh 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@keyframes tren-gambar {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes tren-muncul {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes tren-tumbuh {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}

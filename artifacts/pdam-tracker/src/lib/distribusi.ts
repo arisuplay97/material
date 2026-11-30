@@ -764,3 +764,15 @@ export function daftarSpam(state: DistribusiState): RingkasSpam[] {
       };
     });
 }
+
+/**
+ * Awal sumbu waktu grafik. Kalau catatan baru mulai jauh setelah awal rentang,
+ * grafik dimulai sedikit sebelum catatan pertama supaya tidak menumpuk di ujung kanan.
+ */
+export function awalTampil(awal: number, akhir: number, waktuData: number[]): number {
+  const dalam = waktuData.filter((t) => t >= awal && t <= akhir);
+  if (dalam.length === 0 || waktuData.some((t) => t < awal)) return awal;
+  const pertama = Math.min(...dalam);
+  if (pertama - awal <= (akhir - awal) * 0.15) return awal;
+  return Math.max(awal, pertama - Math.max((akhir - pertama) * 0.04, 3600000));
+}

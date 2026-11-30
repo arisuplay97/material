@@ -9,6 +9,7 @@ import {
   Sumber,
   SumberInput,
   angka,
+  awalTampil,
   diagnosaTersimpan,
   produksiSumber,
   statusBak,
@@ -87,6 +88,184 @@ function bagian(doc: jsPDF, y: number, judul: string, butuh = 30): number {
   doc.text(judul, M, y);
   doc.setFont('helvetica', 'normal');
   return y + 3;
+}
+
+type Rgb = [number, number, number];
+const BIRU: Rgb = [19, 104, 246];
+const JINGGA: Rgb = [234, 88, 12];
+const ABU: Rgb = [113, 113, 122];
+
+function batasBulat(maks: number): number {
+  if (!(maks > 0)) return 1;
+  const kasar = maks / 4;
+  const pangkat = Math.pow(10, Math.floor(Math.log10(kasar)));
+  return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((k) => k * pangkat).find((k) => k >= kasar) ?? 10 * pangkat) * 4;
+}
+
+function legenda(doc: jsPDF, y: number, isi: { warna: Rgb; teks: string; bentuk: 'garis' | 'putus' | 'kotak' }[]): number {
+  doc.setFontSize(7);
+  doc.setTextColor(82, 82, 91);
+  let x = M;
+  for (const l of isi) {
+    const lebar = 6 + doc.getTextWidth(l.teks) + 5;
+    if (x + lebar > W - M && x > M) {
+      x = M;
+      y += 4;
+    }
+    doc.setDrawColor(...l.warna);
+    doc.setFillColor(...l.warna);
+    if (l.bentuk === 'kotak') doc.rect(x, y - 2.2, 2.6, 2.6, 'F');
+    else {
+      doc.setLineWidth(0.5);
+      if (l.bentuk === 'putus') doc.setLineDashPattern([0.8, 0.8], 0);
+      doc.line(x, y - 0.9, x + 4.5, y - 0.9);
+      doc.setLineDashPattern([], 0);
+    }
+    doc.text(l.teks, x + 6, y);
+    x += lebar;
+  }
+  return y + 7;
+}
+
+/** Debit sumber (sumbu kiri) dan isi bak (sumbu kanan) pada waktu yang sama. */
+function grafikHuluHilir(
+  doc: jsPDF,
+  y: number,
+  o: {
+    namaSumber: string | null;
+    namaBak: string;
+    kapasitas: number;
+    debit: { t: number; v: number }[];
+    baca: { t: number; pct: number; rendah: boolean }[];
+    batasPct: number;
+    putar: number[];
+    t0: number;
+    t1: number;
+  },
+): number {
+  const { t0, t1 } = o;
+  const gx = M + 10;
+  const gw = W - M * 2 - 21;
+  const gh = 40;
+  const X = (t: number) => gx + ((Math.min(Math.max(t, t0), t1) - t0) / Math.max(1, t1 - t0)) * gw;
+  const maks = batasBulat(Math.max(o.kapasitas, ...o.debit.map((d) => d.v)));
+  const YD = (v: number) => y + gh - (Math.min(v, maks) / maks) * gh;
+  const YP = (p: number) => y + gh - (Math.min(Math.max(p, 0), 100) / 100) * gh;
+  const pita = (dari: number, sampai: number, warna: Rgb) => {
+    if (X(sampai) - X(dari) <= 0) return;
+    doc.setFillColor(...warna);
+    doc.rect(X(dari), y, Math.max(X(sampai) - X(dari), 0.4), gh, 'F');
+  };
+  o.baca.forEach((b, i) => b.rendah && pita(b.t, o.baca[i + 1]?.t ?? t1, [237, 233, 254]));
+  o.debit.forEach((d, i) => d.v <= 0 && pita(d.t, o.debit[i + 1]?.t ?? t1, [254, 226, 226]));
+
+  doc.setFontSize(7);
+  doc.setLineWidth(0.2);
+  for (let i = 0; i <= 4; i++) {
+    const yy = y + (gh * i) / 4;
+    doc.setDrawColor(236, 236, 238);
+    doc.line(gx, yy, gx + gw, yy);
+    if (o.debit.length > 0) {
+      doc.setTextColor(...BIRU);
+      doc.text(angka((maks * (4 - i)) / 4, maks < 8 ? 1 : 0), gx - 1.5, yy + 1, { align: 'right' });
+    }
+    if (o.baca.length > 0) {
+      doc.setTextColor(...JINGGA);
+      doc.text(`${(4 - i) * 25}%`, gx + gw + 1.5, yy + 1);
+    }
+  }
+
+  doc.setLineDashPattern([1, 1], 0);
+  if (o.debit.length > 0 && o.kapasitas > 0) {
+    doc.setDrawColor(147, 185, 251);
+    doc.line(gx, YD(o.kapasitas), gx + gw, YD(o.kapasitas));
+  }
+  if (o.baca.length > 0) {
+    doc.setDrawColor(247, 178, 140);
+    doc.line(gx, YP(o.batasPct), gx + gw, YP(o.batasPct));
+  }
+  doc.setDrawColor(...ABU);
+  doc.setFillColor(...ABU);
+  for (const t of o.putar) {
+    doc.setLineDashPattern([0.6, 0.9], 0);
+    doc.line(X(t), y, X(t), y + gh);
+    doc.triangle(X(t) - 1, y - 1.2, X(t) + 1, y - 1.2, X(t), y - 2.2, 'F');
+    doc.triangle(X(t) - 1, y - 1.2, X(t) + 1, y - 1.2, X(t), y - 0.2, 'F');
+  }
+  doc.setLineDashPattern([], 0);
+
+  doc.setLineWidth(0.5);
+  doc.setDrawColor(...BIRU);
+  o.debit.forEach((a, i) => {
+    const b = o.debit[i + 1];
+    const xb = X(b ? b.t : t1);
+    doc.line(X(a.t), YD(a.v), xb, YD(a.v));
+    if (b) doc.line(xb, YD(a.v), xb, YD(b.v));
+  });
+  doc.setDrawColor(...JINGGA);
+  doc.setFillColor(...JINGGA);
+  o.baca.forEach((a, i) => {
+    const b = o.baca[i + 1];
+    if (b) doc.line(X(a.t), YP(a.pct), X(b.t), YP(b.pct));
+    if (o.baca.length <= 80) doc.circle(X(a.t), YP(a.pct), 0.55, 'F');
+  });
+
+  doc.setTextColor(...ABU);
+  doc.text(tglJam(t0), gx, y + gh + 4);
+  doc.text(tglJam((t0 + t1) / 2), gx + gw / 2, y + gh + 4, { align: 'center' });
+  doc.text(tglJam(t1), gx + gw, y + gh + 4, { align: 'right' });
+  return legenda(doc, y + gh + 9.5, [
+    ...(o.namaSumber ? [{ warna: BIRU, teks: `Debit ${o.namaSumber} (L/detik, kiri)`, bentuk: 'garis' as const }] : []),
+    { warna: JINGGA, teks: `Isi ${o.namaBak} (%, kanan)`, bentuk: 'garis' },
+    ...(o.namaSumber ? [{ warna: [147, 185, 251] as Rgb, teks: 'Kapasitas sumber', bentuk: 'putus' as const }] : []),
+    { warna: [247, 178, 140], teks: 'Batas bawah bak', bentuk: 'putus' },
+    { warna: ABU, teks: 'Valve diputar', bentuk: 'putus' },
+    { warna: [254, 202, 202], teks: 'Sumber mati', bentuk: 'kotak' },
+    { warna: [221, 214, 254], teks: 'Bak rendah', bentuk: 'kotak' },
+  ]);
+}
+
+/** Batang produksi dengan garis kapasitas pada ruas yang sama. */
+function grafikProduksi(doc: jsPDF, y: number, batang: { label: string; m3: number | null; kap: number; penuh: boolean }[]): number {
+  const gx = M + 12;
+  const gw = W - M * 2 - 12;
+  const gh = 34;
+  const maks = batasBulat(Math.max(0, ...batang.map((b) => Math.max(b.m3 ?? 0, b.kap))));
+  const Y = (v: number) => y + gh - (Math.min(v, maks) / maks) * gh;
+  const ruas = gw / Math.max(batang.length, 1);
+  const tebal = Math.min(ruas * 0.68, 7);
+  doc.setFontSize(7);
+  doc.setTextColor(...ABU);
+  doc.setLineWidth(0.2);
+  doc.setDrawColor(236, 236, 238);
+  for (let i = 0; i <= 4; i++) {
+    const v = (maks * (4 - i)) / 4;
+    doc.line(gx, Y(v), gx + gw, Y(v));
+    doc.text(angka(v, 0), gx - 1.5, Y(v) + 1, { align: 'right' });
+  }
+  const tiap = Math.max(1, Math.ceil(batang.length / 8));
+  batang.forEach((b, i) => {
+    const cx = gx + ruas * (i + 0.5);
+    if (b.m3 !== null && b.m3 > 0) {
+      doc.setFillColor(...(b.penuh ? BIRU : ([147, 185, 251] as Rgb)));
+      doc.rect(cx - tebal / 2, Y(b.m3), tebal, Math.max(y + gh - Y(b.m3), 0.3), 'F');
+    } else if (b.m3 !== null) {
+      doc.setFillColor(220, 38, 38);
+      doc.rect(cx - tebal / 2, y + gh - 0.6, tebal, 0.6, 'F');
+    }
+    if (b.kap > 0) {
+      doc.setDrawColor(24, 24, 27);
+      doc.setLineWidth(0.35);
+      doc.line(cx - tebal / 2 - 0.5, Y(b.kap), cx + tebal / 2 + 0.5, Y(b.kap));
+    }
+    if (i % tiap === 0) doc.text(b.label, cx, y + gh + 4, { align: 'center' });
+  });
+  return legenda(doc, y + gh + 9.5, [
+    { warna: BIRU, teks: 'Produksi', bentuk: 'kotak' },
+    { warna: [147, 185, 251], teks: 'Catatan debit tidak penuh', bentuk: 'kotak' },
+    { warna: [24, 24, 27], teks: 'Kapasitas sumber pada ruas itu', bentuk: 'garis' },
+    { warna: [220, 38, 38], teks: 'Tidak ada produksi', bentuk: 'kotak' },
+  ]);
 }
 
 const akhirTabel = (doc: jsPDF) => ((doc as any).lastAutoTable?.finalY ?? 40) + 9;
@@ -255,6 +434,32 @@ export function buatLaporanSpamPdf(opts: {
   if (totalPelanggan !== null) baris.push(['Pelanggan dilayani', angka(totalPelanggan, 0)]);
   y = ringkasan(doc, y, baris);
 
+  const kini = sekarang.getTime();
+  const ms = (iso: string) => new Date(iso).getTime();
+  for (const l of spam.lokasi.slice(0, 4)) {
+    const b = l.bak;
+    const s = spam.sumber.find((x) => x.bakIds.includes(b.id)) ?? spam.sumber[0];
+    const debitSemua = s ? state.sumberInputs.filter((i) => i.sumberId === s.id).map((i) => ({ t: ms(i.waktu), v: i.debit })).filter((d) => d.t <= kini).sort((a, z) => a.t - z.t) : [];
+    const bacaSemua = state.pembacaan.filter((p) => p.bakId === b.id).map((p) => ({ t: ms(p.waktu), pct: (p.tinggi / b.tinggi) * 100, rendah: p.tinggi < b.batasBawah })).sort((a, z) => a.t - z.t);
+    const baca = bacaSemua.filter((p) => p.t >= t0 && p.t <= kini);
+    const mulai = debitSemua.findIndex((d) => d.t >= t0);
+    const debit = mulai < 0 ? debitSemua.slice(-1) : debitSemua.slice(Math.max(0, mulai - 1));
+    if (debit.length === 0 && baca.length === 0) continue;
+    const idValve = new Set([...state.valves, ...state.valvesArsip].filter((v) => v.bakId === b.id).map((v) => v.id));
+    y = bagian(doc, y, `Tren hulu ke hilir: ${b.nama}`, 68) + 5;
+    y = grafikHuluHilir(doc, y, {
+      namaSumber: s && debit.length > 0 ? s.nama : null,
+      namaBak: b.nama,
+      kapasitas: s?.kapasitas ?? 0,
+      debit,
+      baca,
+      batasPct: (b.batasBawah / b.tinggi) * 100,
+      putar: state.valveInputs.filter((i) => idValve.has(i.valveId)).map((i) => ms(i.waktu)).filter((t) => t >= t0 && t <= kini),
+      t0: awalTampil(t0, kini, [...debitSemua.map((d) => d.t), ...bacaSemua.map((p) => p.t)]),
+      t1: kini,
+    });
+  }
+
   y = bagian(doc, y, 'Sumber');
   autoTable(doc, {
     ...GAYA,
@@ -334,9 +539,32 @@ export function buatLaporanSpamPdf(opts: {
 
   if (produksi.length > 0) {
     const bulanan = hari > 31;
-    y = bagian(doc, y, bulanan ? 'Produksi per bulan (m³)' : 'Produksi per hari (m³)');
     const kunci = [...new Set(produksi.flatMap(({ p }) => (bulanan ? p.bulan.map((b) => b.bulan) : p.hari.map((h) => h.tanggal))))].sort();
     const nilai = (p: Produksi, k: string) => (bulanan ? p.bulan.find((b) => b.bulan === k)?.m3 : p.hari.find((h) => h.tanggal === k)?.m3) ?? null;
+    y = bagian(doc, y, bulanan ? 'Produksi per bulan (m³)' : 'Produksi per hari (m³)', kunci.length > 0 ? 70 : 30);
+    if (kunci.length > 0) {
+      const kapasitas = produksi.reduce((n, x) => n + x.s.kapasitas, 0);
+      const batang: { label: string; m3: number | null; kap: number; penuh: boolean }[] = [];
+      const d = new Date(kunci[0] + (bulanan ? '-01' : '') + 'T00:00:00');
+      const batas = sekarang.getTime();
+      while (d.getTime() < batas && batang.length < 400) {
+        const dari = d.getTime();
+        const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + (bulanan ? '' : '-' + String(d.getDate()).padStart(2, '0'));
+        const label = bulanan ? d.toLocaleDateString('id-ID', { month: 'short', year: '2-digit' }) : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+        if (bulanan) d.setMonth(d.getMonth() + 1);
+        else d.setDate(d.getDate() + 1);
+        const jamRuas = Math.max(0, (Math.min(d.getTime(), batas) - Math.max(dari, t0)) / 3600000);
+        const v = produksi.map((x) => nilai(x.p, k));
+        const jamCatat = produksi.reduce((n, x) => n + ((bulanan ? x.p.bulan.find((r) => r.bulan === k)?.jam : x.p.hari.find((r) => r.tanggal === k)?.jam) ?? 0), 0);
+        batang.push({
+          label,
+          m3: v.every((n) => n === null) ? null : v.reduce<number>((a, n) => a + (n || 0), 0),
+          kap: kapasitas * 3.6 * jamRuas,
+          penuh: jamRuas > 0 && jamCatat >= jamRuas * produksi.length * 0.95,
+        });
+      }
+      y = grafikProduksi(doc, y + 5, batang);
+    }
     autoTable(doc, {
       ...GAYA,
       startY: y,

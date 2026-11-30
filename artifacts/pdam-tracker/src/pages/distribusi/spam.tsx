@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePdamData } from '@/hooks/usePdamData';
 import { Button } from '@/components/ui/button';
+import { TrenHuluHilir, TrenProduksi } from '@/components/distribusi/TrenSpam';
 import { DemoBadge, LoadState, MUTED, PAGE, PANEL, PageHeader, ROW, Stat, StatusDot, TD, TH } from '@/components/distribusi/parts';
 import {
   JENIS_SUMBER_LABEL,
@@ -76,7 +77,7 @@ export default function HalamanSpam() {
     const awal = kini - rentang * 86400000;
     const valves = spam.lokasi.flatMap((l) => diagnosaTersimpan(data, l.bak).valves.map((v) => ({ bak: l.bak, v })));
     const produksi = spam.sumber.map((s) => ({ s, p: produksiSumber(s, data.sumberInputs, awal, kini) }));
-    return { valves, produksi, kode: valves.flatMap((x) => x.v.zona) };
+    return { valves, produksi, awal, kini, kode: valves.flatMap((x) => x.v.zona) };
   }, [data, spam, rentang]);
 
   if (!data || !spam || !isi) {
@@ -161,6 +162,16 @@ export default function HalamanSpam() {
         <Stat label="Sumber, bak, valve" value={spam.sumber.length + ' · ' + spam.lokasi.length + ' · ' + isi.valves.length} />
         <Stat label="Pelanggan dilayani" value={angka(hitung(isi.kode), 0)} hint={isi.kode.length + ' kode wilayah'} />
       </section>
+
+      <section className={PANEL}>
+        <TrenHuluHilir state={data} sumber={spam.sumber} bak={spam.lokasi.map((l) => l.bak)} awal={isi.awal} akhir={isi.kini} />
+      </section>
+
+      {spam.sumber.length > 0 && (
+        <section className={PANEL}>
+          <TrenProduksi produksi={isi.produksi} awal={isi.awal} akhir={isi.kini} />
+        </section>
+      )}
 
       <section className={PANEL}>
         <h2 className="px-5 py-3.5 text-[14px] font-semibold">Sumber</h2>
