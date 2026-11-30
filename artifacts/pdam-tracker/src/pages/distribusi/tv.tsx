@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, Redirect } from 'wouter';
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Maximize2, Minus, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -96,23 +96,24 @@ const GELOMBANG = 'M-80 0' + ' q10 -5 20 0 t20 0'.repeat(7) + ' V200 H-80 Z';
 function Tangki({ bak, tinggi }: { bak: Bak; tinggi: number | null }) {
   const p = tinggi === null ? 0 : Math.min(100, Math.max(0, (tinggi / bak.tinggi) * 100));
   const y = (nilai: number) => 150 - (140 * Math.min(bak.tinggi, Math.max(0, nilai))) / bak.tinggi;
+  const uid = 'tv' + useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
     <svg className="tv-tangki" viewBox="0 0 120 160" aria-hidden>
       <defs>
-        <clipPath id="tv-klip">
+        <clipPath id={uid + '-klip'}>
           <rect x="10" y="10" width="100" height="140" rx="12" />
         </clipPath>
-        <linearGradient id="tv-air" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={uid + '-air'} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#38bdf8" />
           <stop offset="1" stopColor="#1d4ed8" />
         </linearGradient>
       </defs>
       <rect x="10" y="10" width="100" height="140" rx="12" className="tv-kaca" />
       {tinggi !== null && (
-        <g clipPath="url(#tv-klip)">
+        <g clipPath={'url(#' + uid + '-klip)'}>
           <g className="tv-muka" style={{ transform: 'translateY(' + (150 - (140 * p) / 100) + 'px)' }}>
             <path className="tv-ombak belakang" d={GELOMBANG} fill="#38bdf8" opacity=".35" />
-            <path className="tv-ombak" d={GELOMBANG} fill="url(#tv-air)" />
+            <path className="tv-ombak" d={GELOMBANG} fill={'url(#' + uid + '-air)'} />
           </g>
         </g>
       )}
@@ -191,11 +192,14 @@ interface Peringatan {
 
 function semuaPeringatan(d: DistribusiState, kini: number): Peringatan[] {
   const hasil: Peringatan[] = [];
+  // Sumber yang mengisi beberapa bak cukup diperingatkan sekali.
+  const sumberTercatat = new Set<number>();
   for (const bak of d.bak) {
     const diag = diagnosaTersimpan(d, bak);
     const baca = d.pembacaanTerakhir.find((p) => p.bakId === bak.id);
     for (const s of diag.pasokan?.sumber ?? []) {
-      if (s.status && s.status.tingkat !== 'normal') {
+      if (s.status && s.status.tingkat !== 'normal' && !sumberTercatat.has(s.sumber.id)) {
+        sumberTercatat.add(s.sumber.id);
         hasil.push({
           tingkat: s.status.tingkat,
           lokasi: s.sumber.nama,
@@ -303,8 +307,17 @@ export default function ModeTv() {
     window.addEventListener('keydown', tombol);
     let kunci: { release: () => Promise<void> } | null = null;
     const nav = navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } };
-    nav.wakeLock?.request('screen').then((k) => (kunci = k)).catch(() => undefined);
+    const kunciLayar = () => {
+      nav.wakeLock?.request('screen').then((k) => (kunci = k)).catch(() => undefined);
+    };
+    // Kunci layar dilepas browser saat tab disembunyikan, jadi diminta lagi saat tab tampil kembali.
+    const tampil = () => {
+      if (document.visibilityState === 'visible') kunciLayar();
+    };
+    kunciLayar();
+    document.addEventListener('visibilitychange', tampil);
     return () => {
+      document.removeEventListener('visibilitychange', tampil);
       window.clearTimeout(id);
       window.removeEventListener('mousemove', gerak);
       window.removeEventListener('keydown', tombol);

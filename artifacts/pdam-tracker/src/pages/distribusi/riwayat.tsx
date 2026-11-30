@@ -64,10 +64,12 @@ function FormEdit({ baris, onBatal, onSimpan }: { baris: Baris; onBatal: () => v
 
   const simpan = async (e: React.FormEvent) => {
     e.preventDefault();
+    const d = new Date(waktu);
+    if (Number.isNaN(d.getTime())) return setGalat('Isi waktu catatan.');
     setSibuk(true);
     setGalat(null);
     try {
-      const w = new Date(waktu).toISOString();
+      const w = d.toISOString();
       const n = Number(nilai.replace(',', '.'));
       if (src.jenis === 'bak') {
         const t = tekanan.trim() === '' ? null : Number(tekanan.replace(',', '.'));

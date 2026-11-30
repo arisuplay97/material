@@ -1,13 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { MUTED } from '@/components/distribusi/parts';
 import { Bak, DistribusiState, Produksi, Sumber, angka, awalTampil, waktuTeks } from '@/lib/distribusi';
 import './tren.css';
 
 const BIRU = '#1368f6';
-const TOSKA = '#ea580c';
+const JINGGA = '#ea580c';
 const MERAH = '#DC2626';
-const KUNING = '#7c3aed';
+const UNGU = '#7c3aed';
 const JAM = 3600000;
 const HARI = 86400000;
 const SELECT =
@@ -86,6 +86,7 @@ export function TrenHuluHilir({
   akhir: number;
 }) {
   const [ref, lebar] = useLebar();
+  const uid = 'tren' + useId().replace(/[^a-zA-Z0-9]/g, '');
   const [idSumber, setIdSumber] = useState<number | null>(null);
   const [idBak, setIdBak] = useState<number | null>(null);
   const [kursor, setKursor] = useState<number | null>(null);
@@ -220,11 +221,11 @@ export function TrenHuluHilir({
             className="block touch-pan-y"
           >
             <defs>
-              <linearGradient id="tren-luas-debit" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={uid + '-luas'} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0" stopColor={BIRU} stopOpacity=".16" />
                 <stop offset="1" stopColor={BIRU} stopOpacity="0" />
               </linearGradient>
-              <clipPath id="tren-area">
+              <clipPath id={uid + '-area'}>
                 <rect x={m.kiri} y={m.atas - 4} width={w} height={h + 4} />
               </clipPath>
             </defs>
@@ -255,7 +256,7 @@ export function TrenHuluHilir({
               </text>
             ))}
 
-            <g clipPath="url(#tren-area)">
+            <g clipPath={'url(#' + uid + '-area)'}>
               {olah.pita.map((p, i) => (
                 <rect
                   key={i}
@@ -263,7 +264,7 @@ export function TrenHuluHilir({
                   y={m.atas}
                   width={Math.max(x(p.sampai) - x(p.dari), 1.5)}
                   height={h}
-                  fill={p.jenis === 'mati' ? MERAH : KUNING}
+                  fill={p.jenis === 'mati' ? MERAH : UNGU}
                   opacity={p.jenis === 'mati' ? 0.1 : 0.09}
                 />
               ))}
@@ -272,7 +273,7 @@ export function TrenHuluHilir({
                 <line x1={m.kiri} x2={m.kiri + w} y1={yDebit(s.kapasitas)} y2={yDebit(s.kapasitas)} stroke={BIRU} strokeOpacity=".45" strokeWidth="1" strokeDasharray="3 4" />
               )}
               {b && adaBak && (
-                <line x1={m.kiri} x2={m.kiri + w} y1={yIsi(isi(b.batasBawah))} y2={yIsi(isi(b.batasBawah))} stroke={TOSKA} strokeOpacity=".5" strokeWidth="1" strokeDasharray="3 4" />
+                <line x1={m.kiri} x2={m.kiri + w} y1={yIsi(isi(b.batasBawah))} y2={yIsi(isi(b.batasBawah))} stroke={JINGGA} strokeOpacity=".5" strokeWidth="1" strokeDasharray="3 4" />
               )}
 
               {olah.putar.map((p) => (
@@ -284,16 +285,16 @@ export function TrenHuluHilir({
 
               {adaDebit && (
                 <>
-                  <path className="tren-luas" d={jalurDebit + 'V' + dasar + 'H' + x(olah.debit[0].t).toFixed(1) + 'Z'} fill="url(#tren-luas-debit)" />
+                  <path className="tren-luas" d={jalurDebit + 'V' + dasar + 'H' + x(olah.debit[0].t).toFixed(1) + 'Z'} fill={'url(#' + uid + '-luas)'} />
                   <path className="tren-garis" pathLength={1} d={jalurDebit} fill="none" stroke={BIRU} strokeWidth="2" strokeLinejoin="round" />
                 </>
               )}
               {adaBak && (
                 <>
-                  <path className="tren-garis" pathLength={1} d={jalurBak} fill="none" stroke={TOSKA} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                  <path className="tren-garis" pathLength={1} d={jalurBak} fill="none" stroke={JINGGA} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
                   {olah.baca.length <= 60 &&
                     olah.baca.map((p) => (
-                      <circle key={p.r.id} cx={x(p.t)} cy={yIsi(isi(p.r.tinggi))} r="2.75" fill={TOSKA} className="stroke-white dark:stroke-zinc-900" strokeWidth="1.5" />
+                      <circle key={p.r.id} cx={x(p.t)} cy={yIsi(isi(p.r.tinggi))} r="2.75" fill={JINGGA} className="stroke-white dark:stroke-zinc-900" strokeWidth="1.5" />
                     ))}
                 </>
               )}
@@ -327,7 +328,7 @@ export function TrenHuluHilir({
                 <span className="tabular-nums font-medium">{diKursor.debit ? angka(diKursor.debit.r.debit, 1) + ' L/detik' : 'belum dicatat'}</span>
               </div>
               <div className="flex items-baseline justify-between gap-3">
-                <Legenda warna={TOSKA} bentuk="garis">Bak</Legenda>
+                <Legenda warna={JINGGA} bentuk="garis">Bak</Legenda>
                 <span className="tabular-nums font-medium">
                   {diKursor.baca ? angka(diKursor.baca.r.tinggi) + ' m · ' + angka(isi(diKursor.baca.r.tinggi), 0) + '%' : 'belum dicatat'}
                 </span>
@@ -337,7 +338,7 @@ export function TrenHuluHilir({
             {(diKursor.pita.length > 0 || diKursor.putar.length > 0) && (
               <div className="mt-2 space-y-1 border-t border-[#f0f0f1] pt-2 dark:border-zinc-800">
                 {diKursor.pita.includes('mati') && <div style={{ color: MERAH }}>Sumber mati</div>}
-                {diKursor.pita.includes('rendah') && <div style={{ color: KUNING }}>Bak di bawah batas bawah</div>}
+                {diKursor.pita.includes('rendah') && <div style={{ color: UNGU }}>Bak di bawah batas bawah</div>}
                 {diKursor.putar.map((p) => (
                   <div key={p.r.id} className="flex items-baseline justify-between gap-3">
                     <span className="truncate">{p.valve.nama}</span>
@@ -352,12 +353,12 @@ export function TrenHuluHilir({
 
       <div className={cn('flex flex-wrap gap-x-4 gap-y-1.5 px-5 pb-4 pt-1 text-[11.5px]', MUTED)}>
         <Legenda warna={BIRU} bentuk="garis">Debit {s?.nama ?? 'sumber'} (L/detik, sumbu kiri)</Legenda>
-        <Legenda warna={TOSKA} bentuk="garis">Isi {b?.nama ?? 'bak'} (%, sumbu kanan)</Legenda>
+        <Legenda warna={JINGGA} bentuk="garis">Isi {b?.nama ?? 'bak'} (%, sumbu kanan)</Legenda>
         <Legenda warna={BIRU} bentuk="putus">Kapasitas sumber</Legenda>
-        <Legenda warna={TOSKA} bentuk="putus">Batas bawah bak</Legenda>
+        <Legenda warna={JINGGA} bentuk="putus">Batas bawah bak</Legenda>
         <Legenda warna="#52525b" bentuk="tanda">Valve diputar</Legenda>
         <Legenda warna={MERAH} bentuk="pita">Sumber mati</Legenda>
-        <Legenda warna={KUNING} bentuk="pita">Bak rendah</Legenda>
+        <Legenda warna={UNGU} bentuk="pita">Bak rendah</Legenda>
       </div>
     </div>
   );
@@ -374,6 +375,7 @@ export function TrenProduksi({
   akhir: number;
 }) {
   const [ref, lebar] = useLebar();
+  const uid = 'tren' + useId().replace(/[^a-zA-Z0-9]/g, '');
   const [sorot, setSorot] = useState<number | null>(null);
   const bulanan = akhir - awal > 100 * HARI;
 
@@ -448,7 +450,7 @@ export function TrenProduksi({
         {lebar > 0 && ada && (
           <svg key={awal + '-' + batang.length} width={lebar} height={tinggi} role="img" aria-label={'Produksi ' + (bulanan ? 'per bulan' : 'per hari')} className="block touch-pan-y">
             <defs>
-              <pattern id="tren-arsir" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <pattern id={uid + '-arsir'} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                 <rect width="5" height="5" fill={BIRU} opacity=".28" />
                 <rect width="2" height="5" fill={BIRU} opacity=".55" />
               </pattern>
@@ -477,7 +479,7 @@ export function TrenProduksi({
                       width={tebal}
                       height={Math.max(m.atas + h - y(b.m3), b.m3 > 0 ? 1.5 : 0)}
                       rx={Math.min(tebal / 4, 3)}
-                      fill={penuh ? BIRU : 'url(#tren-arsir)'}
+                      fill={penuh ? BIRU : 'url(#' + uid + '-arsir)'}
                       opacity={sorot === null || sorot === i ? 1 : 0.55}
                     />
                   )}

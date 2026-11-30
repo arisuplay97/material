@@ -140,9 +140,11 @@ export default function DiagnosisDistribusi() {
     if (d.getTime() > Date.now() + 60000) return setPesan('Waktu input tidak boleh di masa depan.');
     setPesan(null);
     setMenyimpan(true);
+    let bakTersimpan = false;
     try {
       if (tinggiBerubah) {
         await kirimDistribusi('pembacaan', { bakId: bak.id, tinggi: h, tekanan: null, waktu: d.toISOString(), catatan });
+        bakTersimpan = true;
       }
       if (valveBerubah.length > 0) {
         await kirimDistribusi('valve', {
@@ -156,7 +158,13 @@ export default function DiagnosisDistribusi() {
       toast.success('Input tersimpan. Peta sebaran ikut diperbarui.');
       await muat();
     } catch (err) {
-      setPesan((err as Error).message);
+      if (bakTersimpan) {
+        // Tinggi air sudah masuk. Muat ulang supaya simpan berikutnya hanya mengirim putaran valve, bukan tinggi air lagi.
+        await muat().catch(() => undefined);
+        setPesan('Tinggi air sudah tersimpan, tetapi putaran valve belum: ' + (err as Error).message + ' Tekan Simpan lagi untuk mengirim putaran valve.');
+      } else {
+        setPesan((err as Error).message);
+      }
     } finally {
       setMenyimpan(false);
     }
