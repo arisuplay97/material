@@ -230,6 +230,7 @@ function bolehEdit(user: SessionUser, r: any): boolean {
 }
 
 type Jenis = 'pembacaan' | 'valve' | 'sumber';
+type Kueri = ReturnType<Sql['query']>;
 const HAK_ISI = { pembacaan: 'in_bak', valve: 'in_valve', sumber: 'in_sumber' } as const;
 const bolehIsi = (user: SessionUser, jenis: Jenis) => user.modules.includes('distribusi') && user.modules.includes(HAK_ISI[jenis]);
 const JENIS_SUMBER = ['mata_air', 'sumur', 'intake', 'ipa', 'lain'];
@@ -412,13 +413,16 @@ async function addValveInput(sql: Sql, user: SessionUser, body: any, res: any) {
     rows.push([valve.id, putaran]);
   }
   const catatan = cleanNote(body.catatan);
-  for (const [valveId, putaran] of rows) {
-    await sql.query(
-      `INSERT INTO dist_valve_input (valve_id, waktu, putaran, catatan, petugas_id, petugas_nama)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [valveId, waktu.toISOString(), putaran, catatan, user.id, user.name],
-    );
-  }
+  // Satu transaksi: semua putaran tersimpan, atau tidak sama sekali.
+  await sql.transaction(
+    rows.map(([valveId, putaran]) =>
+      sql.query(
+        `INSERT INTO dist_valve_input (valve_id, waktu, putaran, catatan, petugas_id, petugas_nama)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [valveId, waktu.toISOString(), putaran, catatan, user.id, user.name],
+      ),
+    ),
+  );
   return res.status(201).json({ ok: true });
 }
 
@@ -437,6 +441,7 @@ async function editInput(sql: Sql, user: SessionUser, jenis: Jenis, body: any, r
   const waktuLama = new Date(r.waktu).toISOString();
 
   let sebelum: Record<string, unknown>, sesudah: Record<string, unknown>;
+  let ubah: Kueri;
   if (jenis === 'pembacaan') {
     const bak: any = await sql.query('SELECT tinggi_m FROM dist_bak WHERE id = $1', [r.bak_id]);
     const kapasitas = Number(bak[0].tinggi_m);
@@ -450,7 +455,7 @@ async function editInput(sql: Sql, user: SessionUser, jenis: Jenis, body: any, r
     sebelum = { waktu: waktuLama, tinggi: Number(r.tinggi_m), tekanan: r.tekanan_bar === null ? null : Number(r.tekanan_bar), catatan: r.catatan };
     sesudah = { waktu: waktu.toISOString(), tinggi, tekanan, catatan };
     if (JSON.stringify(sebelum) === JSON.stringify(sesudah)) return res.status(200).json({ ok: true });
-    await sql.query(
+    ubah = sql.query(
       `UPDATE dist_pembacaan SET waktu = $2, tinggi_m = $3, tekanan_bar = $4, catatan = $5,
        diedit_pada = now(), diedit_oleh = $6, sebelum = $7::jsonb WHERE id = $1`,
       [r.id, waktu.toISOString(), tinggi, tekanan, catatan, user.name, JSON.stringify(sebelum)],
@@ -461,7 +466,7 @@ async function editInput(sql: Sql, user: SessionUser, jenis: Jenis, body: any, r
     sebelum = { waktu: waktuLama, debit: Number(r.debit_lps), catatan: r.catatan };
     sesudah = { waktu: waktu.toISOString(), debit, catatan };
     if (JSON.stringify(sebelum) === JSON.stringify(sesudah)) return res.status(200).json({ ok: true });
-    await sql.query(
+    ubah = sql.query(
       `UPDATE dist_sumber_input SET waktu = $2, debit_lps = $3, catatan = $4,
        diedit_pada = now(), diedit_oleh = $5, sebelum = $6::jsonb WHERE id = $1`,
       [r.id, waktu.toISOString(), debit, catatan, user.name, JSON.stringify(sebelum)],
@@ -474,20 +479,39 @@ async function editInput(sql: Sql, user: SessionUser, jenis: Jenis, body: any, r
     sebelum = { waktu: waktuLama, putaran: Number(r.putaran), catatan: r.catatan };
     sesudah = { waktu: waktu.toISOString(), putaran, catatan };
     if (JSON.stringify(sebelum) === JSON.stringify(sesudah)) return res.status(200).json({ ok: true });
-    await sql.query(
+    ubah = sql.query(
       `UPDATE dist_valve_input SET waktu = $2, putaran = $3, catatan = $4,
        diedit_pada = now(), diedit_oleh = $5, sebelum = $6::jsonb WHERE id = $1`,
       [r.id, waktu.toISOString(), putaran, catatan, user.name, JSON.stringify(sebelum)],
     );
   }
-  await sql.query(
-    'INSERT INTO dist_edit_log (jenis, ref_id, sebelum, sesudah, editor_id, editor_nama) VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6)',
-    [jenis, r.id, JSON.stringify(sebelum), JSON.stringify(sesudah), user.id, user.name],
-  );
+  // Perubahan dan jejak auditnya tersimpan bersama.
+  await sql.transaction([
+    ubah,
+    sql.query(
+      'INSERT INTO dist_edit_log (jenis, ref_id, sebelum, sesudah, editor_id, editor_nama) VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6)',
+      [jenis, r.id, JSON.stringify(sebelum), JSON.stringify(sesudah), user.id, user.name],
+    ),
+  ]);
   return res.status(200).json({ ok: true });
 }
 
+const kosong = (v: unknown) => v === null || v === undefined || v === '';
+const idBaru = async (sql: Sql, tabel: 'dist_bak' | 'dist_sumber' | 'dist_valve'): Promise<number> => {
+  const r: any = await sql.query("SELECT nextval(pg_get_serial_sequence($1, 'id'))::int AS id", [tabel]);
+  return r[0].id;
+};
+
+/**
+ * Simpan Master. Semua isian diperiksa dulu, lalu seluruh perubahan dijalankan dalam satu transaksi,
+ * sehingga kegagalan di tengah tidak meninggalkan master setengah tersimpan.
+ * Baris contoh tetap berlabel DEMO selama isinya tidak diubah.
+ */
 async function saveMaster(sql: Sql, body: any, res: any) {
+  const tulis: Kueri[] = [sql.query('SELECT pg_advisory_xact_lock(7420126)')];
+  const bakLama = ((await sql.query('SELECT id FROM dist_bak ORDER BY id')) as any[]).map((x) => x.id as number);
+  let bakBaru: number | null = null;
+
   const b = body.bak;
   if (b) {
     const nama = String(b.nama ?? '').trim().slice(0, 120);
@@ -499,11 +523,11 @@ async function saveMaster(sql: Sql, body: any, res: any) {
       return bad(res, 'Batas bawah harus lebih kecil dari batas atas, dan batas atas tidak melebihi tinggi bak.');
     }
     const lat = num(b.lat), lng = num(b.lng);
-    const adaKoordinat = !(b.lat === null || b.lat === undefined || b.lat === '') || !(b.lng === null || b.lng === undefined || b.lng === '');
+    const adaKoordinat = !kosong(b.lat) || !kosong(b.lng);
     if (adaKoordinat && !(lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180)) {
       return bad(res, 'Koordinat bak tidak valid. Isi latitude dan longitude, atau kosongkan keduanya.');
     }
-    const target = b.targetTahan === undefined || b.targetTahan === null || b.targetTahan === '' ? null : num(b.targetTahan);
+    const target = kosong(b.targetTahan) ? null : num(b.targetTahan);
     if (target !== null && !(target >= 1 && target <= 168)) return bad(res, 'Isi target tahan antara 1 dan 168 jam.');
     const maxRead: any = await sql.query(
       'SELECT COALESCE(MAX(tinggi_m), 0)::float AS m FROM dist_pembacaan WHERE bak_id = $1 AND is_demo = FALSE',
@@ -516,26 +540,40 @@ async function saveMaster(sql: Sql, body: any, res: any) {
     const spam = String(b.spam ?? '').trim().slice(0, 120) || null;
     const satuan = b.satuanTekanan === 'kg' ? 'kg' : 'bar';
     if (num(b.id) > 0) {
-      await sql.query(
-        `UPDATE dist_bak SET nama = $2, tinggi_m = $3, luas_dasar_m2 = $4, batas_bawah_m = $5, batas_atas_m = $6,
-         satuan_tekanan = $7, latitude = $8, longitude = $9,
-         target_tahan_jam = COALESCE($10, target_tahan_jam),
-         spam = CASE WHEN $11::boolean THEN $12 ELSE spam END, is_demo = FALSE WHERE id = $1`,
-        [num(b.id), nama, tinggi, luas, lo, hi, satuan, adaKoordinat ? lat : null, adaKoordinat ? lng : null, target, gantiSpam, spam],
+      const isi = [num(b.id), nama, tinggi, luas, lo, hi, satuan, adaKoordinat ? lat : null, adaKoordinat ? lng : null, target, gantiSpam, spam];
+      tulis.push(
+        // Label DEMO baru dicabut kalau isi bak benar-benar diubah.
+        sql.query(
+          `UPDATE dist_bak SET is_demo = FALSE WHERE id = $1 AND is_demo AND NOT (
+             nama = $2 AND tinggi_m = $3 AND luas_dasar_m2 = $4 AND batas_bawah_m = $5 AND batas_atas_m = $6
+             AND satuan_tekanan = $7 AND latitude IS NOT DISTINCT FROM $8 AND longitude IS NOT DISTINCT FROM $9
+             AND ($10::numeric IS NULL OR target_tahan_jam = $10::numeric)
+             AND (NOT $11::boolean OR spam IS NOT DISTINCT FROM $12))`,
+          isi,
+        ),
+        sql.query(
+          `UPDATE dist_bak SET nama = $2, tinggi_m = $3, luas_dasar_m2 = $4, batas_bawah_m = $5, batas_atas_m = $6,
+           satuan_tekanan = $7, latitude = $8, longitude = $9,
+           target_tahan_jam = COALESCE($10, target_tahan_jam),
+           spam = CASE WHEN $11::boolean THEN $12 ELSE spam END WHERE id = $1`,
+          isi,
+        ),
       );
     } else {
-      const jumlah: any = await sql.query('SELECT count(*)::int AS n FROM dist_bak');
-      if (jumlah[0].n >= 60) return bad(res, 'Jumlah bak sudah mencapai batas 60.');
-      await sql.query(
-        `INSERT INTO dist_bak (nama, tinggi_m, luas_dasar_m2, batas_bawah_m, batas_atas_m, satuan_tekanan, latitude, longitude, target_tahan_jam, spam)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, 24), $10)`,
-        [nama, tinggi, luas, lo, hi, satuan, adaKoordinat ? lat : null, adaKoordinat ? lng : null, target, spam],
-      );
+      if (bakLama.length >= 60) return bad(res, 'Jumlah bak sudah mencapai batas 60.');
+      bakBaru = await idBaru(sql, 'dist_bak');
+      tulis.push(sql.query(
+        `INSERT INTO dist_bak (id, nama, tinggi_m, luas_dasar_m2, batas_bawah_m, batas_atas_m, satuan_tekanan, latitude, longitude, target_tahan_jam, spam)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, 24), $11)`,
+        [bakBaru, nama, tinggi, luas, lo, hi, satuan, adaKoordinat ? lat : null, adaKoordinat ? lng : null, target, spam],
+      ));
     }
   }
+  const bakSemua = bakBaru === null ? bakLama : [...bakLama, bakBaru];
+  const bakSah = new Set<number>(bakSemua);
 
   if (Array.isArray(body.sumber)) {
-    const bakIds = new Set<number>(((await sql.query('SELECT id FROM dist_bak')) as any[]).map((x) => x.id));
+    const keep: number[] = [];
     const bersih: any[] = [];
     for (const s of body.sumber.slice(0, 40)) {
       const nama = String(s.nama ?? '').trim().slice(0, 120);
@@ -545,7 +583,7 @@ async function saveMaster(sql: Sql, body: any, res: any) {
       if (!(kapasitas > 0 && kapasitas <= 5000)) return bad(res, `Kapasitas ${nama} harus lebih dari 0 dan paling besar 5.000 L/detik.`);
       if (!(ambang >= 1 && ambang <= 100)) return bad(res, `Ambang waspada ${nama} harus antara 1 dan 100 persen.`);
       const lat = num(s.lat), lng = num(s.lng);
-      const adaKoordinat = !(s.lat === null || s.lat === undefined || s.lat === '') || !(s.lng === null || s.lng === undefined || s.lng === '');
+      const adaKoordinat = !kosong(s.lat) || !kosong(s.lng);
       if (adaKoordinat && !(lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180)) {
         return bad(res, `Koordinat ${nama} tidak valid. Isi latitude dan longitude, atau kosongkan keduanya.`);
       }
@@ -557,47 +595,63 @@ async function saveMaster(sql: Sql, body: any, res: any) {
         ambang,
         lat: adaKoordinat ? lat : null,
         lng: adaKoordinat ? lng : null,
-        bakIds: (Array.isArray(s.bakIds) ? s.bakIds : []).map(Number).filter((id: number) => bakIds.has(id)),
+        bakIds: (Array.isArray(s.bakIds) ? s.bakIds : []).map(Number).filter((id: number) => bakSah.has(id)),
       });
     }
-    const keep: number[] = [];
     for (const s of bersih) {
-      let id = s.id;
+      let id: number = s.id;
       if (id) {
-        await sql.query(
-          `UPDATE dist_sumber SET nama = $2, jenis = $3, kapasitas_lps = $4, ambang_waspada_pct = $5,
-           latitude = $6, longitude = $7, is_demo = FALSE WHERE id = $1`,
-          [id, s.nama, s.jenis, s.kapasitas, s.ambang, s.lat, s.lng],
+        const isi = [id, s.nama, s.jenis, s.kapasitas, s.ambang, s.lat, s.lng];
+        tulis.push(
+          sql.query(
+            `UPDATE dist_sumber SET is_demo = FALSE WHERE id = $1 AND is_demo AND NOT (
+               nama = $2 AND jenis = $3 AND kapasitas_lps = $4 AND ambang_waspada_pct = $5
+               AND latitude IS NOT DISTINCT FROM $6 AND longitude IS NOT DISTINCT FROM $7)`,
+            isi,
+          ),
+          sql.query(
+            `UPDATE dist_sumber SET nama = $2, jenis = $3, kapasitas_lps = $4, ambang_waspada_pct = $5,
+             latitude = $6, longitude = $7 WHERE id = $1`,
+            isi,
+          ),
         );
       } else {
-        const ins: any = await sql.query(
-          `INSERT INTO dist_sumber (nama, jenis, kapasitas_lps, ambang_waspada_pct, latitude, longitude)
-           VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-          [s.nama, s.jenis, s.kapasitas, s.ambang, s.lat, s.lng],
-        );
-        id = ins[0].id;
+        id = await idBaru(sql, 'dist_sumber');
+        tulis.push(sql.query(
+          `INSERT INTO dist_sumber (id, nama, jenis, kapasitas_lps, ambang_waspada_pct, latitude, longitude)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [id, s.nama, s.jenis, s.kapasitas, s.ambang, s.lat, s.lng],
+        ));
       }
       keep.push(id);
-      await sql.query('DELETE FROM dist_sumber_bak WHERE sumber_id = $1 AND NOT (bak_id = ANY($2::int[]))', [id, s.bakIds]);
-      for (const b of s.bakIds) {
-        await sql.query('INSERT INTO dist_sumber_bak (sumber_id, bak_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, b]);
+      tulis.push(sql.query('DELETE FROM dist_sumber_bak WHERE sumber_id = $1 AND NOT (bak_id = ANY($2::int[]))', [id, s.bakIds]));
+      for (const bakId of s.bakIds) {
+        tulis.push(sql.query(
+          `INSERT INTO dist_sumber_bak (sumber_id, bak_id)
+           SELECT $1::int, $2::int WHERE EXISTS (SELECT 1 FROM dist_sumber WHERE id = $1::int)
+           ON CONFLICT DO NOTHING`,
+          [id, bakId],
+        ));
       }
     }
     // Sumber yang sudah punya catatan petugas tidak dihapus, hanya dinonaktifkan.
-    await sql.query(
-      `UPDATE dist_sumber SET aktif = FALSE WHERE aktif AND NOT (id = ANY($1::int[]))
-       AND EXISTS (SELECT 1 FROM dist_sumber_input i WHERE i.sumber_id = dist_sumber.id AND NOT i.is_demo)`,
-      [keep],
+    tulis.push(
+      sql.query(
+        `UPDATE dist_sumber SET aktif = FALSE WHERE aktif AND NOT (id = ANY($1::int[]))
+         AND EXISTS (SELECT 1 FROM dist_sumber_input i WHERE i.sumber_id = dist_sumber.id AND NOT i.is_demo)`,
+        [keep],
+      ),
+      sql.query('DELETE FROM dist_sumber_bak WHERE sumber_id IN (SELECT id FROM dist_sumber WHERE NOT aktif)'),
+      sql.query('DELETE FROM dist_sumber WHERE aktif AND NOT (id = ANY($1::int[]))', [keep]),
     );
-    await sql.query('DELETE FROM dist_sumber_bak WHERE sumber_id IN (SELECT id FROM dist_sumber WHERE NOT aktif)');
-    await sql.query('DELETE FROM dist_sumber WHERE aktif AND NOT (id = ANY($1::int[]))', [keep]);
   }
 
+  let valveSah = new Set<number>(((await sql.query('SELECT id FROM dist_valve WHERE aktif')) as any[]).map((v) => v.id));
   if (Array.isArray(body.valves)) {
-    const bakRows: any = await sql.query('SELECT id FROM dist_bak ORDER BY id');
-    const bakSah = new Set<number>(bakRows.map((x: any) => x.id));
-    const bakPertama = bakRows[0]?.id;
+    const bakPertama = bakSemua[0];
     const keep: number[] = [];
+    const baru: number[] = [];
+    const bersih: { id: number | null; nama: string; penuh: number; ambang: number; bakId: number | null }[] = [];
     for (const v of body.valves.slice(0, 40)) {
       const nama = String(v.nama ?? '').trim().slice(0, 120);
       const penuh = num(v.putaranPenuh);
@@ -605,45 +659,69 @@ async function saveMaster(sql: Sql, body: any, res: any) {
       if (!nama) return bad(res, 'Nama valve wajib diisi.');
       if (!(penuh > 0 && penuh <= 500)) return bad(res, `Putaran penuh ${nama} harus lebih dari 0.`);
       if (!(ambang >= 1 && ambang <= 100)) return bad(res, `Ambang waspada ${nama} harus antara 1 dan 100 persen.`);
-      if (num(v.id) > 0) {
-        await sql.query(
-          'UPDATE dist_valve SET nama = $2, putaran_penuh = $3, ambang_waspada_pct = $4, bak_id = COALESCE($5, bak_id), is_demo = FALSE WHERE id = $1',
-          [num(v.id), nama, penuh, ambang, bakSah.has(num(v.bakId)) ? num(v.bakId) : null],
+      bersih.push({ id: num(v.id) > 0 ? num(v.id) : null, nama, penuh, ambang, bakId: bakSah.has(num(v.bakId)) ? num(v.bakId) : null });
+    }
+    if (bersih.some((v) => v.id === null && v.bakId === null) && bakPertama === undefined) return bad(res, 'Buat bak dulu sebelum menambah valve.');
+    for (const v of bersih) {
+      if (v.id) {
+        const isi = [v.id, v.nama, v.penuh, v.ambang, v.bakId];
+        tulis.push(
+          sql.query(
+            `UPDATE dist_valve SET is_demo = FALSE WHERE id = $1 AND is_demo AND NOT (
+               nama = $2 AND putaran_penuh = $3 AND ambang_waspada_pct = $4 AND ($5::int IS NULL OR bak_id = $5::int))`,
+            isi,
+          ),
+          sql.query(
+            'UPDATE dist_valve SET nama = $2, putaran_penuh = $3, ambang_waspada_pct = $4, bak_id = COALESCE($5, bak_id) WHERE id = $1',
+            isi,
+          ),
         );
-        keep.push(num(v.id));
+        keep.push(v.id);
       } else {
-        const ins: any = await sql.query(
-          'INSERT INTO dist_valve (bak_id, nama, putaran_penuh, ambang_waspada_pct) VALUES ($1, $2, $3, $4) RETURNING id',
-          [bakSah.has(num(v.bakId)) ? num(v.bakId) : bakPertama, nama, penuh, ambang],
-        );
-        keep.push(ins[0].id);
+        const id = await idBaru(sql, 'dist_valve');
+        tulis.push(sql.query(
+          'INSERT INTO dist_valve (id, bak_id, nama, putaran_penuh, ambang_waspada_pct) VALUES ($1, $2, $3, $4, $5)',
+          [id, v.bakId ?? bakPertama, v.nama, v.penuh, v.ambang],
+        ));
+        keep.push(id);
+        baru.push(id);
       }
     }
     // Valve yang sudah punya catatan petugas tidak dihapus, hanya dinonaktifkan, supaya riwayatnya tetap ada.
-    await sql.query(
-      `UPDATE dist_valve SET aktif = FALSE WHERE aktif AND NOT (id = ANY($1::int[]))
-       AND EXISTS (SELECT 1 FROM dist_valve_input i WHERE i.valve_id = dist_valve.id AND NOT i.is_demo)`,
-      [keep],
+    tulis.push(
+      sql.query(
+        `UPDATE dist_valve SET aktif = FALSE WHERE aktif AND NOT (id = ANY($1::int[]))
+         AND EXISTS (SELECT 1 FROM dist_valve_input i WHERE i.valve_id = dist_valve.id AND NOT i.is_demo)`,
+        [keep],
+      ),
+      sql.query('DELETE FROM dist_zona WHERE valve_id IN (SELECT id FROM dist_valve WHERE NOT aktif)'),
+      sql.query('DELETE FROM dist_valve WHERE aktif AND NOT (id = ANY($1::int[]))', [keep]),
     );
-    await sql.query('DELETE FROM dist_zona WHERE valve_id IN (SELECT id FROM dist_valve WHERE NOT aktif)');
-    await sql.query('DELETE FROM dist_valve WHERE aktif AND NOT (id = ANY($1::int[]))', [keep]);
+    valveSah = new Set<number>([...keep.filter((id) => valveSah.has(id)), ...baru]);
   }
 
   if (Array.isArray(body.zona)) {
-    const valves: any = await sql.query('SELECT id FROM dist_valve WHERE aktif');
-    const valid = new Set<number>(valves.map((v: any) => v.id));
-    const rows = body.zona
-      .slice(0, 2000)
-      .map((z: any) => ({ kode: String(z.kodeWilayah ?? '').trim().slice(0, 20), valveId: num(z.valveId) }))
-      .filter((z: any) => z.kode && valid.has(z.valveId));
-    await sql.query('DELETE FROM dist_zona');
-    for (const z of rows) {
-      await sql.query(
-        'INSERT INTO dist_zona (kode_wilayah, valve_id) VALUES ($1, $2) ON CONFLICT (kode_wilayah) DO UPDATE SET valve_id = EXCLUDED.valve_id',
-        [z.kode, z.valveId],
-      );
+    // Kode wilayah yang terkirim dua kali: yang terakhir yang dipakai.
+    const peta = new Map<string, number>();
+    for (const z of body.zona.slice(0, 2000)) {
+      const kode = String(z?.kodeWilayah ?? '').trim().slice(0, 20);
+      const valveId = num(z?.valveId);
+      if (kode && valveSah.has(valveId)) peta.set(kode, valveId);
     }
+    const kode = [...peta.keys()];
+    tulis.push(
+      sql.query('DELETE FROM dist_zona WHERE NOT (kode_wilayah = ANY($1::text[]))', [kode]),
+      sql.query(
+        `INSERT INTO dist_zona (kode_wilayah, valve_id)
+         SELECT z.kode, z.valve_id FROM unnest($1::text[], $2::int[]) AS z(kode, valve_id)
+         WHERE EXISTS (SELECT 1 FROM dist_valve v WHERE v.id = z.valve_id AND v.aktif)
+         ON CONFLICT (kode_wilayah) DO UPDATE SET valve_id = EXCLUDED.valve_id,
+           is_demo = dist_zona.is_demo AND dist_zona.valve_id = EXCLUDED.valve_id`,
+        [kode, [...peta.values()]],
+      ),
+    );
   }
+  await sql.transaction(tulis);
   return res.status(200).json({ ok: true });
 }
 
@@ -718,9 +796,11 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ ok: true });
     }
     if (action === 'hapus-demo') {
-      await sql.query('DELETE FROM dist_sumber_input WHERE is_demo');
-      await sql.query('DELETE FROM dist_pembacaan WHERE is_demo');
-      await sql.query('DELETE FROM dist_valve_input WHERE is_demo');
+      await sql.transaction([
+        sql.query('DELETE FROM dist_sumber_input WHERE is_demo'),
+        sql.query('DELETE FROM dist_pembacaan WHERE is_demo'),
+        sql.query('DELETE FROM dist_valve_input WHERE is_demo'),
+      ]);
       return res.status(200).json({ ok: true });
     }
     return bad(res, 'Aksi tidak dikenal.');
