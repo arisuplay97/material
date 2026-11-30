@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { MapContainer, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -16,6 +17,7 @@ import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/li
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
 import MapLibrePrimaryMap, { MapPerformanceMetrics } from '@/components/map/MapLibrePrimaryMap';
 import { toast } from 'sonner';
+import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
   Search,
   Layers,
@@ -1109,7 +1111,67 @@ export default function GisMap() {
   });
 
   // Pewarnaan titik pelanggan: 'wilayah' (warna dekade) | 'status' (ekspresi match berdasarkan status_sambungan)
-  const [colorBy, setColorBy] = useState<'wilayah' | 'status'>('wilayah');
+  const [colorBy, setColorBy] = useState<'wilayah' | 'status' | 'distribusi'>(() =>
+    new URLSearchParams(window.location.search).get('warna') === 'distribusi' ? 'distribusi' : 'wilayah',
+  );
+
+  // Status distribusi dari input bak dan valve terakhir (aturan per zona).
+  const { data: distribusi } = useDistribusi(1);
+  const distribusiPeta = useMemo(() => {
+    if (!distribusi || distribusi.bak.length === 0) return null;
+    const perWilayah = wilayahSemuaBak(distribusi);
+    const warna = new Map<string, string>();
+    for (const [kode, t] of perWilayah) warna.set(kode, TINGKAT_WARNA[t]);
+    const jumlah: Record<Tingkat | 'luar', number> = { normal: 0, waspada: 0, terganggu: 0, luar: 0 };
+    for (const c of pelangganList) jumlah[perWilayah.get(c.kode_wilayah) ?? 'luar']++;
+    const sumber = distribusi.bak
+      .filter((bak) => bak.lat !== null && bak.lng !== null)
+      .map((bak) => {
+        const baca = distribusi.pembacaanTerakhir.find((p) => p.bakId === bak.id) ?? null;
+        const st = baca ? statusBak(bak, baca.tinggi) : null;
+        return {
+            lat: bak.lat as number,
+            lng: bak.lng as number,
+            nama: bak.nama,
+            warna: st ? TINGKAT_WARNA[st.tingkat] : WARNA_LUAR_ZONA,
+            html:
+              '<div class="gis-sumber-card"><div class="gis-sumber-title">' + escapeHtml(bak.nama) +
+              (bak.isDemo ? ' <span class="gis-sumber-demo">DEMO</span>' : '') + '</div>' +
+              (baca && st
+                ? '<div class="gis-sumber-value">' + angka((baca.tinggi / bak.tinggi) * 100, 1) + '%</div>' +
+                  '<div class="gis-sumber-status"><i style="background:' + TINGKAT_WARNA[st.tingkat] + '"></i>' + st.label + '</div>' +
+                  '<dl><dt>Tinggi air</dt><dd>' + angka(baca.tinggi) + ' m dari ' + angka(bak.tinggi) + ' m</dd>' +
+                  '<dt>Dibaca</dt><dd>' + escapeHtml(waktuTeks(baca.waktu)) + '</dd></dl>'
+                : '<div class="gis-sumber-empty">Belum ada pembacaan.</div>') +
+              (bak.isDemo ? '<p>Lokasi dan angka masih contoh.</p>' : '') +
+              '<a href="/distribusi/monitoring">Buka monitoring bak</a></div>',
+        };
+      });
+    const titikSumber = distribusi.sumber
+      .filter((s) => s.lat !== null && s.lng !== null)
+      .map((s) => {
+        const input = distribusi.sumberTerakhir.find((i) => i.sumberId === s.id) ?? null;
+        const ss = input ? statusSumber(s, input.debit) : null;
+        return {
+          lat: s.lat as number,
+          lng: s.lng as number,
+          nama: s.nama,
+          warna: ss ? TINGKAT_WARNA[ss.tingkat] : WARNA_LUAR_ZONA,
+          html:
+            '<div class="gis-sumber-card"><div class="gis-sumber-title">' + escapeHtml(s.nama) +
+            (s.isDemo ? ' <span class="gis-sumber-demo">DEMO</span>' : '') + '</div>' +
+            (input && ss
+              ? '<div class="gis-sumber-value">' + angka(input.debit, 1) + ' L/detik</div>' +
+                '<div class="gis-sumber-status"><i style="background:' + TINGKAT_WARNA[ss.tingkat] + '"></i>' + ss.label + '</div>' +
+                '<dl><dt>Kapasitas</dt><dd>' + angka(s.kapasitas, 1) + ' L/detik</dd>' +
+                '<dt>Dicatat</dt><dd>' + escapeHtml(waktuTeks(input.waktu)) + '</dd></dl>'
+              : '<div class="gis-sumber-empty">Belum ada catatan debit.</div>') +
+            (s.isDemo ? '<p>Lokasi dan angka masih contoh.</p>' : '') +
+            '<a href="/distribusi/sumber">Buka sumber air</a></div>',
+        };
+      });
+    return { warna, jumlah, sumber, titikSumber };
+  }, [distribusi, pelangganList]);
 
   // Visibilitas layer Batas Wilayah Kecamatan & Centroid Dekade (default nonaktif agar peta bersih)
   const [showBoundaries, setShowBoundaries] = useState<boolean>(false);
@@ -2419,10 +2481,10 @@ export default function GisMap() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => setColorBy(colorBy === 'wilayah' ? 'status' : 'wilayah')}
+                        onClick={() => setColorBy(colorBy === 'wilayah' ? 'status' : colorBy === 'status' ? 'distribusi' : 'wilayah')}
                         className="h-6 px-2.5 text-[11.5px]"
                       >
-                        {colorBy === 'status' ? 'Status sambungan' : 'Wilayah dekade'}
+                        {colorBy === 'status' ? 'Status sambungan' : colorBy === 'distribusi' ? 'Status distribusi' : 'Wilayah dekade'}
                       </Button>
                     </div>
                   </>
@@ -3238,6 +3300,47 @@ export default function GisMap() {
         </Card>
       )}
 
+      {mapEngine === 'maplibre' && (colorBy === 'distribusi' || (distribusiPeta && distribusiPeta.sumber.length + distribusiPeta.titikSumber.length > 0)) && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[#18181b] dark:text-zinc-100">
+          {colorBy === 'distribusi' && (
+            <>
+              <span className="font-medium">Status distribusi</span>
+              {distribusiPeta ? (
+                <>
+                  {(['terganggu', 'waspada', 'normal'] as Tingkat[]).map((t) => (
+                    <span key={t} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <i className="h-2 w-2 rounded-full" style={{ background: TINGKAT_WARNA[t] }} />
+                      {TINGKAT_LABEL[t]}
+                      <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah[t], 0)}</b>
+                    </span>
+                  ))}
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#71717a] dark:text-zinc-400">
+                    <i className="h-2 w-2 rounded-full" style={{ background: WARNA_LUAR_ZONA }} />
+                    Di luar zona
+                    <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah.luar, 0)}</b>
+                  </span>
+                </>
+              ) : (
+                <span className="text-[#71717a] dark:text-zinc-400">Data distribusi belum tersedia</span>
+              )}
+            </>
+          )}
+          {distribusiPeta && distribusiPeta.sumber.length + distribusiPeta.titikSumber.length > 0 && (
+            <span className={cn('inline-flex items-center gap-x-4 whitespace-nowrap', colorBy === 'distribusi' && 'border-l border-[#e5e7eb] pl-5 dark:border-zinc-700')}>
+              <span className="inline-flex items-center gap-1.5">
+                <i className="h-3 w-3 rounded-full border-[1.5px] border-current" />
+                Sumber air
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <i className="h-3 w-3 rounded-[3px] border-[1.5px] border-current" />
+                Bak
+              </span>
+              <span className="text-[#71717a] dark:text-zinc-400">Warna penanda mengikuti statusnya</span>
+            </span>
+          )}
+        </div>
+      )}
+
       {/* ── Viewport Peta Utama: MapLibre GL (Default) atau Leaflet (Fallback Flag) ── */}
       {mapEngine === 'maplibre' ? (
         <div className="w-full h-full overflow-hidden">
@@ -3253,6 +3356,9 @@ export default function GisMap() {
             basemapKey={basemapKey}
             useCluster={useCluster}
             colorBy={colorBy}
+            distribusiWarna={distribusiPeta?.warna}
+            sumber={distribusiPeta?.sumber}
+            titikSumber={distribusiPeta?.titikSumber}
             isTilted={isTilted}
             showCustomerPoints={showCustomerPoints}
             showBoundaries={showBoundaries}

@@ -2,9 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useLocation } from 'wouter';
-import { UserRole } from '@/types/pdam';
+import { halamanAwal } from '@/lib/access';
 import {
-  Shield,
   Lock,
   Mail,
   ArrowRight,
@@ -18,28 +17,12 @@ import {
 import { PdamSceneBg } from '@/components/auth/PdamSceneBg';
 import './login.css';
 
-const DEMO_ACCOUNTS: {
-  role: UserRole;
-  label: string;
-  desc: string;
-  icon: React.ElementType;
-  tone: string;
-}[] = [
-  {
-    role: 'admin',
-    label: 'Masuk Cepat sebagai Admin Data',
-    desc: 'Akses penuh verifikasi data & pemetaan GIS',
-    icon: Shield,
-    tone: 'bg-primary/10 text-primary',
-  },
-];
-
 export default function Login() {
-  const { login, loginAsDemo, user } = useAuth();
+  const { login, user, can } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [, setLocation] = useLocation();
 
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -49,30 +32,24 @@ export default function Login() {
   // Redirect if already authenticated
   useEffect(() => {
     if (user) {
-      setLocation('/dashboard');
+      // Akun petugas bak (Distribusi tanpa Peta) langsung ke halaman input.
+      setLocation(halamanAwal(can));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, setLocation]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
     setIsLoading(true);
 
-    const res = login(email, password);
+    const res = await login(username, password);
     if (!res.ok) {
       setErrorMessage(res.error);
       setShakeKey((k) => k + 1);
       setIsLoading(false);
       return;
     }
-
-    setLocation('/dashboard');
-  };
-
-  const handleQuickDemoLogin = (role: UserRole) => {
-    setErrorMessage('');
-    loginAsDemo(role);
-    setLocation('/dashboard');
   };
 
   return (
@@ -120,7 +97,7 @@ export default function Login() {
           <div className="mt-3.5">
             <h1 className="text-xl font-bold tracking-tight text-neutral-900 dark:text-white">Masuk ke Sistem</h1>
             <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-              Gunakan akun petugas atau klik masuk cepat di bawah.
+              Gunakan akun yang diberikan admin.
             </p>
           </div>
 
@@ -139,18 +116,20 @@ export default function Login() {
           {/* Login Form */}
           <form onSubmit={handleSubmit} className="mt-3.5 space-y-2.5">
             <div className="space-y-1">
-              <label htmlFor="login-email" className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
-                Email / ID Pegawai
+              <label htmlFor="login-username" className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+                Username
               </label>
               <div className="lg-field">
                 <Mail className="lg-field-icon w-3.5 h-3.5 left-3" />
                 <input
-                  id="login-email"
-                  type="email"
+                  id="login-username"
+                  type="text"
                   autoComplete="username"
-                  placeholder="sofiyan.hawari@pdamtiara.id"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="Username Anda"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
                   className="lg-input h-9 text-xs pl-8.5 bg-white/90 dark:bg-neutral-800/90 rounded-xl"
                   required
                 />
@@ -201,37 +180,6 @@ export default function Login() {
               </button>
             </div>
           </form>
-
-          {/* Quick Access Demo (Only Admin Data) */}
-          <div className="mt-3.5 pt-3 border-t border-neutral-200/60 dark:border-neutral-800/80">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-400">
-                Akses Uji Coba Cepat
-              </span>
-              <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-            </div>
-
-            <button
-              id="login-demo-admin"
-              type="button"
-              onClick={() => handleQuickDemoLogin('admin')}
-              className="lg-demo p-2 rounded-xl bg-white/70 dark:bg-neutral-800/60 hover:bg-white dark:hover:bg-neutral-800 border-neutral-200/80 dark:border-neutral-700 cursor-pointer w-full text-left"
-            >
-              <span className="flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Shield className="h-3.5 w-3.5" />
-              </span>
-              <span className="min-w-0 flex-1 ml-2">
-                <span className="block text-xs font-semibold leading-tight text-neutral-800 dark:text-neutral-200">
-                  Masuk sebagai Admin Data
-                </span>
-                <span className="mt-0.5 block text-[10.5px] leading-tight text-neutral-500 dark:text-neutral-400">
-                  Akses penuh verifikasi data & pemetaan GIS
-                </span>
-              </span>
-              <ArrowRight className="lg-demo-arrow h-3.5 w-3.5 text-primary shrink-0" />
-            </button>
-          </div>
 
           <p className="mt-3 text-center text-[10px] text-neutral-400">
             © 2026 PDAM Tirta Ardhia Rinjani • Lombok Tengah

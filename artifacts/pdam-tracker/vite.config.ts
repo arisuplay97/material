@@ -22,108 +22,56 @@ if (fs.existsSync(envPath)) {
   });
 }
 
+const LOCAL_API_ROUTES: Record<string, string> = {
+  '/api/gis/pelanggan': 'gis/pelanggan.ts',
+  '/api/pelanggan': 'gis/pelanggan.ts',
+  '/api/gis/wilayah': 'gis/wilayah.ts',
+  '/api/wilayah': 'gis/wilayah.ts',
+  '/api/gis/pipa': 'gis/pipa.ts',
+  '/api/auth': 'auth.ts',
+  '/api/users': 'users.ts',
+  '/api/distribusi': 'distribusi.ts',
+};
+
 function localApiPlugin() {
   return {
     name: 'local-api-handler',
     configureServer(server: any) {
       server.middlewares.use(async (req: any, res: any, next: any) => {
         const url = req.url ? req.url.split('?')[0] : '';
-        if (url === '/api/gis/pelanggan' || url === '/api/pelanggan') {
-          try {
-            const apiModule = await server.ssrLoadModule(path.resolve(import.meta.dirname, '../../api/gis/pelanggan.ts'));
-            const handler = apiModule.default || apiModule;
-            const customRes = {
-              setHeader(k: string, v: string) { res.setHeader(k, v); },
-              status(code: number) { res.statusCode = code; return this; },
-              json(data: any) {
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(data));
-              },
-              end() { res.end(); },
-            };
-            if (req.method === 'POST') {
-              let body = '';
-              req.on('data', (chunk: any) => { body += chunk; });
-              req.on('end', () => {
-                req.body = body;
-                handler(req, customRes);
+        const file = LOCAL_API_ROUTES[url];
+        if (!file) return next();
+        try {
+          const apiModule = await server.ssrLoadModule(path.resolve(import.meta.dirname, '../../api', file));
+          const handler = apiModule.default || apiModule;
+          const customRes = {
+            setHeader(k: string, v: string) { res.setHeader(k, v); },
+            status(code: number) { res.statusCode = code; return this; },
+            json(data: any) {
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify(data));
+            },
+            end() { res.end(); },
+          };
+          if (req.method === 'GET') {
+            await handler(req, customRes);
+          } else {
+            let body = '';
+            req.on('data', (chunk: any) => { body += chunk; });
+            req.on('end', () => {
+              req.body = body;
+              Promise.resolve(handler(req, customRes)).catch((e: any) => {
+                console.error('Local API error:', e);
+                res.statusCode = 500;
+                res.end(JSON.stringify({ ok: false, error: 'Local API error' }));
               });
-            } else {
-              await handler(req, customRes);
-            }
-            return;
-          } catch (e: any) {
-            console.error('Local API error:', e);
-            res.statusCode = 500;
-            res.end(JSON.stringify({ ok: false, error: e.message }));
-            return;
+            });
           }
+        } catch (e: any) {
+          console.error('Local API error:', e);
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: 'Local API error' }));
         }
-
-        if (url === '/api/gis/wilayah' || url === '/api/wilayah') {
-          try {
-            const apiModule = await server.ssrLoadModule(path.resolve(import.meta.dirname, '../../api/gis/wilayah.ts'));
-            const handler = apiModule.default || apiModule;
-            const customRes = {
-              setHeader(k: string, v: string) { res.setHeader(k, v); },
-              status(code: number) { res.statusCode = code; return this; },
-              json(data: any) {
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(data));
-              },
-              end() { res.end(); },
-            };
-            if (req.method === 'POST') {
-              let body = '';
-              req.on('data', (chunk: any) => { body += chunk; });
-              req.on('end', () => {
-                req.body = body;
-                handler(req, customRes);
-              });
-            } else {
-              await handler(req, customRes);
-            }
-            return;
-          } catch (e: any) {
-            console.error('Local API wilayah error:', e);
-            res.statusCode = 500;
-            res.end(JSON.stringify({ ok: false, error: e.message }));
-            return;
-          }
-        }
-
-        if (url === '/api/gis/pipa') {
-          try {
-            const apiModule = await server.ssrLoadModule(path.resolve(import.meta.dirname, '../../api/gis/pipa.ts'));
-            const handler = apiModule.default || apiModule;
-            const customRes = {
-              setHeader(k: string, v: string) { res.setHeader(k, v); },
-              status(code: number) { res.statusCode = code; return this; },
-              json(data: any) {
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(data));
-              },
-              end() { res.end(); },
-            };
-            if (req.method === 'POST') {
-              let body = '';
-              req.on('data', (chunk: any) => { body += chunk; });
-              req.on('end', () => {
-                req.body = body;
-                handler(req, customRes);
-              });
-            } else {
-              await handler(req, customRes);
-            }
-            return;
-          } catch (e: any) {
-            console.error('Local API pipa error:', e);
-            res.statusCode = 500;
-            res.end(JSON.stringify({ ok: false, error: e.message }));
-            return;
-          }
-        }
-        next();
       });
     },
   };

@@ -1,14 +1,16 @@
 export type GolonganTarif = string;
 export type StatusSambungan = 'Aktif' | 'Nonaktif' | 'Putus';
 
-export type UserRole = 'admin' | 'verifikator' | 'pimpinan';
+export type UserRole = 'admin' | 'petugas';
 
 export interface UserProfile {
   id: string;
   name: string;
-  email: string;
+  username: string;
   role: UserRole;
   department: string;
+  /** Modul yang boleh dibuka akun ini (admin: semua). */
+  modules: import('@/lib/access').ModuleKey[];
 }
 
 export interface WilayahAcuan {

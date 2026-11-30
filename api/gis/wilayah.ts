@@ -1,10 +1,7 @@
 import { neon } from '@neondatabase/serverless';
+import { publicDbError, requireUser } from '../_lib/auth.js';
 
 export default async function handler(req: any, res: any) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
 
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
@@ -17,6 +14,11 @@ export default async function handler(req: any, res: any) {
   }
 
   const sql = neon(databaseUrl);
+
+  // Wajib login; menulis data hanya untuk akun dengan akses Master & database.
+  const sessionUser = await requireUser(req, res, sql, req.method === 'POST' ? { module: 'master' } : {});
+  if (!sessionUser) return;
+
 
   async function ensureTable() {
     await sql.query(`
@@ -100,7 +102,7 @@ export default async function handler(req: any, res: any) {
       });
     } catch (err: any) {
       console.error('Error saving wilayah to Neon:', err);
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: publicDbError(err) });
     }
   }
 
@@ -135,7 +137,7 @@ export default async function handler(req: any, res: any) {
       ok: false,
       count: 0,
       wilayah: [],
-      error: err.message,
+      error: publicDbError(err),
     });
   }
 }

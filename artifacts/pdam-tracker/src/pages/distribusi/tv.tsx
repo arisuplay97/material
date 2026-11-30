@@ -1,0 +1,595 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Redirect } from 'wouter';
+import { AlertTriangle, ArrowDown, ArrowUp, Check, Maximize2, Minus, X } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import {
+  Bak,
+  DistribusiState,
+  JENIS_SUMBER_LABEL,
+  Tingkat,
+  adaDataDemo,
+  angka,
+  diagnosaTersimpan,
+  ketidakcocokan,
+  neraca,
+  ringkasSemuaBak,
+  useDistribusi,
+} from '@/lib/distribusi';
+import './tv.css';
+
+const SEGAR_MS = 30000;
+const GILIR_MS = 20000;
+const LAMA_MS = 12 * 3600000;
+const TOAST_MS = 12000;
+
+const WARNA: Record<Tingkat | 'kosong', string> = {
+  normal: '#34d399',
+  waspada: '#fbbf24',
+  terganggu: '#f87171',
+  kosong: '#5b6778',
+};
+const LABEL: Record<Tingkat, string> = { normal: 'Normal', waspada: 'Waspada', terganggu: 'Terganggu' };
+const IKON = { normal: Check, waspada: AlertTriangle, terganggu: X, kosong: Minus } as const;
+
+function umur(iso: string, kini: number): string {
+  const menit = Math.floor((kini - new Date(iso).getTime()) / 60000);
+  if (menit < 1) return 'baru saja';
+  if (menit < 60) return menit + ' mnt lalu';
+  const jam = Math.floor(menit / 60);
+  if (jam < 24) return jam + ' jam lalu';
+  return Math.floor(jam / 24) + ' hari lalu';
+}
+const lama = (iso: string, kini: number) => kini - new Date(iso).getTime() > LAMA_MS;
+
+/** Angka yang bergulir ke nilai baru, supaya perubahan terlihat dari jauh. */
+function AngkaHidup({ nilai, desimal = 1 }: { nilai: number; desimal?: number }) {
+  const [tampil, setTampil] = useState(nilai);
+  const dari = useRef(nilai);
+  useEffect(() => {
+    const awal = dari.current;
+    if (awal === nilai) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      dari.current = nilai;
+      setTampil(nilai);
+      return;
+    }
+    const t0 = performance.now();
+    let raf = 0;
+    const langkah = (t: number) => {
+      const k = Math.min(1, (t - t0) / 900);
+      const v = awal + (nilai - awal) * (1 - Math.pow(1 - k, 3));
+      dari.current = v;
+      setTampil(v);
+      if (k < 1) raf = requestAnimationFrame(langkah);
+    };
+    raf = requestAnimationFrame(langkah);
+    return () => cancelAnimationFrame(raf);
+  }, [nilai]);
+  return <>{angka(tampil, desimal)}</>;
+}
+
+function Tanda({ tingkat, teks }: { tingkat: Tingkat | null; teks?: string }) {
+  const k = tingkat ?? 'kosong';
+  const Ikon = IKON[k];
+  return (
+    <span className="tv-tanda" style={{ color: WARNA[k] }}>
+      <i>
+        <Ikon strokeWidth={3} />
+      </i>
+      {teks ?? (tingkat ? LABEL[tingkat] : 'Belum dicatat')}
+    </span>
+  );
+}
+
+/** Garis air mendatar. Bergerak hanya kalau air memang mengalir di ruas itu. */
+function Aliran({ warna, jalan, cepat = 1 }: { warna: string; jalan: boolean; cepat?: number }) {
+  return (
+    <i
+      className={'tv-aliran' + (jalan ? ' jalan' : '')}
+      style={{ '--c': warna, '--dur': Math.max(0.35, 1.6 - cepat) + 's' } as React.CSSProperties}
+    />
+  );
+}
+
+const GELOMBANG = 'M-80 0' + ' q10 -5 20 0 t20 0'.repeat(7) + ' V200 H-80 Z';
+
+function Tangki({ bak, tinggi }: { bak: Bak; tinggi: number | null }) {
+  const p = tinggi === null ? 0 : Math.min(100, Math.max(0, (tinggi / bak.tinggi) * 100));
+  const y = (nilai: number) => 150 - (140 * Math.min(bak.tinggi, Math.max(0, nilai))) / bak.tinggi;
+  return (
+    <svg className="tv-tangki" viewBox="0 0 120 160" aria-hidden>
+      <defs>
+        <clipPath id="tv-klip">
+          <rect x="10" y="10" width="100" height="140" rx="12" />
+        </clipPath>
+        <linearGradient id="tv-air" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#38bdf8" />
+          <stop offset="1" stopColor="#1d4ed8" />
+        </linearGradient>
+      </defs>
+      <rect x="10" y="10" width="100" height="140" rx="12" className="tv-kaca" />
+      {tinggi !== null && (
+        <g clipPath="url(#tv-klip)">
+          <g className="tv-muka" style={{ transform: 'translateY(' + (150 - (140 * p) / 100) + 'px)' }}>
+            <path className="tv-ombak belakang" d={GELOMBANG} fill="#38bdf8" opacity=".35" />
+            <path className="tv-ombak" d={GELOMBANG} fill="url(#tv-air)" />
+          </g>
+        </g>
+      )}
+      <line x1="10" x2="110" y1={y(bak.batasAtas)} y2={y(bak.batasAtas)} className="tv-batas" />
+      <line x1="10" x2="110" y1={y(bak.batasBawah)} y2={y(bak.batasBawah)} className="tv-batas" />
+      <rect x="10" y="10" width="100" height="140" rx="12" className="tv-bingkai" />
+    </svg>
+  );
+}
+
+function Jam() {
+  const [t, setT] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setT(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <div className="tv-jam">
+      <b>{t.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(/\./g, ':')}</b>
+      <span>{t.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+    </div>
+  );
+}
+
+interface Catatan {
+  kunci: string;
+  simpul: string;
+  jenis: string;
+  nama: string;
+  nilai: string;
+  petugas: string;
+  waktu: string;
+}
+
+function semuaCatatan(d: DistribusiState): Catatan[] {
+  const namaSumber = new Map([...d.sumber, ...d.sumberArsip].map((s) => [s.id, s.nama]));
+  const namaBak = new Map(d.bak.map((b) => [b.id, b.nama]));
+  const namaValve = new Map([...d.valves, ...d.valvesArsip].map((v) => [v.id, v.nama]));
+  return [
+    ...d.sumberInputs.map((i) => ({
+      kunci: 's' + i.id,
+      simpul: 'sumber:' + i.sumberId,
+      jenis: 'Sumber',
+      nama: namaSumber.get(i.sumberId) ?? 'Sumber',
+      nilai: i.debit === 0 ? 'Mati' : angka(i.debit, 1) + ' L/detik',
+      petugas: i.petugas,
+      waktu: i.waktu,
+    })),
+    ...d.pembacaan.map((p) => ({
+      kunci: 'b' + p.id,
+      simpul: 'bak:' + p.bakId,
+      jenis: 'Bak',
+      nama: namaBak.get(p.bakId) ?? 'Bak',
+      nilai: angka(p.tinggi, 2) + ' m',
+      petugas: p.petugas,
+      waktu: p.waktu,
+    })),
+    ...d.valveInputs.map((v) => ({
+      kunci: 'v' + v.id,
+      simpul: 'valve:' + v.valveId,
+      jenis: 'Valve',
+      nama: namaValve.get(v.valveId) ?? 'Valve',
+      nilai: angka(v.putaran, 1) + ' putaran',
+      petugas: v.petugas,
+      waktu: v.waktu,
+    })),
+  ].sort((a, b) => new Date(b.waktu).getTime() - new Date(a.waktu).getTime());
+}
+
+interface Peringatan {
+  tingkat: Tingkat;
+  lokasi: string;
+  judul: string;
+  detail: string;
+}
+
+function semuaPeringatan(d: DistribusiState, kini: number): Peringatan[] {
+  const hasil: Peringatan[] = [];
+  for (const bak of d.bak) {
+    const diag = diagnosaTersimpan(d, bak);
+    const baca = d.pembacaanTerakhir.find((p) => p.bakId === bak.id);
+    for (const s of diag.pasokan?.sumber ?? []) {
+      if (s.status && s.status.tingkat !== 'normal') {
+        hasil.push({
+          tingkat: s.status.tingkat,
+          lokasi: s.sumber.nama,
+          judul: s.status.label === 'Mati' ? 'Sumber mati' : 'Debit sumber turun',
+          detail: angka(s.input!.debit, 1) + ' dari ' + angka(s.sumber.kapasitas, 1) + ' L/detik',
+        });
+      }
+    }
+    if (diag.bakStatus && diag.bakStatus.tingkat !== 'normal' && baca) {
+      hasil.push({
+        tingkat: diag.bakStatus.tingkat,
+        lokasi: bak.nama,
+        judul: 'Bak ' + diag.bakStatus.label.toLowerCase(),
+        detail: 'Tinggi air ' + angka(baca.tinggi, 2) + ' m, batas bawah ' + angka(bak.batasBawah, 2) + ' m',
+      });
+    }
+    for (const v of diag.valves) {
+      if (v.tingkatValve !== 'normal') {
+        hasil.push({
+          tingkat: v.tingkatValve,
+          lokasi: v.valve.nama,
+          judul: v.putaran === 0 ? 'Valve tertutup' : 'Bukaan valve kecil',
+          detail: angka(v.putaran ?? 0, 1) + ' dari ' + angka(v.valve.putaranPenuh, 1) + ' putaran, ' + v.zona.length + ' wilayah',
+        });
+      }
+    }
+    const beda = ketidakcocokan(d, bak, kini);
+    if (beda) hasil.push({ tingkat: 'waspada', lokasi: bak.nama, judul: beda.judul, detail: beda.angka });
+    if (baca && lama(baca.waktu, kini)) {
+      hasil.push({ tingkat: 'waspada', lokasi: bak.nama, judul: 'Data bak sudah lama', detail: 'Terakhir dicatat ' + umur(baca.waktu, kini) });
+    }
+    if (!baca) hasil.push({ tingkat: 'waspada', lokasi: bak.nama, judul: 'Tinggi air belum dicatat', detail: 'Belum ada pembacaan untuk bak ini' });
+  }
+  const urut: Tingkat[] = ['terganggu', 'waspada', 'normal'];
+  return hasil.sort((a, b) => urut.indexOf(a.tingkat) - urut.indexOf(b.tingkat));
+}
+
+export default function ModeTv() {
+  const { user, loading: memeriksa, can } = useAuth();
+  const boleh = Boolean(user) && can('distribusi');
+  const { data, error, muat } = useDistribusi(7, boleh);
+  const [kini, setKini] = useState(() => Date.now());
+  const [dimuat, setDimuat] = useState<number | null>(null);
+  const [urutan, setUrutan] = useState(0);
+  const [toast, setToast] = useState<Catatan[]>([]);
+  const [baru, setBaru] = useState<Set<string>>(() => new Set());
+  const [diam, setDiam] = useState(false);
+  const dikenal = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (!boleh) return;
+    const id = window.setInterval(() => void muat(), SEGAR_MS);
+    const detik = window.setInterval(() => setKini(Date.now()), 15000);
+    return () => {
+      window.clearInterval(id);
+      window.clearInterval(detik);
+    };
+  }, [boleh, muat]);
+
+  const catatan = useMemo(() => (data ? semuaCatatan(data) : []), [data]);
+
+  // Catatan yang belum pernah terlihat di layar ini menjadi notifikasi.
+  useEffect(() => {
+    if (!data) return;
+    setDimuat(Date.now());
+    setKini(Date.now());
+    if (!dikenal.current) {
+      dikenal.current = new Set(catatan.map((c) => c.kunci));
+      return;
+    }
+    const masuk = catatan.filter((c) => !dikenal.current!.has(c.kunci));
+    if (masuk.length === 0) return;
+    for (const c of masuk) dikenal.current.add(c.kunci);
+    const tampil = masuk.slice(0, 3);
+    setToast((t) => [...tampil, ...t].slice(0, 3));
+    setBaru(new Set(masuk.map((c) => c.simpul)));
+    const id = window.setTimeout(() => {
+      setToast((t) => t.filter((x) => !tampil.includes(x)));
+      setBaru(new Set());
+    }, TOAST_MS);
+    return () => window.clearTimeout(id);
+  }, [data, catatan]);
+
+  const jumlahBak = data?.bak.length ?? 0;
+  useEffect(() => {
+    if (jumlahBak < 2) return;
+    const id = window.setInterval(() => setUrutan((u) => u + 1), GILIR_MS);
+    return () => window.clearInterval(id);
+  }, [jumlahBak]);
+
+  useEffect(() => {
+    let id = 0;
+    const gerak = () => {
+      setDiam(false);
+      window.clearTimeout(id);
+      id = window.setTimeout(() => setDiam(true), 4000);
+    };
+    const tombol = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') setUrutan((u) => u + 1);
+      if (e.key === 'ArrowLeft') setUrutan((u) => Math.max(0, u - 1));
+      if (e.key === 'f' || e.key === 'F') layarPenuh();
+    };
+    gerak();
+    window.addEventListener('mousemove', gerak);
+    window.addEventListener('keydown', tombol);
+    let kunci: { release: () => Promise<void> } | null = null;
+    const nav = navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } };
+    nav.wakeLock?.request('screen').then((k) => (kunci = k)).catch(() => undefined);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener('mousemove', gerak);
+      window.removeEventListener('keydown', tombol);
+      void kunci?.release();
+    };
+  }, []);
+
+  const peringatan = useMemo(() => (data ? semuaPeringatan(data, kini) : []), [data, kini]);
+  const lokasi = useMemo(() => (data ? ringkasSemuaBak(data) : []), [data]);
+
+  if (memeriksa) return <div className="tv tv-pesan">Memeriksa sesi…</div>;
+  if (!user) return <Redirect to="/login" />;
+  if (!boleh) return <div className="tv tv-pesan">Akun ini belum punya akses Distribusi.</div>;
+  if (!data) return <div className="tv tv-pesan">{error ? 'Data belum bisa dimuat: ' + error : 'Memuat data distribusi…'}</div>;
+
+  const bak = data.bak[jumlahBak ? urutan % jumlahBak : 0];
+  if (!bak) return <div className="tv tv-pesan">Master bak belum tersedia.</div>;
+
+  const diag = diagnosaTersimpan(data, bak);
+  const bacaan = data.pembacaan.filter((p) => p.bakId === bak.id);
+  const baca = data.pembacaanTerakhir.find((p) => p.bakId === bak.id) ?? null;
+  const sebelumnya = baca && bacaan.length > 1 && bacaan[bacaan.length - 1].id === baca.id ? bacaan[bacaan.length - 2] : null;
+  const laju = baca ? neraca(bak, baca, sebelumnya) : null;
+  const sumber = diag.pasokan?.sumber ?? [];
+  const tBak = diag.bakStatus?.tingkat ?? null;
+  const wBak = WARNA[tBak ?? 'kosong'];
+  const adaAir = Boolean(baca && baca.tinggi > 0);
+  const adaBuka = diag.valves.some((v) => (v.putaran ?? 0) > 0);
+  const terganggu = peringatan.filter((p) => p.tingkat === 'terganggu').length;
+  const kelas = (kunci: string, tingkat: Tingkat | null) =>
+    'tv-kartu' + (baru.has(kunci) ? ' baru' : '') + (tingkat === 'terganggu' ? ' napas' : '');
+
+  return (
+    <div className={'tv' + (diam ? ' diam' : '')}>
+      <header className="tv-atas">
+        <div className="tv-judul">
+          <span>PDAM Tirta Ardhia Rinjani · Distribusi air</span>
+          <h1>
+            {bak.spam || bak.nama}
+            {adaDataDemo(data) && <em>Data demo</em>}
+          </h1>
+        </div>
+        <div className={'tv-ringkas ' + (peringatan.length === 0 ? 'aman' : terganggu > 0 ? 'bahaya' : 'awas')}>
+          <b>{peringatan.length === 0 ? 'Semua normal' : peringatan.length + ' perlu diperhatikan'}</b>
+          <span>
+            {error
+              ? 'Koneksi terputus, mencoba lagi'
+              : dimuat
+                ? 'Diperiksa ' + (kini - dimuat < 60000 ? 'baru saja' : umur(new Date(dimuat).toISOString(), kini))
+                : ''}
+          </span>
+        </div>
+        <Jam />
+        <div className="tv-kontrol">
+          <button type="button" onClick={layarPenuh} title="Layar penuh (F)">
+            <Maximize2 strokeWidth={1.75} />
+          </button>
+          <Link href="/distribusi/alur">Keluar</Link>
+        </div>
+      </header>
+
+      <main className="tv-isi">
+        <section className="tv-skema" key={bak.id}>
+          <div className="tv-kolom">
+            <h2>Sumber</h2>
+            {sumber.length === 0 && <div className="tv-kartu tv-hampa">Sumber belum diatur</div>}
+            {sumber.map((s, i) => {
+              const t = s.status?.tingkat ?? null;
+              const rasio = s.input ? Math.min(1, s.input.debit / s.sumber.kapasitas) : 0;
+              return (
+                <div className="tv-baris" key={s.sumber.id}>
+                  <div className={kelas('sumber:' + s.sumber.id, t)} style={{ '--c': WARNA[t ?? 'kosong'] } as React.CSSProperties}>
+                    <div className="tv-kepala">
+                      <div>
+                        <small>{JENIS_SUMBER_LABEL[s.sumber.jenis]}</small>
+                        <strong>{s.sumber.nama}</strong>
+                      </div>
+                      <Tanda tingkat={t} teks={s.status?.label} />
+                    </div>
+                    <div className="tv-nilai">
+                      {s.input ? <AngkaHidup nilai={s.input.debit} /> : '–'}
+                      <span>L/detik</span>
+                    </div>
+                    <div className="tv-batang">
+                      <i className={rasio > 0 ? 'jalan' : ''} style={{ width: rasio * 100 + '%', animationDuration: Math.max(0.5, 2.2 - 1.6 * rasio) + 's' }} />
+                    </div>
+                    <p className={s.input && lama(s.input.waktu, kini) ? 'usang' : ''}>
+                      {s.input ? Math.round(rasio * 100) + '% dari ' + angka(s.sumber.kapasitas, 1) + ' L/detik · ' + umur(s.input.waktu, kini) : 'Debit belum dicatat'}
+                    </p>
+                  </div>
+                  <div className={'tv-cabang kanan' + (sumber.length === 1 ? ' satu' : i === 0 ? ' awal' : i === sumber.length - 1 ? ' akhir' : '')}>
+                    <Aliran warna={WARNA[t ?? 'kosong']} jalan={rasio > 0} cepat={rasio} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {sumber.length > 1 && (
+            <div className="tv-batang-utama">
+              <Aliran warna={WARNA[diag.pasokan?.tingkat ?? 'kosong']} jalan={sumber.some((s) => (s.input?.debit ?? 0) > 0)} />
+            </div>
+          )}
+
+          <div className="tv-kolom tengah">
+            <h2>Bak</h2>
+            <div className={kelas('bak:' + bak.id, tBak) + ' tv-bak'} style={{ '--c': wBak } as React.CSSProperties}>
+              <div className="tv-kepala">
+                <div>
+                  <small>Reservoir</small>
+                  <strong>{bak.nama}</strong>
+                </div>
+                <Tanda tingkat={tBak} teks={diag.bakStatus?.label} />
+              </div>
+              <div className="tv-bak-isi">
+                <Tangki bak={bak} tinggi={baca ? baca.tinggi : null} />
+                <div>
+                  <div className="tv-nilai besar">
+                    {baca ? <AngkaHidup nilai={baca.tinggi} desimal={2} /> : '–'}
+                    <span>m</span>
+                  </div>
+                  {baca && (
+                    <dl>
+                      <dt>Isi</dt>
+                      <dd>{Math.round((baca.tinggi / bak.tinggi) * 100)}%</dd>
+                      <dt>Volume</dt>
+                      <dd>{angka(baca.tinggi * bak.luasDasar, 0)} m³</dd>
+                      {laju && (
+                        <>
+                          <dt>Arah</dt>
+                          <dd className={laju.arah}>
+                            {laju.arah === 'naik' && <ArrowUp strokeWidth={2.5} />}
+                            {laju.arah === 'turun' && <ArrowDown strokeWidth={2.5} />}
+                            {laju.arah === 'stabil' ? 'Stabil' : angka(Math.abs(laju.laju), 1) + ' L/detik'}
+                          </dd>
+                          {laju.jamSampaiBatas !== null && laju.jamSampaiBatas < 72 && (
+                            <>
+                              <dt>{laju.arah === 'naik' ? 'Penuh' : 'Habis'}</dt>
+                              <dd>± {angka(laju.jamSampaiBatas, 1)} jam</dd>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </dl>
+                  )}
+                </div>
+              </div>
+              <p className={baca && lama(baca.waktu, kini) ? 'usang' : ''}>
+                {baca ? 'Dicatat ' + baca.petugas + ' · ' + umur(baca.waktu, kini) : 'Tinggi air belum dicatat'}
+              </p>
+            </div>
+          </div>
+
+          <div className="tv-batang-utama">
+            <Aliran warna={wBak} jalan={adaAir && adaBuka} />
+          </div>
+
+          <div className="tv-kolom lebar">
+            <div className="tv-dua">
+              <h2>Valve</h2>
+              <h2>Zona</h2>
+            </div>
+            {diag.valves.length === 0 && <div className="tv-kartu tv-hampa">Valve belum diatur</div>}
+            {diag.valves.map((v, i) => {
+              const buka = (v.putaran ?? 0) > 0;
+              const n = diag.valves.length;
+              return (
+                <div className="tv-baris" key={v.valve.id}>
+                  <div className={'tv-cabang kiri' + (n === 1 ? ' satu' : i === 0 ? ' awal' : i === n - 1 ? ' akhir' : '')}>
+                    <Aliran warna={wBak} jalan={adaAir && buka} />
+                  </div>
+                  <div className={kelas('valve:' + v.valve.id, v.tingkatValve) + ' ramping'} style={{ '--c': WARNA[v.putaran === null ? 'kosong' : v.tingkatValve] } as React.CSSProperties}>
+                    <div className="tv-kepala">
+                      <strong>{v.valve.nama}</strong>
+                      <Tanda tingkat={v.putaran === null ? null : v.tingkatValve} />
+                    </div>
+                    <div className="tv-nilai kecil">
+                      {v.putaran === null ? '–' : <AngkaHidup nilai={v.putaran} />}
+                      <span>/ {angka(v.valve.putaranPenuh, 0)} putaran</span>
+                    </div>
+                    <div className="tv-batang tipis">
+                      <i style={{ width: (v.bukaanPct ?? 0) + '%' }} />
+                    </div>
+                  </div>
+                  <div className="tv-sambung">
+                    <Aliran warna={WARNA[v.tingkat]} jalan={adaAir && buka} cepat={(v.bukaanPct ?? 0) / 100} />
+                  </div>
+                  <div className="tv-kartu ramping zona" style={{ '--c': WARNA[v.tingkat] } as React.CSSProperties}>
+                    <div className="tv-kepala">
+                      <strong>{v.zona.length} wilayah</strong>
+                      <Tanda tingkat={v.tingkat} />
+                    </div>
+                    <p className="kode">{v.zona.length > 0 ? v.zona.join(' · ') : 'Belum ada wilayah'}</p>
+                    {v.tingkat !== 'normal' && v.alasan && <p className="alasan">{v.alasan}</p>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <aside className="tv-sisi">
+          <section>
+            <h2>Perlu diperhatikan</h2>
+            {peringatan.length === 0 ? (
+              <div className="tv-aman">
+                <i>
+                  <Check strokeWidth={3} />
+                </i>
+                <div>
+                  <b>Semua lokasi normal</b>
+                  <span>Menurut catatan terakhir petugas</span>
+                </div>
+              </div>
+            ) : (
+              <ul className="tv-daftar">
+                {peringatan.slice(0, 5).map((p, i) => (
+                  <li key={i} style={{ '--c': WARNA[p.tingkat] } as React.CSSProperties}>
+                    <i />
+                    <div>
+                      <b>{p.judul}</b>
+                      <span>{p.lokasi}</span>
+                      <p>{p.detail}</p>
+                    </div>
+                  </li>
+                ))}
+                {peringatan.length > 5 && <li className="lagi">dan {peringatan.length - 5} lainnya</li>}
+              </ul>
+            )}
+          </section>
+          <section>
+            <h2>Catatan terbaru</h2>
+            {catatan.length === 0 ? (
+              <p className="tv-sepi">Belum ada catatan dalam 7 hari terakhir.</p>
+            ) : (
+              <ul className="tv-log">
+                {catatan.slice(0, 6).map((c) => (
+                  <li key={c.kunci}>
+                    <span>{c.jenis}</span>
+                    <div>
+                      <b>{c.nama}</b>
+                      <small>
+                        {c.petugas} · {umur(c.waktu, kini)}
+                      </small>
+                    </div>
+                    <strong>{c.nilai}</strong>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </aside>
+      </main>
+
+      {lokasi.length > 1 && (
+        <footer className="tv-bawah">
+          {lokasi.map((l, i) => (
+            <button type="button" key={l.bak.id} className={l.bak.id === bak.id ? 'aktif' : ''} onClick={() => setUrutan(i)}>
+              <i style={{ background: WARNA[l.tingkat ?? 'kosong'] }} />
+              <b>{l.bak.nama}</b>
+              <span>{l.persen === null ? 'belum dicatat' : Math.round(l.persen) + '%'}</span>
+              {l.bak.id === bak.id && <u key={urutan} style={{ animationDuration: GILIR_MS + 'ms' }} />}
+            </button>
+          ))}
+        </footer>
+      )}
+
+      <div className="tv-toast" aria-live="polite">
+        {toast.map((c) => (
+          <div key={c.kunci}>
+            <small>Catatan baru · {c.jenis}</small>
+            <b>{c.nama}</b>
+            <strong>{c.nilai}</strong>
+            <span>
+              dicatat {c.petugas} · {umur(c.waktu, kini)}
+            </span>
+            <u style={{ animationDuration: TOAST_MS + 'ms' }} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function layarPenuh() {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+}

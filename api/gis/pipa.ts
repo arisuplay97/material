@@ -1,11 +1,7 @@
 import { neon } from '@neondatabase/serverless';
+import { publicDbError, requireUser } from '../_lib/auth.js';
 
 export default async function handler(req: any, res: any) {
-  // Setup CORS
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
 
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
@@ -16,6 +12,10 @@ export default async function handler(req: any, res: any) {
       error: 'DATABASE_URL belum dikonfigurasi di Environment Variables.',
     });
   }
+
+  // Wajib login; menulis data hanya untuk akun dengan akses Master & database.
+  const sessionUser = await requireUser(req, res, neon(databaseUrl), req.method === 'POST' ? { module: 'master' } : {});
+  if (!sessionUser) return;
 
   // Handle POST: Upload GeoJSON directly to Neon database
   if (req.method === 'POST') {
@@ -483,7 +483,7 @@ export default async function handler(req: any, res: any) {
       type: 'FeatureCollection',
       name: 'Jaringan_Pipa_Error',
       features: [],
-      error: err.message,
+      error: publicDbError(err),
     });
   }
 }

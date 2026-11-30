@@ -1,102 +1,109 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
-import { UserRole, UserProfile } from '@/types/pdam';
+import { UserProfile } from '@/types/pdam';
+import type { ModuleKey } from '@/lib/access';
+import { pdamService } from '@/services/pdamDataService';
 
 /**
- * DEMO AUTH — client-side only.
- *
- * There is no server yet, so this cannot protect data. It exists so the UI
- * behaves like the real flow (no auto-login, no in-app role switching).
- * Replace with the API-backed session in the backend phase.
+ * Sesi dikelola server lewat cookie httpOnly (/api/auth).
+ * Browser tidak menyimpan kata sandi maupun token; profil di sini hanya
+ * cerminan dari jawaban server dan tidak dipakai sebagai batas keamanan.
  */
+
+type LoginResult = { ok: true } | { ok: false; error: string };
 
 interface AuthContextType {
   user: UserProfile | null;
-  login: (email: string, password: string) => { ok: true } | { ok: false; error: string };
-  loginAsDemo: (role: UserRole) => void;
-  logout: () => void;
+  loading: boolean;
+  login: (username: string, password: string) => Promise<LoginResult>;
+  logout: () => Promise<void>;
+  can: (module: ModuleKey) => boolean;
 }
 
-export const DEMO_USERS: Record<UserRole, UserProfile> = {
-  admin: {
-    id: 'usr-admin-01',
-    name: 'Muh Sofiyan Hawari',
-    email: 'sofiyan.hawari@pdamtiara.id',
-    role: 'admin',
-    department: 'Bidang IT & Sistem Informasi',
-  },
-  verifikator: {
-    id: 'usr-verif-02',
-    name: 'Lalu Danial Pratama',
-    email: 'danial.verif@pdamtiara.id',
-    role: 'verifikator',
-    department: 'Tim Perapian Data & Verifikasi Lapangan',
-  },
-  pimpinan: {
-    id: 'usr-pimp-03',
-    name: 'Direksi Operasional',
-    email: 'direksi@pdamtiara.id',
-    role: 'pimpinan',
-    department: 'Direksi & Manajemen Eksekutif',
-  },
-};
-
-const STORAGE_KEY = 'pdam_tiara_session_v2';
-const LEGACY_STORAGE_KEY = 'pdam_tiara_auth_user';
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
-
-interface StoredSession {
-  userId: string;
-  expiresAt: number;
+interface ApiUser {
+  id: number;
+  name: string;
+  username: string;
+  isAdmin: boolean;
+  modules: ModuleKey[];
 }
 
-function readSession(): UserProfile | null {
-  try {
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const session = JSON.parse(raw) as StoredSession;
-    if (!session || typeof session.expiresAt !== 'number' || session.expiresAt < Date.now()) {
-      localStorage.removeItem(STORAGE_KEY);
-      return null;
-    }
-    // Only trust the stored id; profile data always comes from the registry.
-    return Object.values(DEMO_USERS).find((u) => u.id === session.userId) ?? null;
-  } catch {
-    return null;
-  }
+function toProfile(u: ApiUser): UserProfile {
+  return {
+    id: String(u.id),
+    name: u.name,
+    username: u.username,
+    role: u.isAdmin ? 'admin' : 'petugas',
+    department: u.isAdmin ? 'Administrator' : 'Petugas',
+    modules: u.modules,
+  };
 }
+
+const LEGACY_KEYS = ['pdam_tiara_session_v2', 'pdam_tiara_auth_user'];
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(readSession);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     try {
-      if (user) {
-        const session: StoredSession = { userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
-      }
+      LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
     } catch {
-      /* storage unavailable — session stays in memory */
+      /* storage unavailable */
     }
-  }, [user]);
-
-  const login = useCallback<AuthContextType['login']>((email, password) => {
-    const normalized = email.trim().toLowerCase();
-    if (!normalized || !password) return { ok: false, error: 'Email dan kata sandi wajib diisi.' };
-    const match = Object.values(DEMO_USERS).find((u) => u.email === normalized);
-    if (!match) return { ok: false, error: 'Akun tidak terdaftar.' };
-    setUser(match);
-    return { ok: true };
+    let cancelled = false;
+    fetch('/api/auth?action=me', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.ok && data.user) setUser(toProfile(data.user));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const loginAsDemo = useCallback((role: UserRole) => setUser(DEMO_USERS[role]), []);
-  const logout = useCallback(() => setUser(null), []);
+  // Data pelanggan hanya bisa diambil setelah login, jadi sinkronkan saat sesi aktif.
+  const userId = user?.id;
+  useEffect(() => {
+    if (userId) pdamService.syncFromCloud().catch(() => {});
+  }, [userId]);
 
-  const value = useMemo(() => ({ user, login, loginAsDemo, logout }), [user, login, loginAsDemo, logout]);
+  const login = useCallback<AuthContextType['login']>(async (username, password) => {
+    try {
+      const res = await fetch('/api/auth?action=login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        return { ok: false, error: data?.error || 'Gagal masuk. Coba lagi.' };
+      }
+      setUser(toProfile(data.user));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Tidak dapat terhubung ke server.' };
+    }
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'same-origin' });
+    } catch {
+      /* cookie berakhir sendiri saat masa sesi habis */
+    }
+    setUser(null);
+  }, []);
+
+  const can = useCallback((module: ModuleKey) => Boolean(user?.modules.includes(module)), [user]);
+
+  const value = useMemo(() => ({ user, loading, login, logout, can }), [user, loading, login, logout, can]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

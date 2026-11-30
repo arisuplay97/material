@@ -1,0 +1,85 @@
+/* Visual sumber: memakai variabel dan animasi dasar dari tank.css. */
+.sumber-visual {
+  max-width: 400px;
+}
+.sumber-fade {
+  transition: opacity 0.5s;
+}
+.sumber-tetes {
+  animation: sumber-tetes 1.2s ease-in infinite;
+}
+@keyframes sumber-tetes {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(62px);
+    opacity: 0;
+  }
+}
+.sumber-busur {
+  transition: stroke-dasharray 0.9s ease, stroke 0.3s;
+}
+.alur-garis {
+  stroke-dasharray: 4 9;
+  animation: alur-dash 1.1s linear infinite;
+}
+@keyframes alur-dash {
+  to {
+    stroke-dashoffset: -13;
+  }
+}
+/* HP: efek berlapis dimatikan supaya ringan; aliran utama tetap bergerak. */
+@media (max-width: 767px) {
+  .sumber-ringan,
+  .sumber-tetes {
+    display: none;
+  }
+  .alur-garis {
+    animation-duration: 1.8s;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sumber-tetes,
+  .alur-garis {
+    animation: none;
+  }
+  .sumber-busur {
+    transition: none;
+  }
+}
+
+/* Versi kecil di skema alur. */
+.mini-gelombang {
+  animation: mini-geser 2.6s linear infinite;
+}
+@keyframes mini-geser {
+  to {
+    transform: translateX(40px);
+  }
+}
+@media (max-width: 767px) {
+  .mini-gelombang,
+  .mini-visual .mini-aliran {
+    animation: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mini-gelombang,
+  .mini-visual .mini-aliran {
+    animation: none;
+  }
+}
+
+/* Ukuran tetap: .bak-tank melebar 100%, yang membuat gambar kecil mendorong teks keluar kotak. */
+.bak-tank.mini-visual {
+  width: 44px;
+  height: 44px;
+  max-width: 44px;
+  margin: 0;
+  flex: none;
+}

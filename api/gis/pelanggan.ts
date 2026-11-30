@@ -1,11 +1,7 @@
 import { neon } from '@neondatabase/serverless';
+import { getQuery, publicDbError, requireUser } from '../_lib/auth.js';
 
 export default async function handler(req: any, res: any) {
-  // CORS configuration
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
 
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
@@ -18,6 +14,10 @@ export default async function handler(req: any, res: any) {
   }
 
   const sql = neon(databaseUrl);
+
+  // Wajib login; menulis data hanya untuk akun dengan akses Master & database.
+  const sessionUser = await requireUser(req, res, sql, req.method === 'POST' ? { module: 'master' } : {});
+  if (!sessionUser) return;
 
   // Helper untuk memastikan tabel gis_pelanggan ada
   async function ensureTable() {
@@ -57,7 +57,7 @@ export default async function handler(req: any, res: any) {
         : Array.isArray(body) 
         ? body 
         : [];
-      const mode = body?.mode || 'replace';
+      const mode = body?.mode === 'replace' ? 'replace' : 'update';
 
       if (customers.length === 0) {
         return res.status(400).json({ error: 'Tidak ada data pelanggan yang dikirim.' });
@@ -156,14 +156,15 @@ export default async function handler(req: any, res: any) {
       });
     } catch (err: any) {
       console.error('Error saving pelanggan to Neon:', err);
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: publicDbError(err) });
     }
   }
 
   // ── GET: Ambil Data Pelanggan Aktif dari Neon Cloud ──
   try {
     await ensureTable();
-    const isMapSlim = req.query?.mode === 'map' || req.query?.slim === '1';
+    const query = getQuery(req);
+    const isMapSlim = query.mode === 'map' || query.slim === '1';
 
     if (isMapSlim) {
       const slimRows = await sql.query(`
@@ -263,7 +264,7 @@ export default async function handler(req: any, res: any) {
       ok: false,
       count: 0,
       pelanggan: [],
-      error: err.message,
+      error: publicDbError(err),
     });
   }
 }

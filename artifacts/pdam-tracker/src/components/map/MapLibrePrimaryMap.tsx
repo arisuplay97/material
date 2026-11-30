@@ -7,6 +7,7 @@ import { escapeHtml, safeColor } from '@/lib/escape';
 import { displayName, displayAddress } from '@/lib/privacy';
 import { futuristicLightMapStyle } from '@/lib/futuristicLightMapStyle';
 import { lombokTengahStyle } from '@/lib/lombokTengahStyle';
+import { WARNA_LUAR_ZONA } from '@/lib/distribusi';
 
 // Gunakan worker mandiri di /maplibre-gl-worker.js (folder public) agar:
 // 1. Saat mode dev, Vite tidak menyuntikkan /@vite/client (yang memakai `document` dan membuat worker mati).
@@ -49,7 +50,13 @@ export interface MapLibrePrimaryMapProps {
   userRole?: UserRole;
   basemapKey: string;
   useCluster: boolean;
-  colorBy: 'wilayah' | 'status';
+  colorBy: 'wilayah' | 'status' | 'distribusi';
+  /** kode wilayah -> warna status distribusi; wilayah di luar zona tidak ada di sini. */
+  distribusiWarna?: Map<string, string> | null;
+  /** Titik sumber (bak) yang ditampilkan sebagai penanda. */
+  sumber?: { lat: number; lng: number; nama: string; warna: string; html: string }[];
+  /** Sumber air (mata air, sumur, intake) yang mengisi bak; penandanya bulat dengan ikon tetes. */
+  titikSumber?: { lat: number; lng: number; nama: string; warna: string; html: string }[];
   isTilted: boolean;
   showCustomerPoints: boolean;
   showBoundaries: boolean;
@@ -344,6 +351,9 @@ export default function MapLibrePrimaryMap({
   basemapKey,
   useCluster,
   colorBy,
+  distribusiWarna,
+  sumber,
+  titikSumber,
   isTilted,
   showCustomerPoints,
   showBoundaries,
@@ -374,6 +384,10 @@ export default function MapLibrePrimaryMap({
   const clickPopupRef = useRef<maplibregl.Popup | null>(null);
   const hoverTooltipRef = useRef<maplibregl.Popup | null>(null);
   const pulseMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const sumberMarkerRef = useRef<maplibregl.Marker[]>([]);
+  const titikSumberRef = useRef<maplibregl.Marker[]>([]);
+  const distribusiWarnaRef = useRef<Map<string, string> | null>(distribusiWarna ?? null);
+  distribusiWarnaRef.current = distribusiWarna ?? null;
 
   // Telemetry refs
   const fpsRef = useRef<number>(60);
@@ -535,6 +549,7 @@ export default function MapLibrePrimaryMap({
         },
         properties: {
           id: c.kode_pelanggan,
+          w: c.kode_wilayah || '',
           s: c.status_sambungan || 'Aktif',
           a: c.spatial_anomaly ? 1 : 0,
           c: c.colocation_anomaly ? 1 : 0,
@@ -745,7 +760,21 @@ export default function MapLibrePrimaryMap({
   });
 
   // Ekspresi warna titik pelanggan: mendukung match berdasarkan status_sambungan atau warna wilayah
-  const getCircleColorExpr = useCallback((mode: 'wilayah' | 'status'): any => {
+  const getCircleColorExpr = useCallback((mode: 'wilayah' | 'status' | 'distribusi'): any => {
+    if (mode === 'distribusi') {
+      // Kelompokkan kode wilayah per warna supaya ekspresi match tetap pendek.
+      const perWarna = new Map<string, string[]>();
+      for (const [kode, warna] of distribusiWarnaRef.current ?? []) {
+        const arr = perWarna.get(warna);
+        if (arr) arr.push(kode);
+        else perWarna.set(warna, [kode]);
+      }
+      if (perWarna.size === 0) return WARNA_LUAR_ZONA;
+      const expr: any[] = ['match', ['get', 'w']];
+      for (const [warna, kode] of perWarna) expr.push(kode, warna);
+      expr.push(WARNA_LUAR_ZONA);
+      return expr;
+    }
     if (mode === 'status') {
       return [
         'match',
@@ -837,7 +866,9 @@ export default function MapLibrePrimaryMap({
       if (pt.x < -8 || pt.x > w + 8 || pt.y < -8 || pt.y > h + 8) continue;
 
       let col = '#3B6EA8';
-      if (mode === 'status') {
+      if (mode === 'distribusi') {
+        col = distribusiWarnaRef.current?.get(c.kode_wilayah) ?? WARNA_LUAR_ZONA;
+      } else if (mode === 'status') {
         col =
           c.status_sambungan === 'Aktif'
             ? '#10B981'
@@ -1586,7 +1617,7 @@ export default function MapLibrePrimaryMap({
     if (!webglCustomerReadyRef.current) {
       paintInstantCanvas();
     }
-  }, [filteredCustomers, colorBy, showCustomerPoints, useCluster, paintInstantCanvas]);
+  }, [filteredCustomers, colorBy, distribusiWarna, showCustomerPoints, useCluster, paintInstantCanvas]);
 
   // ── Update Data Sumber Klaster ──
   useEffect(() => {
@@ -1643,7 +1674,7 @@ export default function MapLibrePrimaryMap({
     if (map.getLayer('pdam-customers-cluster-unclustered')) {
       map.setPaintProperty('pdam-customers-cluster-unclustered', 'circle-color', colorExpr);
     }
-  }, [colorBy, getCircleColorExpr]);
+  }, [colorBy, distribusiWarna, getCircleColorExpr]);
 
   // ── Update Layer Pipa & Aksesoris QGIS ──
   useEffect(() => {
@@ -1780,6 +1811,67 @@ export default function MapLibrePrimaryMap({
       }
     };
   }, [pulsePosition, pulseActive]);
+
+  // ── Penanda Bak ──
+  useEffect(() => {
+    const map = mapRef.current;
+    const bersihkan = () => {
+      for (const m of sumberMarkerRef.current) m.remove();
+      sumberMarkerRef.current = [];
+    };
+    bersihkan();
+    if (!map || !sumber) return;
+    for (const b of sumber) {
+    const lngLat = toMapLibreLngLat(b.lat, b.lng);
+    if (!lngLat) continue;
+
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'gis-sumber-marker';
+    el.setAttribute('aria-label', b.nama);
+    const warnaBak = safeColor(b.warna, '#3B6EA8');
+    // Ikon bak: bak terbuka dengan permukaan air, diwarnai menurut status bak.
+    el.innerHTML =
+      '<span class="gis-sumber-pin" style="border-color:' + warnaBak + ';color:' + warnaBak + '">' +
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M4 12.5c1.3-1 2.7-1 4 0s2.7 1 4 0 2.7-1 4 0 2.7 1 4 0V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" fill="currentColor" fill-opacity=".22" stroke="none"/>' +
+      '<path d="M4 5v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V5"/>' +
+      '<path d="M4 12.5c1.3-1 2.7-1 4 0s2.7 1 4 0 2.7-1 4 0 2.7 1 4 0"/>' +
+      '</svg></span><span class="gis-sumber-label">' + escapeHtml(b.nama) + '</span>';
+
+    const popup = new maplibregl.Popup({ offset: 18, closeButton: false, maxWidth: '260px', className: 'gis-sumber-popup' }).setHTML(b.html);
+    sumberMarkerRef.current.push(new maplibregl.Marker({ element: el, anchor: 'top' }).setLngLat(lngLat).setPopup(popup).addTo(map));
+    }
+    return bersihkan;
+  }, [sumber]);
+
+  // ── Penanda Sumber Air ──
+  useEffect(() => {
+    const map = mapRef.current;
+    const bersihkan = () => {
+      for (const m of titikSumberRef.current) m.remove();
+      titikSumberRef.current = [];
+    };
+    bersihkan();
+    if (!map || !titikSumber) return;
+    for (const s of titikSumber) {
+      const lngLat = toMapLibreLngLat(s.lat, s.lng);
+      if (!lngLat) continue;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'gis-sumber-marker';
+      el.setAttribute('aria-label', s.nama);
+      const warna = safeColor(s.warna, '#3B6EA8');
+      el.innerHTML =
+        '<span class="gis-sumber-pin" style="border-radius:50%;border-color:' + warna + ';color:' + warna + '">' +
+        '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M12 3.2c3.2 3.9 5.6 6.9 5.6 10.1a5.6 5.6 0 0 1-11.2 0c0-3.2 2.4-6.2 5.6-10.1z"/>' +
+        '</svg></span><span class="gis-sumber-label">' + escapeHtml(s.nama) + '</span>';
+      const popup = new maplibregl.Popup({ offset: 18, closeButton: false, maxWidth: '260px', className: 'gis-sumber-popup' }).setHTML(s.html);
+      titikSumberRef.current.push(new maplibregl.Marker({ element: el, anchor: 'top' }).setLngLat(lngLat).setPopup(popup).addTo(map));
+    }
+    return bersihkan;
+  }, [titikSumber]);
 
   return (
     <div className="relative w-full h-full">

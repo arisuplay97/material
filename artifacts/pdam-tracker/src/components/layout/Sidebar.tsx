@@ -5,6 +5,7 @@ import {
   Home,
   Globe,
   Activity,
+  Droplets,
   Database,
   LogOut,
   Lock,
@@ -37,11 +38,12 @@ import { cn } from '@/lib/utils';
  * - Bottom bar with PanelLeft collapse icon on the left
  */
 export function Sidebar() {
-  const { user, logout } = useAuth();
+  const { user, logout, can } = useAuth();
   const [location, setLocation] = useLocation();
   const { toggleSidebar, isMobile, setOpenMobile } = useSidebar();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = can('master');
   const [gisExpanded, setGisExpanded] = useState(true);
+  const [distExpanded, setDistExpanded] = useState(true);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
 
   const roleText = user?.role ? ROLE_LABEL[user.role] : 'Petugas';
@@ -55,6 +57,7 @@ export function Sidebar() {
   const isDashboard = location === '/dashboard' || location === '/';
   const isGis = location.startsWith('/gis');
   const isCorrection = location.startsWith('/data-correction');
+  const isDist = location.startsWith('/distribusi');
   const isSettings = location.startsWith('/settings');
 
   return (
@@ -158,6 +161,7 @@ export function Sidebar() {
           </SidebarMenuItem>
 
           {/* Expandable Tree Item (Cloudflare "Domains -> Overview, Registrations, Transfers" pattern) */}
+          {can('peta') && (
           <SidebarMenuItem>
             <button
               type="button"
@@ -230,8 +234,10 @@ export function Sidebar() {
               </div>
             )}
           </SidebarMenuItem>
+          )}
 
           {/* Observability -> Koreksi data (with Cloudflare dashed "New" pill) */}
+          {can('koreksi') && (
           <SidebarMenuItem>
             <Link href="/data-correction" onClick={handleNavClick}>
               <div
@@ -251,6 +257,128 @@ export function Sidebar() {
               </div>
             </Link>
           </SidebarMenuItem>
+          )}
+
+          {can('distribusi') && (
+          <SidebarMenuItem>
+            <button
+              type="button"
+              onClick={() => {
+                if (isMobile) {
+                  setLocation('/distribusi/monitoring');
+                  setOpenMobile(false);
+                } else {
+                  setDistExpanded((v) => !v);
+                  if (!isDist) setLocation('/distribusi/monitoring');
+                }
+              }}
+              className={cn(
+                'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
+                isDist && !distExpanded
+                  ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                  : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
+              )}
+            >
+              <Droplets className="h-4 w-4 shrink-0 text-[#71717a]" strokeWidth={1.65} />
+              <span className="truncate group-data-[collapsible=icon]:hidden">Distribusi</span>
+              <ChevronDown
+                className={cn(
+                  'ml-auto h-3.5 w-3.5 text-[#71717a] transition-transform duration-150 group-data-[collapsible=icon]:hidden',
+                  !distExpanded && '-rotate-90',
+                )}
+                strokeWidth={1.75}
+              />
+            </button>
+            {distExpanded && (
+              <div className="ml-[18px] mt-0.5 pl-2.5 border-l border-[#e4e4e7] dark:border-zinc-800 space-y-0.5 group-data-[collapsible=icon]:hidden">
+                <Link href="/distribusi/spam" onClick={handleNavClick}>
+                  <div
+                    className={cn(
+                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
+                      location.startsWith('/distribusi/spam')
+                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+                    )}
+                  >
+                    <span className="truncate">SPAM</span>
+                  </div>
+                </Link>
+                <Link href="/distribusi/sumber" onClick={handleNavClick}>
+                  <div
+                    className={cn(
+                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
+                      location.startsWith('/distribusi/sumber')
+                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+                    )}
+                  >
+                    <span className="truncate">Sumber air</span>
+                  </div>
+                </Link>
+                <Link href="/distribusi/monitoring" onClick={handleNavClick}>
+                  <div
+                    className={cn(
+                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
+                      location.startsWith('/distribusi/monitoring')
+                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+                    )}
+                  >
+                    <span className="truncate">Monitoring bak</span>
+                  </div>
+                </Link>
+                <Link href="/distribusi/alur" onClick={handleNavClick}>
+                  <div
+                    className={cn(
+                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
+                      location.startsWith('/distribusi/alur')
+                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+                    )}
+                  >
+                    <span className="truncate">Alur distribusi</span>
+                  </div>
+                </Link>
+                <Link href="/distribusi/diagnosis" onClick={handleNavClick}>
+                  <div
+                    className={cn(
+                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
+                      location.startsWith('/distribusi/diagnosis')
+                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+                    )}
+                  >
+                    <span className="truncate">Diagnosis distribusi</span>
+                  </div>
+                </Link>
+                <Link href="/distribusi/riwayat" onClick={handleNavClick}>
+                  <div
+                    className={cn(
+                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
+                      location.startsWith('/distribusi/riwayat')
+                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+                    )}
+                  >
+                    <span className="truncate">Riwayat input</span>
+                  </div>
+                </Link>
+                <Link href="/tv" onClick={handleNavClick}>
+                  <div
+                    className={cn(
+                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
+                      location.startsWith('/tv')
+                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+                    )}
+                  >
+                    <span className="truncate">Mode TV</span>
+                  </div>
+                </Link>
+              </div>
+            )}
+          </SidebarMenuItem>
+          )}
         </SidebarMenu>
 
         {/* Secondary Section ("Build" in Cloudflare Reference -> "Sistem & data") */}
@@ -270,7 +398,7 @@ export function Sidebar() {
                     </div>
                   </TooltipTrigger>
                   <TooltipContent side="right" className="text-xs">
-                    Khusus Admin Data
+                    Perlu akses Master & database
                   </TooltipContent>
                 </Tooltip>
               ) : (

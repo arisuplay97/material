@@ -1,0 +1,396 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'wouter';
+import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
+import { useAuth } from '@/contexts/AuthContext';
+import { usePdamData } from '@/hooks/usePdamData';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { FIELD, LoadState, MUTED, PAGE, PANEL, PageHeader, PilihBak, ROW, Stat, StatusDot, TD, TH } from '@/components/distribusi/parts';
+import {
+  TINGKAT_LABEL,
+  TINGKAT_WARNA,
+  Tingkat,
+  adaDataDemo,
+  angka,
+  diagnosa,
+  kirimDistribusi,
+  pasokanBak,
+  rekomendasi,
+  ringkasSemuaBak,
+  useBakTerpilih,
+  useDistribusi,
+  waktuLokalSekarang,
+  waktuTeks,
+} from '@/lib/distribusi';
+
+const desimal = (s: string) => parseFloat(s.replace(',', '.'));
+const teks = (n: number) => String(n).replace('.', ',');
+
+export default function DiagnosisDistribusi() {
+  const { user, can } = useAuth();
+  const { data, loading, error, muat } = useDistribusi(31);
+  const { pelanggan, wilayah } = usePdamData();
+  const [tinggi, setTinggi] = useState('');
+  const [putaran, setPutaran] = useState<Record<number, string>>({});
+  const [waktu, setWaktu] = useState(waktuLokalSekarang);
+  const [catatan, setCatatan] = useState('');
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [menyimpan, setMenyimpan] = useState(false);
+
+  const [bak, pilihBak] = useBakTerpilih(data?.bak);
+  const lokasi = useMemo(() => (data ? ringkasSemuaBak(data) : []), [data]);
+  const [cari, setCari] = useState('');
+  const bacaTerakhir = data?.pembacaanTerakhir.find((p) => p.bakId === bak?.id) ?? null;
+  const valves = useMemo(() => (data && bak ? data.valves.filter((v) => v.bakId === bak.id) : []), [data, bak]);
+  const valveTerakhir = useMemo(
+    () => new Map((data?.valveTerakhir ?? []).map((v) => [v.valveId, v])),
+    [data],
+  );
+
+  // Form diisi dari kondisi tersimpan terakhir setiap kali data dimuat ulang.
+  useEffect(() => {
+    if (!data) return;
+    setTinggi(bacaTerakhir ? teks(bacaTerakhir.tinggi) : '');
+    setPutaran(Object.fromEntries(valves.map((v) => [v.id, valveTerakhir.has(v.id) ? teks(valveTerakhir.get(v.id)!.putaran) : ''])));
+    setPesan(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, bak?.id]);
+
+  const jumlahPerWilayah = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of pelanggan) m.set(c.kode_wilayah, (m.get(c.kode_wilayah) || 0) + 1);
+    return m;
+  }, [pelanggan]);
+  const namaWilayah = useMemo(() => new Map(wilayah.map((w) => [w.kode, w.nama])), [wilayah]);
+
+  const h = tinggi.trim() === '' ? null : desimal(tinggi);
+  const putaranAngka = useMemo(() => {
+    const m = new Map<number, number | null>();
+    for (const v of valves) {
+      const s = putaran[v.id] ?? '';
+      m.set(v.id, s.trim() === '' ? null : desimal(s));
+    }
+    return m;
+  }, [valves, putaran]);
+
+  const hasil = useMemo(
+    () => diagnosa(bak, h, valves, putaranAngka, data?.zona ?? [], data ? pasokanBak(data, bak?.id) : null),
+    [bak, h, valves, putaranAngka, data],
+  );
+
+  const saran = useMemo(() => {
+    if (!data || !bak) return null;
+    const baca = data.pembacaan.filter((p) => p.bakId === bak.id);
+    const terakhir = baca[baca.length - 1] ?? null;
+    const sebelumnya = baca[baca.length - 2] ?? null;
+    const tersimpan = new Map<number, number>();
+    for (const v of valves) if (valveTerakhir.has(v.id)) tersimpan.set(v.id, valveTerakhir.get(v.id)!.putaran);
+    const pelangganPerValve = new Map<number, number>();
+    const milikBak = new Set(valves.map((v) => v.id));
+    for (const z of data.zona) if (milikBak.has(z.valveId)) pelangganPerValve.set(z.valveId, (pelangganPerValve.get(z.valveId) || 0) + (jumlahPerWilayah.get(z.kodeWilayah) || 0));
+    return rekomendasi(bak, terakhir, sebelumnya, valves, tersimpan, pelangganPerValve);
+  }, [data, bak, valves, valveTerakhir, jumlahPerWilayah]);
+
+  if (!data || !bak) {
+    return (
+      <div className={PAGE}>
+        <PageHeader title="Diagnosis distribusi" />
+        <LoadState loading={loading} error={error || (!loading && !bak ? 'Master bak belum tersedia.' : null)} />
+      </div>
+    );
+  }
+
+  const tinggiBerubah = h !== null && (!bacaTerakhir || Math.abs(h - bacaTerakhir.tinggi) > 0.0001);
+  const valveBerubah = valves.filter((v) => {
+    const p = putaranAngka.get(v.id);
+    const lama = valveTerakhir.get(v.id);
+    return p !== null && p !== undefined && (!lama || Math.abs(p - lama.putaran) > 0.0001);
+  });
+  const adaPerubahan = tinggiBerubah || valveBerubah.length > 0;
+  const bolehBak = can('in_bak');
+  const bolehValve = can('in_valve');
+  const bolehInput = bolehBak || bolehValve;
+
+  const total: Record<Tingkat, number> = { normal: 0, waspada: 0, terganggu: 0 };
+  for (const [kode, t] of hasil.perWilayah) total[t] += jumlahPerWilayah.get(kode) || 0;
+  const pelangganValve = (kode: string[]) => kode.reduce((n, k) => n + (jumlahPerWilayah.get(k) || 0), 0);
+  const zonaTerdampak = hasil.valves
+    .filter((v) => v.tingkat !== 'normal')
+    .flatMap((v) => v.zona.map((kode) => ({ kode, valve: v.valve.nama, tingkat: v.tingkat })))
+    .sort((a, b) => (jumlahPerWilayah.get(b.kode) || 0) - (jumlahPerWilayah.get(a.kode) || 0));
+  const kata = cari.trim().toLowerCase();
+  const zonaTampil = kata
+    ? zonaTerdampak.filter((z) => (z.kode + ' ' + (namaWilayah.get(z.kode) || '') + ' ' + z.valve).toLowerCase().includes(kata))
+    : zonaTerdampak;
+
+  const simpan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (h !== null && !(h >= 0 && h <= bak.tinggi)) return setPesan('Isi tinggi air antara 0 dan ' + angka(bak.tinggi) + ' m.');
+    for (const v of valves) {
+      const p = putaranAngka.get(v.id);
+      if (p !== null && p !== undefined && !(p >= 0 && p <= v.putaranPenuh)) {
+        return setPesan('Putaran ' + v.nama + ' harus antara 0 dan ' + angka(v.putaranPenuh, 0) + '.');
+      }
+    }
+    if (!adaPerubahan) return setPesan('Belum ada angka yang berubah dari kondisi tersimpan.');
+    const d = new Date(waktu);
+    if (Number.isNaN(d.getTime())) return setPesan('Isi waktu input.');
+    if (d.getTime() > Date.now() + 60000) return setPesan('Waktu input tidak boleh di masa depan.');
+    setPesan(null);
+    setMenyimpan(true);
+    try {
+      if (tinggiBerubah) {
+        await kirimDistribusi('pembacaan', { bakId: bak.id, tinggi: h, tekanan: null, waktu: d.toISOString(), catatan });
+      }
+      if (valveBerubah.length > 0) {
+        await kirimDistribusi('valve', {
+          waktu: d.toISOString(),
+          catatan,
+          items: valveBerubah.map((v) => ({ valveId: v.id, putaran: putaranAngka.get(v.id) })),
+        });
+      }
+      setCatatan('');
+      setWaktu(waktuLokalSekarang());
+      toast.success('Input tersimpan. Peta sebaran ikut diperbarui.');
+      await muat();
+    } catch (err) {
+      setPesan((err as Error).message);
+    } finally {
+      setMenyimpan(false);
+    }
+  };
+
+  return (
+    <div className={PAGE}>
+      <PageHeader title="Diagnosis distribusi" demo={adaDataDemo(data)}>
+        <Button asChild variant="outline" size="sm">
+          <Link href="/distribusi/alur">Alur distribusi</Link>
+        </Button>
+        <Button asChild variant="outline" size="sm">
+          <Link href="/gis?warna=distribusi">Lihat di peta</Link>
+        </Button>
+      </PageHeader>
+
+      <PilihBak daftar={lokasi} terpilih={bak.id} onPilih={pilihBak} />
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(320px,380px)_1fr]">
+        <form onSubmit={simpan} className={cn(PANEL, 'p-5 self-start')}>
+          <h2 className="text-[14px] font-semibold">Kondisi lapangan</h2>
+          <p className={cn('mt-0.5 text-[12.5px]', MUTED)}>
+            Ubah angka untuk melihat dampaknya. Hasil di kanan baru berlaku di peta setelah disimpan.
+          </p>
+
+          <div className="mt-4 space-y-1.5">
+            <Label htmlFor="dx-tinggi" className="text-[12.5px] font-normal">Tinggi air {bak.nama} (m)</Label>
+            <Input id="dx-tinggi" inputMode="decimal" placeholder="0,00" value={tinggi} onChange={(e) => setTinggi(e.target.value)} disabled={!bolehBak} className={cn('tabular-nums', FIELD)} />
+            <p className={cn('text-[12px]', MUTED)}>
+              {bacaTerakhir ? 'Tersimpan ' + angka(bacaTerakhir.tinggi) + ' m, ' + waktuTeks(bacaTerakhir.waktu) : 'Belum ada pembacaan tersimpan'}
+            </p>
+          </div>
+
+          <div className="mt-5 border-t border-[#f0f0f1] dark:border-zinc-800 pt-4 space-y-4">
+            {valves.map((v) => {
+              const r = hasil.valves.find((x) => x.valve.id === v.id);
+              const pct = r?.bukaanPct ?? null;
+              return (
+                <div key={v.id}>
+                  <div className="flex items-end gap-3">
+                    <div className="flex-1 space-y-1.5">
+                      <Label htmlFor={'dx-valve-' + v.id} className="text-[12.5px] font-normal">{v.nama}</Label>
+                      <Input id={'dx-valve-' + v.id} inputMode="decimal" placeholder="0" value={putaran[v.id] ?? ''} onChange={(e) => setPutaran((s) => ({ ...s, [v.id]: e.target.value }))} disabled={!bolehValve} className={cn('tabular-nums', FIELD)} />
+                    </div>
+                    <div className={cn('pb-3.5 md:pb-2 text-[12.5px] whitespace-nowrap', MUTED)}>dari {angka(v.putaranPenuh, 0)} putaran</div>
+                    <div className="w-12 pb-3.5 md:pb-2 text-right text-[13px] font-medium tabular-nums">{pct === null || Number.isNaN(pct) ? '-' : angka(Math.max(0, pct), 0) + '%'}</div>
+                  </div>
+                  <div className="mt-2 h-1 rounded-full bg-[#f4f4f5] dark:bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-[width] duration-300"
+                      style={{ width: (pct === null || Number.isNaN(pct) ? 0 : Math.max(0, Math.min(100, pct))) + '%', background: TINGKAT_WARNA[r?.tingkat ?? 'normal'] }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+            {valves.length === 0 && <p className={cn('text-[13px]', MUTED)}>Belum ada valve. Tambahkan di Master &amp; database.</p>}
+          </div>
+
+          {bolehInput && (
+            <>
+              <div className="mt-5 border-t border-[#f0f0f1] dark:border-zinc-800 pt-4 grid gap-y-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dx-waktu" className="text-[12.5px] font-normal">Waktu input</Label>
+                  <Input id="dx-waktu" type="datetime-local" max={waktuLokalSekarang()} value={waktu} onChange={(e) => setWaktu(e.target.value)} className={cn('tabular-nums', FIELD)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dx-catatan" className="text-[12.5px] font-normal">Catatan, opsional</Label>
+                  <Input id="dx-catatan" maxLength={300} value={catatan} onChange={(e) => setCatatan(e.target.value)} className={FIELD} />
+                </div>
+              </div>
+              <div className="mt-4 flex flex-col gap-2.5 md:flex-row md:items-center md:gap-3">
+                <Button type="submit" disabled={menyimpan} className="h-11 text-[15px] md:h-8.5 md:text-[13px]">{menyimpan ? 'Menyimpan…' : 'Simpan input'}</Button>
+                {pesan ? (
+                  <p role="alert" className="text-[12.5px] text-[#dc2626]">{pesan}</p>
+                ) : (
+                  <p className={cn('text-[12.5px]', MUTED)}>{adaPerubahan ? 'Simulasi, belum disimpan.' : 'Tercatat atas nama ' + (user?.name ?? '') + '.'}</p>
+                )}
+              </div>
+            </>
+          )}
+        </form>
+
+        <div className="space-y-5 min-w-0">
+          <section className={cn(PANEL, 'grid grid-cols-2 xl:grid-cols-4 [&>div]:border-[#f0f0f1] dark:[&>div]:border-zinc-800 [&>div:nth-child(n+3)]:border-t xl:[&>div:nth-child(n+3)]:border-t-0 [&>div:nth-child(even)]:border-l xl:[&>div:not(:first-child)]:border-l')}>
+            <Stat label="Status bak" value={hasil.bakStatus ? <StatusDot tingkat={hasil.bakStatus.tingkat} label={hasil.bakStatus.label} /> : '-'} hint={h !== null && Number.isFinite(h) ? angka(h) + ' m dari ' + angka(bak.tinggi) + ' m' : 'Tinggi air belum diisi'} />
+            {(['terganggu', 'waspada', 'normal'] as Tingkat[]).map((t) => (
+              <Stat key={t} label={'Pelanggan ' + TINGKAT_LABEL[t].toLowerCase()} value={angka(total[t], 0)} hint={<StatusDot tingkat={t} label={TINGKAT_LABEL[t]} />} />
+            ))}
+          </section>
+
+          {saran && (
+            <section className={PANEL}>
+              <div className="px-5 py-3.5 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-[14px] font-semibold">Saran putaran valve</h2>
+                    <span className="rounded-full border border-[#e4e4e7] dark:border-zinc-700 px-2 py-0.5 text-[11px] font-medium text-[#52525b] dark:text-zinc-300">Saran awal</span>
+                  </div>
+                  <p className="mt-1 text-[13px] max-w-[70ch]">{saran.ringkas}</p>
+                </div>
+                {bolehValve && saran.items.some((i) => i.saran !== i.sekarang) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPutaran((p) => ({ ...p, ...Object.fromEntries(saran.items.map((i) => [i.valve.id, teks(i.saran)])) }))}
+                  >
+                    Isi ke form
+                  </Button>
+                )}
+              </div>
+              {saran.items.length > 0 && saran.jenis !== 'aman' && (
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead>
+                      <tr className={ROW}>
+                        <th className={TH}>Valve</th>
+                        <th className={cn(TH, 'text-right hidden sm:table-cell')}>Tersimpan</th>
+                        <th className={cn(TH, 'text-right')}>Saran</th>
+                        <th className={cn(TH, 'text-right')}>Perubahan</th>
+                        <th className={cn(TH, 'text-right')}>Pelanggan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {saran.items.map((i) => {
+                        const d = i.saran - i.sekarang;
+                        return (
+                          <tr key={i.valve.id} className={ROW}>
+                            <td className={cn(TD, 'font-medium whitespace-nowrap')}>{i.valve.nama}</td>
+                            <td className={cn(TD, 'text-right tabular-nums whitespace-nowrap hidden sm:table-cell', MUTED)}>{teks(i.sekarang)} / {angka(i.valve.putaranPenuh, 0)}</td>
+                            <td className={cn(TD, 'text-right tabular-nums whitespace-nowrap font-medium')}>
+                              {teks(i.saran)} putaran, {angka((i.saran / i.valve.putaranPenuh) * 100, 0)}%
+                            </td>
+                            <td className={cn(TD, 'text-right tabular-nums whitespace-nowrap', d === 0 && MUTED)}>
+                              {d === 0 ? 'Tetap' : (d > 0 ? '+' : '−') + teks(Math.abs(d))}
+                            </td>
+                            <td className={cn(TD, 'text-right tabular-nums')}>{angka(i.pelanggan, 0)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <p className={cn('px-5 py-3 text-[12.5px] border-t border-[#f0f0f1] dark:border-zinc-800', MUTED)}>
+                Dihitung dari laju bersih dua pembacaan terakhir yang tersimpan dan target tahan {angka(bak.targetTahan, 0)} jam, bukan dari debit tiap valve. Putaran dianggap sebanding dengan aliran, jadi cek ulang tinggi bak sekitar 1 jam setelah valve diubah.
+              </p>
+            </section>
+          )}
+
+          <section className={PANEL}>
+            <div className="px-5 py-3.5">
+              <h2 className="text-[14px] font-semibold">Dampak per valve</h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className={ROW}>
+                    <th className={TH}>Valve</th>
+                    <th className={cn(TH, 'text-right')}>Bukaan</th>
+                    <th className={TH}>Status zona</th>
+                    <th className={cn(TH, 'hidden sm:table-cell')}>Penyebab</th>
+                    <th className={cn(TH, 'text-right hidden sm:table-cell')}>Wilayah</th>
+                    <th className={cn(TH, 'text-right')}>Pelanggan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hasil.valves.map((r) => (
+                    <tr key={r.valve.id} className={ROW}>
+                      <td className={cn(TD, 'font-medium whitespace-nowrap')}>{r.valve.nama}</td>
+                      <td className={cn(TD, 'text-right tabular-nums whitespace-nowrap')}>
+                        {r.bukaanPct === null || Number.isNaN(r.bukaanPct) ? '-' : angka(r.putaran ?? 0, 1).replace(',0', '') + ' / ' + angka(r.valve.putaranPenuh, 0) + ', ' + angka(Math.max(0, r.bukaanPct), 0) + '%'}
+                      </td>
+                      <td className={TD}><StatusDot tingkat={r.tingkat} label={TINGKAT_LABEL[r.tingkat]} /></td>
+                      <td className={cn(TD, 'hidden sm:table-cell', MUTED)}>{r.alasan}</td>
+                      <td className={cn(TD, 'text-right tabular-nums hidden sm:table-cell')}>{r.zona.length}</td>
+                      <td className={cn(TD, 'text-right tabular-nums font-medium')}>{angka(pelangganValve(r.zona), 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className={PANEL}>
+            <div className="px-5 py-3.5 flex flex-wrap items-end justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-[14px] font-semibold">Wilayah terdampak di {bak.nama}</h2>
+                <p className={cn('mt-0.5 text-[12.5px]', MUTED)}>Perkiraan per zona. Semua pelanggan dalam satu kode wilayah dianggap terkena dampak yang sama.</p>
+              </div>
+              {zonaTerdampak.length > 5 && (
+                <Input
+                  type="search"
+                  aria-label="Cari wilayah terdampak"
+                  placeholder="Cari kode, wilayah, atau valve"
+                  value={cari}
+                  onChange={(e) => setCari(e.target.value)}
+                  className={cn('w-full sm:w-64', FIELD)}
+                />
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className={ROW}>
+                    <th className={TH}>Kode</th>
+                    <th className={TH}>Wilayah</th>
+                    <th className={TH}>Valve</th>
+                    <th className={TH}>Status</th>
+                    <th className={cn(TH, 'text-right')}>Pelanggan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {zonaTampil.map((z) => (
+                    <tr key={z.kode} className={ROW}>
+                      <td className={cn(TD, 'tabular-nums')}>{z.kode}</td>
+                      <td className={TD}>{namaWilayah.get(z.kode) || '-'}</td>
+                      <td className={cn(TD, MUTED)}>{z.valve}</td>
+                      <td className={TD}><StatusDot tingkat={z.tingkat} label={TINGKAT_LABEL[z.tingkat]} /></td>
+                      <td className={cn(TD, 'text-right tabular-nums font-medium')}>{angka(jumlahPerWilayah.get(z.kode) || 0, 0)}</td>
+                    </tr>
+                  ))}
+                  {zonaTampil.length === 0 && (
+                    <tr className={ROW}>
+                      <td colSpan={5} className={cn(TD, 'py-8 text-center', MUTED)}>{kata ? 'Tidak ada wilayah yang cocok dengan pencarian.' : 'Tidak ada wilayah terdampak pada kondisi ini.'}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

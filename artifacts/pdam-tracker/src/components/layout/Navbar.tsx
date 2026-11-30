@@ -19,6 +19,7 @@ export function Navbar() {
   const getPageTitle = (path: string) => {
     if (path.startsWith('/gis')) return 'Pemetaan GIS';
     if (path.startsWith('/data-correction')) return 'Koreksi data';
+    if (path.startsWith('/distribusi')) return 'Distribusi';
     if (path.startsWith('/settings')) return 'Master & database';
     return 'Ringkasan utama';
   };

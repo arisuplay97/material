@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Route, Switch, Redirect, Router as WouterRouter } from 'wouter';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
@@ -7,18 +7,29 @@ import { AppLayout } from '@/components/layout/AppLayout';
 
 // New PDAM Tirta Ardhia Rinjani GIS & Dashboard Pages
 import Login from '@/pages/login';
-import Dashboard from '@/pages/dashboard';
-import GisMap from '@/pages/gis-map';
-import Settings from '@/pages/settings';
-import DataCorrection from '@/pages/data-correction';
+import MonitoringBak from '@/pages/distribusi/monitoring';
+import DiagnosisDistribusi from '@/pages/distribusi/diagnosis';
+import RiwayatInput from '@/pages/distribusi/riwayat';
+import SumberAir from '@/pages/distribusi/sumber';
+import AlurDistribusi from '@/pages/distribusi/alur';
+import ModeTv from '@/pages/distribusi/tv';
+import HalamanSpam from '@/pages/distribusi/spam';
 import NotFound from '@/pages/not-found';
+
+// Halaman berat (peta, data pelanggan) dimuat saat dibuka, supaya halaman input bak tetap ringan di HP.
+const Dashboard = lazy(() => import('@/pages/dashboard'));
+const GisMap = lazy(() => import('@/pages/gis-map'));
+const Settings = lazy(() => import('@/pages/settings'));
+const DataCorrection = lazy(() => import('@/pages/data-correction'));
 
 function ProtectedRoute({ component: Component, ...rest }: any) {
   return (
     <Route {...rest}>
       {(params) => (
         <AppLayout>
-          <Component params={params} />
+          <Suspense fallback={<div className="p-6 text-[13px] text-[#71717a]">Memuat halaman…</div>}>
+            <Component params={params} />
+          </Suspense>
         </AppLayout>
       )}
     </Route>
@@ -36,6 +47,16 @@ function Router() {
       <ProtectedRoute path="/gis-map" component={GisMap} />
       <ProtectedRoute path="/settings" component={Settings} />
       <ProtectedRoute path="/data-correction" component={DataCorrection} />
+      <ProtectedRoute path="/distribusi/spam" component={HalamanSpam} />
+      <ProtectedRoute path="/distribusi/sumber" component={SumberAir} />
+      <ProtectedRoute path="/distribusi/monitoring" component={MonitoringBak} />
+      <ProtectedRoute path="/distribusi/alur" component={AlurDistribusi} />
+      <ProtectedRoute path="/distribusi/diagnosis" component={DiagnosisDistribusi} />
+      <ProtectedRoute path="/distribusi/riwayat" component={RiwayatInput} />
+      <Route path="/tv" component={ModeTv} />
+      <Route path="/distribusi">
+        {() => <Redirect to="/distribusi/monitoring" />}
+      </Route>
 
       {/* Redirect root to dashboard */}
       <Route path="/">

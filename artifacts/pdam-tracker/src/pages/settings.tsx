@@ -42,6 +42,8 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
+import { UserAccounts } from '@/components/settings/UserAccounts';
+import { MasterDistribusi } from '@/components/settings/MasterDistribusi';
 
 export default function Settings() {
   const { user, logout } = useAuth();
@@ -72,9 +74,9 @@ export default function Settings() {
   const [cloudProgress, setCloudProgress] = useState<{ sent: number; total: number } | null>(null);
 
   const isAdmin = user?.role === 'admin';
+  const canManageMaster = Boolean(user?.modules.includes('master'));
 
-  // Access guard for non-admin (Removed backdoor S1)
-  if (!isAdmin) {
+  if (!canManageMaster) {
     return (
       <div className="p-6 md:p-12 max-w-2xl mx-auto mt-12 text-center space-y-5 animate-in fade-in">
         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 border border-amber-500/20 flex items-center justify-center mx-auto shadow-sm">
@@ -82,10 +84,10 @@ export default function Settings() {
         </div>
         <div className="space-y-2">
           <h2 className="text-xl md:text-2xl font-heading font-bold text-foreground">
-            Akses Terbatas — Khusus Admin Data (IT)
+            Akun Anda belum punya akses ke Master &amp; database
           </h2>
           <p className="text-xs md:text-sm text-muted-foreground leading-relaxed">
-            Menu <strong>Pengaturan & Upload Data</strong> hanya dapat diakses oleh akun dengan peran <strong>Admin Data (IT)</strong> untuk menjamin keamanan serta integritas master data pelanggan PDAM.
+            Hak akses diatur oleh admin. Hubungi admin bila halaman ini diperlukan untuk pekerjaan Anda.
           </p>
         </div>
         <div className="pt-2 flex items-center justify-center gap-3">
@@ -442,7 +444,7 @@ export default function Settings() {
               Master &amp; database
             </h1>
             <span className="rounded-full border border-dashed border-[#d4d4d8] dark:border-zinc-700 px-2.5 py-0.5 text-[11px] font-medium text-[#52525b] dark:text-zinc-300">
-              Admin IT
+              {isAdmin ? 'Admin' : 'Petugas'}
             </span>
           </div>
 
@@ -490,6 +492,14 @@ export default function Settings() {
           <TabsTrigger value="sync">
             Sinkronisasi perangkat
           </TabsTrigger>
+          <TabsTrigger value="distribusi">
+            Bak, valve &amp; zona
+          </TabsTrigger>
+          {isAdmin && (
+            <TabsTrigger value="akun">
+              Akun pengguna
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* ════ TAB 1: UPLOAD & VALIDASI ════ */}
@@ -1361,6 +1371,16 @@ export default function Settings() {
             </CardContent>
           </Card>
         </TabsContent>
+
+        <TabsContent value="distribusi">
+          <MasterDistribusi />
+        </TabsContent>
+
+        {isAdmin && (
+          <TabsContent value="akun">
+            <UserAccounts />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

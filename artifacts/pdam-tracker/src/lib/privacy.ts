@@ -1,25 +1,22 @@
 import type { UserRole } from '@/types/pdam';
 
 /**
- * Role-based visibility rules (PRD §5).
- *
- * NOTE: This is UI-level enforcement only. As long as data lives in the
- * browser, it is not a security boundary. Real enforcement must move to the
- * API response once the backend phase lands.
+ * Aturan tampilan per peran. Hak akses data ditegakkan di server (/api);
+ * fungsi di sini hanya mengatur apa yang ditampilkan.
+ * Keputusan PDAM: setiap akun yang login boleh melihat data pelanggan lengkap.
  */
 export const ROLE_LABEL: Record<UserRole, string> = {
-  admin: 'Admin Data',
-  verifikator: 'Verifikator',
-  pimpinan: 'Pimpinan',
+  admin: 'Admin',
+  petugas: 'Petugas',
 };
 
 /** Name, address, exact coordinates, street view. */
 export function canSeePII(role?: UserRole | null): boolean {
-  return role === 'admin' || role === 'verifikator';
+  return Boolean(role);
 }
 
 export function canExport(role?: UserRole | null): boolean {
-  return role === 'admin' || role === 'verifikator';
+  return Boolean(role);
 }
 
 export function canManageData(role?: UserRole | null): boolean {

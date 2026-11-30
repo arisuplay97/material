@@ -1,0 +1,102 @@
+/* Visual bak: dipindahkan dari dashboard HTML Monitoring Bak. */
+.bak-tank {
+  --bak-glass: #e9eef2;
+  --bak-glass2: #f7f9fb;
+  --bak-pipe: #cfd8df;
+  --bak-tick: rgba(63, 78, 94, 0.55);
+  --bak-mut: #71717a;
+  --bak-ink: #18181b;
+  --bak-paper: #ffffff;
+  --bak-on: #059669;
+  display: block;
+  width: 100%;
+  max-width: 340px;
+  margin: 0 auto;
+  overflow: visible;
+}
+.dark .bak-tank {
+  --bak-glass: #141a21;
+  --bak-glass2: #1a222b;
+  --bak-pipe: #2a3540;
+  --bak-tick: rgba(160, 180, 198, 0.5);
+  --bak-mut: #a1a1aa;
+  --bak-ink: #f4f4f5;
+  --bak-paper: #18181b;
+  --bak-on: #34d399;
+}
+.bak-wave {
+  animation: bak-slide 5.5s linear infinite;
+}
+.bak-wave.b {
+  animation-duration: 9s;
+  animation-direction: reverse;
+}
+@keyframes bak-slide {
+  to {
+    transform: translateX(196px);
+  }
+}
+.bak-flow {
+  stroke-dasharray: 5 11;
+  animation: bak-dash 0.8s linear infinite;
+  transition: opacity 0.5s;
+}
+@keyframes bak-dash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+.bak-fade {
+  transition: opacity 0.5s;
+}
+.bak-rip {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bak-rip 1.4s ease-out infinite;
+}
+.bak-rip.r2 {
+  animation-delay: 0.7s;
+}
+@keyframes bak-rip {
+  0% {
+    transform: scale(0.3);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+.bak-bub {
+  animation: bak-bub 5s ease-in infinite;
+}
+@keyframes bak-bub {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateY(-70px);
+    opacity: 0;
+  }
+}
+.bak-level {
+  transition: transform 1.4s linear;
+}
+.bak-valve {
+  transition: fill 0.3s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bak-wave,
+  .bak-flow,
+  .bak-rip,
+  .bak-bub {
+    animation: none;
+  }
+  .bak-level {
+    transition: none;
+  }
+}
