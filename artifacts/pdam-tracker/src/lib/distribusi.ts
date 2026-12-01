@@ -178,6 +178,17 @@ export function durasi(ms: number): string {
   return `${Math.floor(h / 24)} hari`;
 }
 
+/** Debit sumber diukur tiga kali sebulan, jadi satu catatan dianggap berlaku sekitar sepuluh hari. */
+export const JADWAL_UKUR_SUMBER_HARI = 10;
+
+export function umurCatatanSumber(waktu: string, kini = Date.now()): { teks: string; terlambat: boolean } {
+  const usia = kini - new Date(waktu).getTime();
+  return {
+    teks: usia < 60000 ? 'baru saja' : `${durasi(usia)} lalu`,
+    terlambat: usia > JADWAL_UKUR_SUMBER_HARI * 86400000,
+  };
+}
+
 export function waktuTeks(iso: string): string {
   return new Date(iso).toLocaleString('id-ID', {
     day: 'numeric',

@@ -14,10 +14,12 @@ import {
   TINGKAT_WARNA,
   angka,
   bertanda,
+  JADWAL_UKUR_SUMBER_HARI,
   durasi,
   kirimDistribusi,
   produksiSumber,
   statusSumber,
+  umurCatatanSumber,
   useDistribusi,
   waktuLokalSekarang,
   waktuTeks,
@@ -104,8 +106,7 @@ export default function SumberAir() {
   const terakhir = data.sumberTerakhir.find((i) => i.sumberId === sumber.id) ?? null;
   const sebelumnya = semua.length > 1 && terakhir ? semua[semua.length - (semua[semua.length - 1].id === terakhir.id ? 2 : 1)] : null;
   const st = terakhir ? statusSumber(sumber, terakhir.debit) : null;
-  const usia = terakhir ? Date.now() - new Date(terakhir.waktu).getTime() : 0;
-  const usang = usia > 12 * 3600000;
+  const umur = terakhir ? umurCatatanSumber(terakhir.waktu) : null;
   const bakDiisi = data.bak.filter((b) => sumber.bakIds.includes(b.id));
   const bolehInput = can('in_sumber') && bolehIsiSumber(sumber.id);
 
@@ -188,10 +189,10 @@ export default function SumberAir() {
                 L/detik kapasitas
               </div>
             </div>
-            {terakhir && (
-              <p className={cn('mt-2 text-[12.5px]', usang ? 'text-[#b45309] dark:text-amber-400' : MUTED)}>
-                Dicatat {usia < 60000 ? 'baru saja' : `${durasi(usia)} lalu`} oleh {terakhir.isDemo ? 'data contoh' : terakhir.petugas}
-                {usang ? ', sebaiknya diperbarui' : ''}
+            {terakhir && umur && (
+              <p className={cn('mt-2 text-[12.5px]', umur.terlambat ? 'text-[#b45309] dark:text-amber-400' : MUTED)}>
+                Diukur {umur.teks} ({waktuTeks(terakhir.waktu)}) oleh {terakhir.isDemo ? 'data contoh' : terakhir.petugas}
+                {umur.terlambat ? `. Sudah lewat jadwal ukur ${JADWAL_UKUR_SUMBER_HARI} hari, jadi status dan debit ini mungkin tidak lagi sesuai keadaan sekarang` : ''}
               </p>
             )}
             <div className="mx-auto mt-4 max-w-[400px]">
@@ -243,15 +244,15 @@ export default function SumberAir() {
               unit={terakhir && sebelumnya ? 'L/detik' : undefined}
               hint={sebelumnya ? `dari catatan ${waktuTeks(sebelumnya.waktu)}` : undefined}
             />
-            <Stat label="Produksi per hari" value={terakhir ? angka(terakhir.debit * 86.4, 0) : '-'} unit={terakhir ? 'm³' : undefined} hint="kalau debit ini bertahan 24 jam" />
+            <Stat label="Produksi per hari" value={terakhir ? angka(terakhir.debit * 86.4, 0) : '-'} unit={terakhir ? 'm³' : undefined} hint="perkiraan, kalau debit ini bertahan 24 jam" />
             <Stat label="Mengisi" value={bakDiisi.length > 0 ? bakDiisi.map((b) => b.nama).join(', ') : 'Belum diatur'} hint={bakDiisi.length > 0 ? undefined : 'Atur di Master & database'} />
           </section>
 
           <section className={cn(PANEL, 'grid grid-cols-2 [&>div]:border-[#f0f0f1] dark:[&>div]:border-zinc-800 [&>div]:border-t [&>div:nth-child(-n+2)]:border-t-0 [&>div:nth-child(even)]:border-l')}>
-            <Stat label={'Produksi ' + labelRentang} value={angka(produksi.total, 0)} unit="m³" hint={'dari ' + produksi.jumlahCatatan + ' catatan debit'} />
+            <Stat label={'Perkiraan produksi ' + labelRentang} value={angka(produksi.total, 0)} unit="m³" hint={'dari ' + produksi.jumlahCatatan + ' pengukuran debit pada rentang ini'} />
             <Stat label="Debit rata-rata" value={produksi.rata === null ? '-' : angka(produksi.rata, 1)} unit={produksi.rata === null ? undefined : 'L/detik'} hint={produksi.rata === null ? undefined : angka((produksi.rata / sumber.kapasitas) * 100, 0) + '% dari kapasitas'} />
             <Stat label="Sumber mati" value={angka(produksi.jamMati, 1)} unit="jam" hint={produksi.kaliMati + ' kali pada rentang ini'} />
-            <Stat label="Jeda catatan terpanjang" value={angka(produksi.jedaTerpanjang, 1)} unit="jam" hint="makin pendek, makin tepat hitungan produksinya" />
+            <Stat label="Jeda pengukuran terpanjang" value={produksi.jedaTerpanjang > 0 ? durasi(produksi.jedaTerpanjang * 3600000) : '-'} hint="tiap debit dianggap bertahan selama jeda ini; makin pendek, makin tepat perkiraannya" />
           </section>
 
           <section className={cn(PANEL, 'p-5')}>

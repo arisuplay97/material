@@ -19,6 +19,7 @@ import {
   produksiSumber,
   statusBak,
   statusSumber,
+  umurCatatanSumber,
   useDistribusi,
   waktuTeks,
 } from '@/lib/distribusi';
@@ -92,6 +93,7 @@ export default function HalamanSpam() {
   const hitung = (kode: string[]) => kode.reduce((n, k) => n + (jumlahPerWilayah.get(k) || 0), 0);
   const totalProduksi = isi.produksi.reduce((n, x) => n + x.p.total, 0);
   const jamMati = isi.produksi.reduce((n, x) => n + x.p.jamMati, 0);
+  const jumlahUkur = isi.produksi.reduce((n, x) => n + x.p.jumlahCatatan, 0);
   const labelRentang = RENTANG.find((r) => r.key === rentang)?.label;
   const namaBak = new Map(data.bak.map((b) => [b.id, b.nama]));
   const bakSpam = new Set(spam.lokasi.map((l) => l.bak.id));
@@ -158,7 +160,7 @@ export default function HalamanSpam() {
           value={<span className="inline-flex items-center gap-2"><Tanda tingkat={spam.tingkat} />{spam.tingkat ? TINGKAT_LABEL[spam.tingkat] : 'Belum dicatat'}</span>}
           hint={masalah.length > 0 ? masalah.join('; ') : spam.tingkat ? 'menurut catatan terakhir' : undefined}
         />
-        <Stat label={'Produksi ' + labelRentang} value={angka(totalProduksi, 0)} unit="m³" hint={jamMati > 0 ? 'sumber mati total ' + angka(jamMati, 1) + ' jam' : 'dari catatan debit sumber'} />
+        <Stat label={'Perkiraan produksi ' + labelRentang} value={angka(totalProduksi, 0)} unit="m³" hint={'dari ' + jumlahUkur + ' pengukuran debit' + (jamMati > 0 ? '; sumber mati total ' + angka(jamMati, 1) + ' jam' : '')} />
         <Stat label="Sumber, bak, valve" value={spam.sumber.length + ' · ' + spam.lokasi.length + ' · ' + isi.valves.length} />
         <Stat label="Pelanggan dilayani" value={angka(hitung(isi.kode), 0)} hint={isi.kode.length + ' kode wilayah'} />
       </section>
@@ -182,7 +184,7 @@ export default function HalamanSpam() {
                 <th className={TH}>Sumber</th>
                 <th className={cn(TH, 'text-right')}>Debit terakhir</th>
                 <th className={TH}>Status</th>
-                <th className={cn(TH, 'text-right')}>Produksi {labelRentang}</th>
+                <th className={cn(TH, 'text-right')}>Perkiraan produksi {labelRentang}</th>
                 <th className={cn(TH, 'text-right')}>Rata-rata</th>
                 <th className={TH}>Mati</th>
                 <th className={TH}>Mengisi</th>
@@ -195,6 +197,7 @@ export default function HalamanSpam() {
               {isi.produksi.map(({ s, p }) => {
                 const t = data.sumberTerakhir.find((i) => i.sumberId === s.id);
                 const st = t ? statusSumber(s, t.debit) : null;
+                const umur = t ? umurCatatanSumber(t.waktu) : null;
                 return (
                   <tr key={s.id} className={ROW}>
                     <td className={TD}>
@@ -202,10 +205,10 @@ export default function HalamanSpam() {
                       <div className={cn('text-[12px]', MUTED)}>{JENIS_SUMBER_LABEL[s.jenis]} · kapasitas {angka(s.kapasitas, 1)} L/detik</div>
                     </td>
                     <td className={cn(TD, 'text-right tabular-nums')}>
-                      {t ? <>{angka(t.debit, 1)} L/detik<div className={cn('text-[12px]', MUTED)}>{waktuTeks(t.waktu)}</div></> : <Kosong>Belum dicatat</Kosong>}
+                      {t && umur ? <>{angka(t.debit, 1)} L/detik<div className={cn('text-[12px]', umur.terlambat ? 'text-[#b45309] dark:text-amber-400' : MUTED)} title={waktuTeks(t.waktu)}>diukur {umur.teks}{umur.terlambat ? ', lewat jadwal' : ''}</div></> : <Kosong>Belum dicatat</Kosong>}
                     </td>
                     <td className={TD}>{st ? <StatusDot tingkat={st.tingkat} label={st.label} /> : <Kosong>-</Kosong>}</td>
-                    <td className={cn(TD, 'text-right tabular-nums')}>{angka(p.total, 0)} m³</td>
+                    <td className={cn(TD, 'text-right tabular-nums')}>{angka(p.total, 0)} m³<div className={cn('text-[12px]', MUTED)}>{p.jumlahCatatan} pengukuran</div></td>
                     <td className={cn(TD, 'text-right tabular-nums')}>{p.rata === null ? '-' : angka(p.rata, 1) + ' L/detik'}</td>
                     <td className={cn(TD, 'tabular-nums')}>{p.kaliMati > 0 || p.jamMati > 0 ? p.kaliMati + ' kali, ' + angka(p.jamMati, 1) + ' jam' : <Kosong>Tidak pernah</Kosong>}</td>
                     <td className={TD}>{s.bakIds.map((id) => (namaBak.get(id) ?? '-') + (bakSpam.has(id) ? '' : ' (SPAM lain)')).join(', ')}</td>
@@ -290,7 +293,7 @@ export default function HalamanSpam() {
       </section>
 
       <p className={cn('px-1 text-[12.5px]', MUTED)}>
-        Kondisi memakai catatan terakhir. Produksi dihitung dari catatan debit, dengan tiap debit dianggap bertahan sampai catatan berikutnya.
+        Kondisi memakai catatan terakhir. Produksi adalah perkiraan: debit sumber diukur sekitar tiga kali sebulan, dan tiap debit dianggap bertahan sampai pengukuran berikutnya.
         {can('master') ? ' Nama SPAM, sumber, bak, dan valve diatur di Master & database.' : ''}
       </p>
     </div>
