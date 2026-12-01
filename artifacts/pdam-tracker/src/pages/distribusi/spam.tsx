@@ -16,6 +16,7 @@ import {
   angka,
   daftarSpam,
   diagnosaTersimpan,
+  jadwalUkurSumber,
   produksiSumber,
   statusBak,
   statusSumber,
@@ -197,7 +198,7 @@ export default function HalamanSpam() {
               {isi.produksi.map(({ s, p }) => {
                 const t = data.sumberTerakhir.find((i) => i.sumberId === s.id);
                 const st = t ? statusSumber(s, t.debit) : null;
-                const umur = t ? umurCatatanSumber(t.waktu) : null;
+                const umur = t ? umurCatatanSumber(t.waktu, jadwalUkurSumber(data.sumberInputs, s.id)) : null;
                 return (
                   <tr key={s.id} className={ROW}>
                     <td className={TD}>

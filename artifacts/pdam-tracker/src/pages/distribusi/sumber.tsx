@@ -14,8 +14,8 @@ import {
   TINGKAT_WARNA,
   angka,
   bertanda,
-  JADWAL_UKUR_SUMBER_HARI,
   durasi,
+  jadwalUkurSumber,
   kirimDistribusi,
   produksiSumber,
   statusSumber,
@@ -106,7 +106,8 @@ export default function SumberAir() {
   const terakhir = data.sumberTerakhir.find((i) => i.sumberId === sumber.id) ?? null;
   const sebelumnya = semua.length > 1 && terakhir ? semua[semua.length - (semua[semua.length - 1].id === terakhir.id ? 2 : 1)] : null;
   const st = terakhir ? statusSumber(sumber, terakhir.debit) : null;
-  const umur = terakhir ? umurCatatanSumber(terakhir.waktu) : null;
+  const jadwal = jadwalUkurSumber(semua, sumber.id);
+  const umur = terakhir ? umurCatatanSumber(terakhir.waktu, jadwal) : null;
   const bakDiisi = data.bak.filter((b) => sumber.bakIds.includes(b.id));
   const bolehInput = can('in_sumber') && bolehIsiSumber(sumber.id);
 
@@ -192,7 +193,7 @@ export default function SumberAir() {
             {terakhir && umur && (
               <p className={cn('mt-2 text-[12.5px]', umur.terlambat ? 'text-[#b45309] dark:text-amber-400' : MUTED)}>
                 Diukur {umur.teks} ({waktuTeks(terakhir.waktu)}) oleh {terakhir.isDemo ? 'data contoh' : terakhir.petugas}
-                {umur.terlambat ? `. Sudah lewat jadwal ukur ${JADWAL_UKUR_SUMBER_HARI} hari, jadi status dan debit ini mungkin tidak lagi sesuai keadaan sekarang` : ''}
+                {umur.terlambat ? `. Sudah lewat jadwal ukur (${jadwal.selang === null ? 'dianggap tiap 10 hari' : 'biasanya tiap ' + durasi(jadwal.selang)}), jadi status dan debit ini mungkin tidak lagi sesuai keadaan sekarang` : ''}
               </p>
             )}
             <div className="mx-auto mt-4 max-w-[400px]">

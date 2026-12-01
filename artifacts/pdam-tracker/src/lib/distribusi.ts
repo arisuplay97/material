@@ -178,15 +178,36 @@ export function durasi(ms: number): string {
   return `${Math.floor(h / 24)} hari`;
 }
 
-/** Debit sumber diukur tiga kali sebulan, jadi satu catatan dianggap berlaku sekitar sepuluh hari. */
+/** Dipakai selama sumber belum punya cukup catatan: debit diukur sekitar tiga kali sebulan. */
 export const JADWAL_UKUR_SUMBER_HARI = 10;
 
-export function umurCatatanSumber(waktu: string, kini = Date.now()): { teks: string; terlambat: boolean } {
+export interface JadwalUkur {
+  /** Selang biasa antar-pengukuran dalam ms; null bila catatannya belum cukup untuk dinilai. */
+  selang: number | null;
+  /** Umur catatan terakhir yang dianggap sudah lewat jadwal, dalam ms. */
+  batas: number;
+}
+
+/**
+ * Jadwal ukur satu sumber, ditaksir dari median selang lima pengukuran terakhirnya,
+ * supaya sumber yang dicatat lebih sering (misalnya bermeter induk) dinilai lebih ketat.
+ * Batas terlambat adalah satu setengah kali selang itu, paling cepat satu jam.
+ */
+export function jadwalUkurSumber(inputs: Pick<SumberInput, 'sumberId' | 'waktu'>[], sumberId: number): JadwalUkur {
+  const t = [...new Set(inputs.filter((x) => x.sumberId === sumberId).map((x) => new Date(x.waktu).getTime()))]
+    .filter((x) => Number.isFinite(x))
+    .sort((a, b) => a - b)
+    .slice(-6);
+  const selang = t.slice(1).map((x, k) => x - t[k]).sort((a, b) => a - b);
+  if (selang.length < 2) return { selang: null, batas: JADWAL_UKUR_SUMBER_HARI * 86400000 };
+  const tengah = Math.floor(selang.length / 2);
+  const median = selang.length % 2 ? selang[tengah] : (selang[tengah - 1] + selang[tengah]) / 2;
+  return { selang: median, batas: Math.max(3600000, median * 1.5) };
+}
+
+export function umurCatatanSumber(waktu: string, jadwal: JadwalUkur, kini = Date.now()): { teks: string; terlambat: boolean } {
   const usia = kini - new Date(waktu).getTime();
-  return {
-    teks: usia < 60000 ? 'baru saja' : `${durasi(usia)} lalu`,
-    terlambat: usia > JADWAL_UKUR_SUMBER_HARI * 86400000,
-  };
+  return { teks: usia < 60000 ? 'baru saja' : `${durasi(usia)} lalu`, terlambat: usia > jadwal.batas };
 }
 
 export function waktuTeks(iso: string): string {

@@ -10,6 +10,8 @@ import {
   pasokanBak,
   perkiraanBatas,
   produksiSumber,
+  jadwalUkurSumber,
+  umurCatatanSumber,
   statusBak,
   statusSumber,
   type Bak,
@@ -221,4 +223,32 @@ test('tinggi air: cm dari petugas diubah ke meter dan sebaliknya', () => {
   assert.equal(meterKeCmTeks(0.29), '29');
   assert.equal(meterKeCmTeks(3.345), '334,5');
   for (const m of [0, 0.01, 0.29, 1.15, 2.5, 3.34, 5.99, 6]) assert.equal(cmKeMeter(meterKeCmTeks(m)), m);
+});
+
+test('jadwalUkurSumber: batas terlambat mengikuti selang catatan sumber itu sendiri', () => {
+  const HARI = 24 * JAM;
+  const ukur = (sumberId: number, ...t: number[]) => t.map((x) => ({ sumberId, waktu: new Date(x).toISOString() }));
+  // Belum cukup catatan: anggap tiga kali sebulan.
+  assert.deepEqual(jadwalUkurSumber([], 1), { selang: null, batas: 10 * HARI });
+  assert.equal(jadwalUkurSumber(ukur(1, 0, 10 * HARI), 1).selang, null);
+  // Tiga kali sebulan.
+  const sepuluh = jadwalUkurSumber(ukur(1, 0, 10 * HARI, 20 * HARI), 1);
+  assert.equal(sepuluh.selang, 10 * HARI);
+  assert.equal(sepuluh.batas, 15 * HARI);
+  // Harian, dengan satu jeda panjang yang tidak menggeser median, dan sumber lain diabaikan.
+  const harian = jadwalUkurSumber([...ukur(1, 0, HARI, 2 * HARI, 9 * HARI, 10 * HARI, 11 * HARI), ...ukur(2, 0, 30 * HARI, 60 * HARI)], 1);
+  assert.equal(harian.selang, HARI);
+  assert.equal(harian.batas, 1.5 * HARI);
+  // Hanya lima selang terakhir: dulu sepuluh harian, sekarang tiap jam.
+  const jam = jadwalUkurSumber(ukur(1, 0, 10 * HARI, 20 * HARI, 20 * HARI + JAM, 20 * HARI + 2 * JAM, 20 * HARI + 3 * JAM, 20 * HARI + 4 * JAM, 20 * HARI + 5 * JAM), 1);
+  assert.equal(jam.selang, JAM);
+  assert.equal(jam.batas, 1.5 * JAM);
+  // Catatan rapat tidak membuat batas di bawah satu jam; waktu kembar dihitung sekali.
+  assert.equal(jadwalUkurSumber(ukur(1, 0, 0, 60000, 120000, 180000), 1).batas, JAM);
+
+  const w = new Date(0).toISOString();
+  assert.equal(umurCatatanSumber(w, sepuluh, 15 * HARI).terlambat, false);
+  assert.equal(umurCatatanSumber(w, sepuluh, 15 * HARI + 1).terlambat, true);
+  assert.equal(umurCatatanSumber(w, sepuluh, 6 * HARI).teks, '6 hari lalu');
+  assert.equal(umurCatatanSumber(w, sepuluh, 1000).teks, 'baru saja');
 });
