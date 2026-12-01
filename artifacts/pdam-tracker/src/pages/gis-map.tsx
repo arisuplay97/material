@@ -17,6 +17,7 @@ import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/li
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
 import MapLibrePrimaryMap, { MapPerformanceMetrics } from '@/components/map/MapLibrePrimaryMap';
 import { toast } from 'sonner';
+import { type ModeWarnaPipa, bahanPipa, kunciNama, legendaPipa, sumberCocok } from '@/lib/jaringan';
 import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
   Search,
@@ -1204,9 +1205,13 @@ export default function GisMap() {
   const [showLegend, setShowLegend] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
-  const [legendTab, setLegendTab] = useState<'pipa' | 'wilayah'>('pipa');
+  const [legendTab, setLegendTab] = useState<'pipa' | 'valve' | 'wilayah'>('pipa');
+  const [warnaPipa, setWarnaPipa] = useState<ModeWarnaPipa>('bawaan');
+  const [sorotSumber, setSorotSumber] = useState<string | null>(null);
+  const handleSorotSumber = useCallback((nama: string) => {
+    setSorotSumber((lama) => (lama === nama ? null : nama));
+  }, []);
   const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(new Set());
-  const [showTechnicalSymbols, setShowTechnicalSymbols] = useState<boolean>(false);
 
   // Kustomisasi warna per layer GeoJSON (tersimpan di browser localStorage)
   const [layerColors, setLayerColors] = useState<Record<string, string>>(() => {
@@ -1253,6 +1258,24 @@ export default function GisMap() {
 
   const showAllLayers = () => {
     setHiddenLayers(new Set());
+  };
+
+  // Sembunyikan atau tampilkan semua lapisan garis (pipa) atau titik (valve, reservoir) sekaligus.
+  const toggleJenisLayer = (jenis: 'line' | 'point') => {
+    const ids = uploadedLayers.filter((l) => l.geomType === jenis).map((l) => l.id);
+    setHiddenLayers((prev) => {
+      const next = new Set(prev);
+      const semuaTersembunyi = ids.length > 0 && ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (semuaTersembunyi) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  };
+  const jenisTersembunyi = (jenis: 'line' | 'point') => {
+    const ids = uploadedLayers.filter((l) => l.geomType === jenis).map((l) => l.id);
+    return ids.length > 0 && ids.every((id) => hiddenLayers.has(id));
   };
 
   const hideAllLayers = () => {
@@ -1617,51 +1640,61 @@ export default function GisMap() {
     }
   };
 
-  // Kalkulasi statistik rincian layer QGIS untuk Legenda Dinamis
-  const qgisBreakdown = useMemo(() => {
-    const result = {
-      transmisi: 0,
-      distribusi: 0,
-      retikulasi: 0,
-      valves: 0,
-      airvalves: 0,
-      washouts: 0,
-      reservoirs: 0,
-      ipas: 0,
-      others: 0,
+  // Ringkasan jaringan untuk legenda: pipa per kelas diameter dan per SPAM/sumber, titik per jenis.
+  const ringkasJaringan = useMemo(() => {
+    const kelas = {
+      transmisi: { ruas: 0, km: 0 },
+      distribusi: { ruas: 0, km: 0 },
+      retikulasi: { ruas: 0, km: 0 },
     };
+    const pipa: { nilai: string; km: number }[] = [];
+    const sorot = { ruas: 0, km: 0 };
+    const titik = new Map<string, { label: string; warna: string; kategori: string; jumlah: number }>();
+    let km = 0;
 
-    if (!qgisData || !Array.isArray(qgisData.features)) return result;
-
-    for (const f of qgisData.features) {
-      const type = f.geometry?.type;
-      const props = f.properties || {};
+    for (const f of Array.isArray(qgisData?.features) ? qgisData.features : []) {
+      const type = f?.geometry?.type;
+      const props = f?.properties || {};
 
       if (type === 'LineString' || type === 'MultiLineString') {
         const rawKat = String(getProp(props, ['kategori', 'category', 'fungsi', 'jenis', 'kelas', 'type']) || '').toLowerCase();
         const rawDiam = getProp(props, ['diameter_mm', 'diameter', 'diam', 'dia', 'dn', 'ukuran', 'd_mm', 'size', 'dim']) || 100;
         const diam = Number(String(rawDiam).replace(/[^\d.-]/g, '')) || 100;
+        const panjangKm = (Number(getProp(props, ['panjang_m', 'panjang'])) || 0) / 1000;
+        const k = rawKat.includes('transmisi') || diam >= 200 ? kelas.transmisi : rawKat.includes('retikulasi') || diam <= 90 ? kelas.retikulasi : kelas.distribusi;
+        k.ruas += 1;
+        k.km += panjangKm;
+        km += panjangKm;
 
-        if (rawKat.includes('transmisi') || diam >= 200) {
-          result.transmisi++;
-        } else if (rawKat.includes('retikulasi') || diam <= 90) {
-          result.retikulasi++;
-        } else {
-          result.distribusi++;
+        const sumber = getProp(props, ['sumber_air', 'sumber']);
+        const v =
+          warnaPipa === 'spam'
+            ? getProp(props, ['spam'])
+            : warnaPipa === 'bahan'
+              ? bahanPipa(['jns_pipa', 'materipipa', 'material', 'kategori'].map((k) => getProp(props, [k])))
+              : sumber;
+        pipa.push({ nilai: kunciNama(v) ? String(v).trim() : '', km: panjangKm });
+        if (sorotSumber !== null && sumberCocok(sorotSumber, sumber)) {
+          sorot.ruas += 1;
+          sorot.km += panjangKm;
         }
       } else if (type === 'Point') {
         const meta = getAccessoryMeta(props);
-        if (meta.category === 'valve') result.valves++;
-        else if (meta.category === 'airvalve') result.airvalves++;
-        else if (meta.category === 'washout') result.washouts++;
-        else if (meta.category === 'reservoir') result.reservoirs++;
-        else if (meta.category === 'ipa') result.ipas++;
-        else result.others++;
+        const t = titik.get(meta.category) ?? { label: meta.label, warna: meta.color, kategori: meta.category, jumlah: 0 };
+        t.jumlah += 1;
+        titik.set(meta.category, t);
       }
     }
 
-    return result;
-  }, [qgisData]);
+    return {
+      kelas,
+      ruas: pipa.length,
+      km,
+      sorot,
+      legenda: warnaPipa === 'bawaan' ? [] : legendaPipa(pipa),
+      titik: Array.from(titik.values()).sort((x, y) => y.jumlah - x.jumlah),
+    };
+  }, [qgisData, warnaPipa, sorotSumber]);
 
   // Ekstraksi layer-layer GeoJSON yang diunggah / aktif dari data QGIS untuk Legenda interaktif (hide/show)
   const uploadedLayers = useMemo<QgisLayerItem[]>(() => {
@@ -2911,7 +2944,7 @@ export default function GisMap() {
 
       {/* ── Interactive GIS Legend Card (Kumo Panel) ── */}
       {showLegend && !selectedCustomer && (
-        <Card className="absolute bottom-3 right-2.5 sm:bottom-5 sm:right-3 z-20 w-72 sm:w-80 max-h-[380px] sm:max-h-[460px] rounded-lg border border-border bg-card shadow-lg flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2">
+        <Card className="absolute bottom-3 right-2.5 sm:bottom-5 sm:right-3 z-[25] w-72 sm:w-80 max-h-[380px] sm:max-h-[460px] rounded-lg border border-border bg-card shadow-lg flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2">
           {/* Header with Tab Switcher */}
           <div className="px-3 py-2 border-b border-border flex items-center justify-between bg-muted/30 gap-1">
             <span className="font-heading font-semibold text-xs text-foreground shrink-0">
@@ -2927,7 +2960,18 @@ export default function GisMap() {
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                Pipa & Valve
+                Pipa
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegendTab('valve')}
+                className={`px-2 py-0.5 rounded-[4px] text-[10px] font-medium transition-all cursor-pointer ${
+                  legendTab === 'valve'
+                    ? 'bg-card text-primary shadow-2xs font-semibold'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Valve
               </button>
               <button
                 type="button"
@@ -2943,301 +2987,159 @@ export default function GisMap() {
             </div>
           </div>
 
-          {/* TAB 1: Jaringan Pipa & Aksesoris (QGIS) */}
+          {/* TAB 1: Jaringan pipa */}
           {legendTab === 'pipa' && (
-            <>
-              {/* Layer Summary & Global Action */}
-              <div className="p-2 border-b border-border/50 bg-muted/20 flex items-center justify-between text-[10px]">
-                <div className="flex items-center gap-1.5 font-medium text-foreground">
-                  <Layers className="w-3.5 h-3.5 text-primary" />
-                  <span>Layer File GeoJSON</span>
-                  <Badge variant="secondary" className="font-mono text-[9px] px-1.5 py-0 h-4 font-semibold">
-                    {uploadedLayers.length - hiddenLayers.size}/{uploadedLayers.length} Aktif
-                  </Badge>
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-2 text-xs">
+              {ringkasJaringan.ruas === 0 ? (
+                <div className="p-3 text-center rounded-xl bg-muted/30 border border-dashed border-border/60">
+                  <p className="text-[11px] text-muted-foreground">Belum ada data jaringan yang dimuat.</p>
                 </div>
-                {uploadedLayers.length > 0 && (
-                  hiddenLayers.size > 0 ? (
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    {mapEngine === 'maplibre' ? (
+                      <label className="flex items-center gap-2 font-medium text-foreground">
+                        Warna
+                        <select
+                          value={warnaPipa}
+                          onChange={(e) => setWarnaPipa(e.target.value as typeof warnaPipa)}
+                          className="rounded-md border border-border bg-background px-1.5 py-1 text-xs text-foreground"
+                        >
+                          <option value="bawaan">Per diameter</option>
+                          <option value="spam">Per SPAM</option>
+                          <option value="sumber">Per sumber</option>
+                          <option value="bahan">Per jenis pipa</option>
+                        </select>
+                      </label>
+                    ) : (
+                      <span className="font-medium text-foreground">Pipa per diameter</span>
+                    )}
                     <button
                       type="button"
-                      onClick={showAllLayers}
-                      className="text-primary hover:underline text-[10px] font-semibold cursor-pointer"
+                      onClick={() => toggleJenisLayer('line')}
+                      className="p-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground cursor-pointer"
+                      title={jenisTersembunyi('line') ? 'Tampilkan pipa di peta' : 'Sembunyikan pipa dari peta'}
+                      aria-label={jenisTersembunyi('line') ? 'Tampilkan pipa di peta' : 'Sembunyikan pipa dari peta'}
                     >
-                      Tampilkan Semua
+                      {jenisTersembunyi('line') ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
-                  ) : uploadedLayers.length > 1 ? (
-                    <button
-                      type="button"
-                      onClick={hideAllLayers}
-                      className="text-muted-foreground hover:text-foreground text-[10px] cursor-pointer"
-                    >
-                      Sembunyikan Semua
-                    </button>
-                  ) : null
-                )}
-              </div>
+                  </div>
 
-              <div className="flex-1 overflow-y-auto p-2 space-y-2 text-xs">
-                {/* 1. DAFTAR FILE GEOJSON YANG DIUNGGAH / AKTIF (Dapat di hide/show per layer) */}
-                <div className="space-y-1.5">
-                  {uploadedLayers.length === 0 ? (
-                    <div className="p-3 text-center rounded-xl bg-muted/30 border border-dashed border-border/60">
-                      <p className="text-[11px] text-muted-foreground">Belum ada file GeoJSON yang dimuat.</p>
-                      <button
-                        type="button"
-                        onClick={() => setShowQgisModal(true)}
-                        className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-primary-foreground text-[10px] font-medium shadow-xs hover:bg-primary/90 transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" /> Unggah File GeoJSON
+                  {sorotSumber !== null && (
+                    <div className="flex items-start justify-between gap-2 rounded-md bg-amber-50 px-2 py-1.5 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                      <span>
+                        Disorot: pipa bersumber <b>{sorotSumber}</b>
+                        <br />
+                        {ringkasJaringan.sorot.ruas.toLocaleString('id-ID')} ruas, {ringkasJaringan.sorot.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
+                      </span>
+                      <button type="button" onClick={() => setSorotSumber(null)} aria-label="Matikan sorotan" className="px-1 font-semibold cursor-pointer">
+                        ×
                       </button>
                     </div>
-                  ) : (
-                    uploadedLayers.map((layer) => {
-                      const isHidden = hiddenLayers.has(layer.id);
-                      return (
-                        <div
-                          key={layer.id}
-                          className={`group flex items-center justify-between p-1.5 px-2 rounded-xl border transition-all ${
-                            isHidden
-                              ? 'bg-muted/30 border-dashed border-border/60 opacity-60'
-                              : 'bg-card hover:bg-muted/40 border-border/70 shadow-xs'
-                          }`}
-                        >
-                          {/* Indicator & File Details */}
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
-                            {/* Interactive Color Picker (Ubah Warna Langsung dari Layer) */}
-                            <label
-                              className="relative cursor-pointer group/color shrink-0 flex items-center justify-center p-0.5 rounded-md hover:bg-muted/80 transition-all"
-                              title="Klik untuk ubah warna layer ini langsung di peta"
-                            >
-                              <input
-                                type="color"
-                                value={layer.color}
-                                onChange={(e) => handleUpdateLayerColor(layer.id, e.target.value)}
-                                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-                              />
-                              {layer.geomType === 'line' ? (
-                                <div
-                                  className="w-4 h-2 rounded-full border border-black/20 shadow-xs transition-transform group-hover/color:scale-125"
-                                  style={{ backgroundColor: layer.color, height: '5px' }}
-                                />
-                              ) : (
-                                <div
-                                  className="w-3.5 h-3.5 rounded-full border-1.5 border-white shadow-xs transition-transform group-hover/color:scale-125 flex items-center justify-center ring-1 ring-black/15"
-                                  style={{ backgroundColor: layer.color }}
-                                >
-                                  <div className="w-1 h-1 rounded-full bg-white/95" />
-                                </div>
-                              )}
-                            </label>
-
-                            <div className="flex flex-col min-w-0 flex-1 pr-1">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`font-mono text-[11px] font-semibold truncate ${
-                                    isHidden ? 'line-through text-muted-foreground' : 'text-foreground'
-                                  }`}
-                                  title={layer.name}
-                                >
-                                  {layer.name}
-                                </span>
-                                {layerColors[layer.id] && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleResetLayerColor(layer.id);
-                                    }}
-                                    className="text-[8.5px] px-1 py-0 rounded bg-muted/90 text-muted-foreground hover:text-foreground font-sans cursor-pointer hover:bg-muted border border-border/50"
-                                    title="Reset ke warna standar"
-                                  >
-                                    Reset
-                                  </button>
-                                )}
-                              </div>
-                              <span className="text-[9px] text-muted-foreground truncate">
-                                {layer.category} • <strong className="font-mono text-foreground/80">{layer.count.toLocaleString('id-ID')}</strong> {layer.geomType === 'line' ? 'jalur' : 'titik'}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Action Buttons: Hide/Show Toggle + Delete Layer */}
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => toggleLayerVisibility(layer.id)}
-                              className={`p-1.5 rounded-lg text-xs transition-all cursor-pointer ${
-                                isHidden
-                                  ? 'bg-muted text-muted-foreground hover:bg-primary/10 hover:text-primary'
-                                  : 'bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground shadow-xs'
-                              }`}
-                              title={isHidden ? `Tampilkan layer ${layer.name} di peta` : `Sembunyikan layer ${layer.name} dari peta`}
-                            >
-                              {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (window.confirm(`Hapus file layer "${layer.name}" dari peta?`)) {
-                                  handleDeleteLayer(layer.id, layer.name);
-                                }
-                              }}
-                              className="p-1.5 rounded-lg text-xs text-muted-foreground/50 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
-                              title={`Hapus file layer ${layer.name}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })
                   )}
-                  {uploadedLayers.length > 0 && (
-                    <div className="text-[9px] text-muted-foreground px-1 pt-0.5 flex items-center justify-between">
-                      <span className="italic">💡 Klik warna layer untuk mengubahnya</span>
-                      {Object.keys(layerColors).length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLayerColors({});
-                            try {
-                              localStorage.removeItem('pdam_layer_colors');
-                            } catch {}
-                          }}
-                          className="text-[8.5px] text-primary hover:underline font-medium cursor-pointer"
-                        >
-                          Reset Semua Warna
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
 
-                {/* Tombol Tambah Layer & Toggle Simbol Teknis */}
-                <div className="pt-1 flex items-center justify-between border-t border-border/40">
-                  <button
-                    type="button"
-                    onClick={() => setShowQgisModal(true)}
-                    className="inline-flex items-center gap-1 text-[10px] text-primary hover:underline font-medium cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" /> Tambah / Kelola File
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowTechnicalSymbols(!showTechnicalSymbols)}
-                    className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground font-medium cursor-pointer"
-                  >
-                    <span>{showTechnicalSymbols ? 'Tutup Simbol' : 'Panduan Simbol'}</span>
-                    {showTechnicalSymbols ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                  </button>
-                </div>
+                  <ul className="space-y-1">
+                    {warnaPipa === 'bawaan' || mapEngine !== 'maplibre'
+                      ? ([
+                          { label: 'Transmisi', ket: 'Ø 200 mm ke atas', warna: '#E11D48', tebal: 4, d: ringkasJaringan.kelas.transmisi },
+                          { label: 'Distribusi', ket: 'Ø di atas 90 sampai di bawah 200 mm', warna: '#2563EB', tebal: 3, d: ringkasJaringan.kelas.distribusi },
+                          { label: 'Retikulasi', ket: 'Ø 90 mm ke bawah', warna: '#0284C7', tebal: 2, d: ringkasJaringan.kelas.retikulasi },
+                        ]).map((k) => (
+                          <li key={k.label} className="flex items-center gap-2">
+                            <span className="w-5 shrink-0 rounded" style={{ backgroundColor: k.warna, height: k.tebal }} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block font-medium text-foreground">{k.label}</span>
+                              <span className="block text-[10px] text-muted-foreground">{k.ket}</span>
+                            </span>
+                            <span className="shrink-0 text-right tabular-nums text-muted-foreground">
+                              {k.d.ruas.toLocaleString('id-ID')} ruas
+                              <br />
+                              {k.d.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
+                            </span>
+                          </li>
+                        ))
+                      : ringkasJaringan.legenda.map((b) => (
+                          <li key={b.label} className="flex items-center gap-2">
+                            <span className="h-[3px] w-5 shrink-0 rounded" style={{ backgroundColor: b.warna }} />
+                            <span className="min-w-0 flex-1 truncate text-foreground" title={b.label}>{b.label}</span>
+                            <span className="shrink-0 tabular-nums text-muted-foreground">{b.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km</span>
+                          </li>
+                        ))}
+                  </ul>
 
-                {/* 2. PANDUAN SIMBOL TEKNIS (Collapsible) */}
-                {showTechnicalSymbols && (
-                  <div className="pt-2 border-t border-border/50 space-y-2 animate-in fade-in">
-                    <div className="text-[9.5px] font-mono uppercase text-muted-foreground font-bold px-0.5">
-                      Spesifikasi Simbol QGIS
-                    </div>
-
-                    {/* Transmisi */}
-                    <div className="flex items-center justify-between p-1 rounded-lg bg-muted/20">
-                      <div className="flex items-center gap-2">
-                        <div className="w-4 h-1.5 rounded-full bg-[#E11D48] shrink-0" style={{ height: '4px' }} />
-                        <div className="flex flex-col">
-                          <span className="font-semibold text-foreground text-[10.5px]">Pipa Transmisi</span>
-                          <span className="text-[8.5px] text-muted-foreground">Diameter ≥ 200 mm</span>
-                        </div>
-                      </div>
-                      {qgisBreakdown.transmisi > 0 && (
-                        <Badge variant="outline" className="font-mono text-[9px] px-1 py-0 h-4 border-rose-300 text-rose-600">
-                          {qgisBreakdown.transmisi}
-                        </Badge>
-                      )}
-                    </div>
-
-                    {/* Distribusi Primer */}
-                    <div className="flex items-center justify-between p-1 rounded-lg bg-muted/20">
-                      <div className="flex items-center gap-2">
-                        <div className="w-4 h-1 rounded-full bg-[#2563EB] shrink-0" style={{ height: '3px' }} />
-                        <div className="flex flex-col">
-                          <span className="font-semibold text-foreground text-[10.5px]">Distribusi Primer</span>
-                          <span className="text-[8.5px] text-muted-foreground">Diameter 100 - 160 mm</span>
-                        </div>
-                      </div>
-                      {qgisBreakdown.distribusi > 0 && (
-                        <Badge variant="outline" className="font-mono text-[9px] px-1 py-0 h-4 border-blue-300 text-blue-600">
-                          {qgisBreakdown.distribusi}
-                        </Badge>
-                      )}
-                    </div>
-
-                    {/* Retikulasi */}
-                    <div className="flex items-center justify-between p-1 rounded-lg bg-muted/20">
-                      <div className="flex items-center gap-2">
-                        <div className="w-4 h-0.5 rounded-full bg-[#0284C7] shrink-0" style={{ height: '2px' }} />
-                        <div className="flex flex-col">
-                          <span className="font-semibold text-foreground text-[10.5px]">Pipa Retikulasi</span>
-                          <span className="text-[8.5px] text-muted-foreground">Diameter ≤ 90 mm</span>
-                        </div>
-                      </div>
-                      {qgisBreakdown.retikulasi > 0 && (
-                        <Badge variant="outline" className="font-mono text-[9px] px-1 py-0 h-4 border-sky-300 text-sky-600">
-                          {qgisBreakdown.retikulasi}
-                        </Badge>
-                      )}
-                    </div>
-
-                    {/* Valve Types Swatch */}
-                    <div className="grid grid-cols-2 gap-1 pt-1">
-                      <div className="flex items-center gap-1.5 p-1 rounded bg-muted/20 text-[10px]">
-                        <div className="w-2.5 h-2.5 rounded-full bg-[#D97706] border border-white shrink-0" />
-                        <span className="truncate">Gate Valve</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 p-1 rounded bg-muted/20 text-[10px]">
-                        <div className="w-2.5 h-2.5 rounded-full bg-[#0284C7] border border-white shrink-0" />
-                        <span className="truncate">Air Valve</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 p-1 rounded bg-muted/20 text-[10px]">
-                        <div className="w-2.5 h-2.5 rounded-full bg-[#7C3AED] border border-white shrink-0" />
-                        <span className="truncate">Washout</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 p-1 rounded bg-muted/20 text-[10px]">
-                        <div className="w-2.5 h-2.5 rounded-full bg-[#059669] border border-white shrink-0" />
-                        <span className="truncate">Reservoir/IPA</span>
-                      </div>
-                    </div>
-
-                    {/* Skala Ukuran Titik Valve */}
-                    <div className="p-2 rounded-xl bg-muted/40 border border-border/60 space-y-1">
-                      <div className="text-[8.5px] font-mono text-muted-foreground font-semibold flex items-center justify-between">
-                        <span>Skala Titik Valve:</span>
-                        <span className="text-primary font-sans">Proporsional</span>
-                      </div>
-                      <div className="flex items-center justify-between pt-0.5 px-0.5">
-                        <div className="flex items-center gap-1">
-                          <div className="w-2 h-2 rounded-full bg-amber-500 border border-white shadow-xs" />
-                          <span className="text-[8.5px] font-mono text-muted-foreground">≤50mm</span>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <div className="w-2.5 h-2.5 rounded-full bg-amber-500 border border-white shadow-xs" />
-                          <span className="text-[8.5px] font-mono text-muted-foreground">100mm</span>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <div className="w-3.5 h-3.5 rounded-full bg-amber-500 border border-white shadow-xs flex items-center justify-center">
-                            <div className="w-1 h-1 rounded-full bg-white" />
-                          </div>
-                          <span className="text-[8.5px] font-mono text-muted-foreground">≥200mm</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </>
+                  <p className="border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
+                    Total {ringkasJaringan.ruas.toLocaleString('id-ID')} ruas, {ringkasJaringan.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
+                  </p>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQgisModal(true)}
+                className="inline-flex items-center gap-1 pt-1 text-[10px] text-primary hover:underline font-medium cursor-pointer"
+              >
+                <Plus className="w-3 h-3" /> Tambah / Kelola File
+              </button>
+            </div>
           )}
 
-          {/* TAB 2: Wilayah Pelanggan */}
+          {/* TAB 2: Valve, reservoir, dan titik lain */}
+          {legendTab === 'valve' && (
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-2 text-xs">
+              {ringkasJaringan.titik.length === 0 ? (
+                <div className="p-3 text-center rounded-xl bg-muted/30 border border-dashed border-border/60">
+                  <p className="text-[11px] text-muted-foreground">Belum ada data jaringan yang dimuat.</p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-foreground">Valve dan titik jaringan</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleJenisLayer('point')}
+                      className="p-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground cursor-pointer"
+                      title={jenisTersembunyi('point') ? 'Tampilkan valve dan titik lain di peta' : 'Sembunyikan valve dan titik lain dari peta'}
+                      aria-label={jenisTersembunyi('point') ? 'Tampilkan valve dan titik lain di peta' : 'Sembunyikan valve dan titik lain dari peta'}
+                    >
+                      {jenisTersembunyi('point') ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <ul className="space-y-1">
+                    {ringkasJaringan.titik.map((t) => (
+                      <li key={t.kategori} className="flex items-center gap-2">
+                        {t.kategori === 'reservoir' ? (
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white shadow-xs" style={{ backgroundColor: t.warna }}>
+                            <svg viewBox="0 0 32 32" width="13" height="13" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M6 11 16 5.5 26 11" />
+                              <rect x="8" y="11" width="16" height="15" />
+                              <rect x="8" y="18.5" width="16" height="7.5" fill="#fff" />
+                            </svg>
+                          </span>
+                        ) : (
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                            <span className="h-3 w-3 rounded-full border border-white shadow-xs" style={{ backgroundColor: t.warna }} />
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1 truncate text-foreground">{t.label}</span>
+                        <span className="shrink-0 tabular-nums text-muted-foreground">{t.jumlah.toLocaleString('id-ID')}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
+                    Ukuran titik valve mengikuti diameternya. Klik titik reservoir atau BPT untuk menyorot pipa yang bersumber darinya.
+                  </p>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQgisModal(true)}
+                className="inline-flex items-center gap-1 pt-1 text-[10px] text-primary hover:underline font-medium cursor-pointer"
+              >
+                <Plus className="w-3 h-3" /> Tambah / Kelola File
+              </button>
+            </div>
+          )}
+
+          {/* TAB 3: Wilayah Pelanggan */}
           {legendTab === 'wilayah' && (
             <>
               <div className="p-1.5 text-[10px] text-muted-foreground border-b border-border/50 bg-muted/10 font-mono px-2.5 flex items-center justify-between">
@@ -3368,6 +3270,9 @@ export default function GisMap() {
             distribusiWarna={distribusiPeta?.warna}
             sumber={distribusiPeta?.sumber}
             titikSumber={distribusiPeta?.titikSumber}
+            warnaPipa={warnaPipa}
+            sorotSumber={sorotSumber}
+            onSorotSumber={handleSorotSumber}
             isTilted={isTilted}
             showCustomerPoints={showCustomerPoints}
             showBoundaries={showBoundaries}

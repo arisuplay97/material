@@ -8,7 +8,7 @@ import { displayName, displayAddress } from '@/lib/privacy';
 import { futuristicLightMapStyle } from '@/lib/futuristicLightMapStyle';
 import { lombokTengahStyle } from '@/lib/lombokTengahStyle';
 import { WARNA_LUAR_ZONA } from '@/lib/distribusi';
-import { LABEL_TANPA_DATA, WARNA_TANPA_DATA, kunciNama, petaWarna, sumberCocok } from '@/lib/jaringan';
+import { type ModeWarnaPipa, WARNA_TANPA_DATA, bahanPipa, kunciNama, petaWarna, sumberCocok } from '@/lib/jaringan';
 
 // Gunakan worker mandiri di /maplibre-gl-worker.js (folder public) agar:
 // 1. Saat mode dev, Vite tidak menyuntikkan /@vite/client (yang memakai `document` dan membuat worker mati).
@@ -58,6 +58,12 @@ export interface MapLibrePrimaryMapProps {
   sumber?: { lat: number; lng: number; nama: string; warna: string; html: string }[];
   /** Sumber air (mata air, sumur, intake) yang mengisi bak; penandanya bulat dengan ikon tetes. */
   titikSumber?: { lat: number; lng: number; nama: string; warna: string; html: string }[];
+  /** Dasar pewarnaan pipa jaringan. */
+  warnaPipa?: ModeWarnaPipa;
+  /** Nama reservoir atau BPT yang pipanya sedang disorot. */
+  sorotSumber?: string | null;
+  /** Dipanggil saat titik reservoir atau BPT diklik. */
+  onSorotSumber?: (nama: string) => void;
   isTilted: boolean;
   showCustomerPoints: boolean;
   showBoundaries: boolean;
@@ -174,6 +180,41 @@ function getAccessoryMeta(props: Record<string, any>) {
     return { color: '#475569', label: 'End Cap (Dop)', category: 'dop' };
   }
   return { color: '#D97706', label: 'Katup Valve (Gate)', category: 'valve' };
+}
+
+const IKON_RESERVOIR = 'pdam-ikon-reservoir';
+
+/** Ikon tangki putih yang ditumpuk di atas lingkaran titik reservoir. */
+function gambarIkonReservoir(): ImageData | null {
+  const ukuran = 32;
+  const kanvas = document.createElement('canvas');
+  kanvas.width = ukuran;
+  kanvas.height = ukuran;
+  const c = kanvas.getContext('2d');
+  if (!c) return null;
+  c.strokeStyle = '#ffffff';
+  c.fillStyle = '#ffffff';
+  c.lineWidth = 2.6;
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  // Atap tangki
+  c.beginPath();
+  c.moveTo(6, 11);
+  c.lineTo(16, 5.5);
+  c.lineTo(26, 11);
+  c.stroke();
+  // Badan tangki
+  c.strokeRect(8, 11, 16, 15);
+  // Air di dalam tangki
+  c.fillRect(8, 18.5, 16, 7.5);
+  return c.getImageData(0, 0, ukuran, ukuran);
+}
+
+function filterIkonReservoir(hiddenArr: string[]): any {
+  const reservoir = ['==', ['get', '_kat'], 'reservoir'];
+  return hiddenArr.length > 0
+    ? ['all', ['!', ['in', ['get', '_layerKey'], ['literal', hiddenArr]]], reservoir]
+    : reservoir;
 }
 
 function getValveRadii(diameterMm: number | null): { outerR: number; innerR: number } {
@@ -355,6 +396,9 @@ export default function MapLibrePrimaryMap({
   distribusiWarna,
   sumber,
   titikSumber,
+  warnaPipa = 'bawaan',
+  sorotSumber = null,
+  onSorotSumber,
   isTilted,
   showCustomerPoints,
   showBoundaries,
@@ -642,14 +686,19 @@ export default function MapLibrePrimaryMap({
   }, [selectedKecamatan, displayedWilayahList, qgisData]);
 
   // ── 4. Bangun GeoJSON Jaringan Pipa & Aksesoris (QGIS) ──
-  const [warnaPipa, setWarnaPipa] = useState<'bawaan' | 'spam' | 'sumber'>('bawaan');
-  const [sorotSumber, setSorotSumber] = useState<string | null>(null);
+  const onSorotSumberRef = useRef(onSorotSumber);
+  onSorotSumberRef.current = onSorotSumber;
 
-  const { qgisPipesGeoJson, qgisValvesGeoJson, legendaPipa, infoSorot } = useMemo(() => {
+  const { qgisPipesGeoJson, qgisValvesGeoJson } = useMemo(() => {
     const pipeFeatures: any[] = [];
     const valveFeatures: any[] = [];
     const nilaiPipa = (props: any): string => {
-      const v = warnaPipa === 'spam' ? getProp(props, ['spam']) : getProp(props, ['sumber_air', 'sumber']);
+      const v =
+        warnaPipa === 'spam'
+          ? getProp(props, ['spam'])
+          : warnaPipa === 'bahan'
+            ? bahanPipa(['jns_pipa', 'materipipa', 'material', 'kategori'].map((k) => getProp(props, [k])))
+            : getProp(props, ['sumber_air', 'sumber']);
       return kunciNama(v) ? String(v).trim() : '';
     };
     const garis = (Array.isArray(qgisData?.features) ? qgisData.features : []).filter(
@@ -657,8 +706,6 @@ export default function MapLibrePrimaryMap({
     );
     const warnaNilai =
       warnaPipa === 'bawaan' ? null : petaWarna(garis.map((f: any) => nilaiPipa(f.properties || {})));
-    const legenda = new Map<string, { label: string; warna: string; ruas: number; km: number }>();
-    const info = { ruas: 0, km: 0 };
 
     if (qgisData && Array.isArray(qgisData.features)) {
       for (let idx = 0; idx < qgisData.features.length; idx++) {
@@ -693,21 +740,8 @@ export default function MapLibrePrimaryMap({
             else if (kategori.includes('retikulasi') || diam <= 90) weight = 2.5;
           }
 
-          const km = (Number(getProp(props, ['panjang_m', 'panjang'])) || 0) / 1000;
-          if (warnaNilai) {
-            const nilai = nilaiPipa(props);
-            const kunci = kunciNama(nilai);
-            color = warnaNilai.get(kunci) ?? WARNA_TANPA_DATA;
-            const baris = legenda.get(kunci) ?? { label: nilai || LABEL_TANPA_DATA, warna: color, ruas: 0, km: 0 };
-            baris.ruas += 1;
-            baris.km += km;
-            legenda.set(kunci, baris);
-          }
+          if (warnaNilai) color = warnaNilai.get(kunciNama(nilaiPipa(props))) ?? WARNA_TANPA_DATA;
           const disorot = sorotSumber !== null && sumberCocok(sorotSumber, getProp(props, ['sumber_air', 'sumber']));
-          if (disorot) {
-            info.ruas += 1;
-            info.km += km;
-          }
 
           pipeFeatures.push({
             type: 'Feature',
@@ -725,7 +759,8 @@ export default function MapLibrePrimaryMap({
           const diam = parseAccessoryDiameter(props);
           const meta = getAccessoryMeta(props);
           const markerColor = customColor || meta.color;
-          const { outerR, innerR } = getValveRadii(diam);
+          const reservoir = meta.category === 'reservoir';
+          const { outerR, innerR } = reservoir ? { outerR: 11, innerR: 0 } : getValveRadii(diam);
 
           valveFeatures.push({
             type: 'Feature',
@@ -737,7 +772,7 @@ export default function MapLibrePrimaryMap({
               _color: markerColor,
               _outerR: outerR,
               _innerR: innerR,
-              _hasDot: outerR >= 6.5 ? 1 : 0,
+              _hasDot: !reservoir && outerR >= 6.5 ? 1 : 0,
               _metaLabel: meta.label,
               _kat: meta.category,
               _diam: diam || 0,
@@ -750,10 +785,6 @@ export default function MapLibrePrimaryMap({
     return {
       qgisPipesGeoJson: { type: 'FeatureCollection' as const, features: pipeFeatures },
       qgisValvesGeoJson: { type: 'FeatureCollection' as const, features: valveFeatures },
-      legendaPipa: Array.from(legenda.values()).sort(
-        (a, b) => Number(a.label === LABEL_TANPA_DATA) - Number(b.label === LABEL_TANPA_DATA) || b.km - a.km,
-      ),
-      infoSorot: info,
     };
   }, [qgisData, layerColors, getFeatureLayerKey, warnaPipa, sorotSumber]);
 
@@ -1091,6 +1122,24 @@ export default function MapLibrePrimaryMap({
             'circle-radius': ['coalesce', ['get', '_innerR'], 2],
             'circle-color': '#ffffff',
             'circle-opacity': 0.95,
+          },
+        });
+      }
+      if (!map.hasImage(IKON_RESERVOIR)) {
+        const ikon = gambarIkonReservoir();
+        if (ikon) map.addImage(IKON_RESERVOIR, ikon, { pixelRatio: 2 });
+      }
+      if (!map.getLayer('pdam-qgis-valves-icon') && map.hasImage(IKON_RESERVOIR)) {
+        map.addLayer({
+          id: 'pdam-qgis-valves-icon',
+          type: 'symbol',
+          source: 'pdam-qgis-valves-source',
+          filter: filterIkonReservoir(hiddenArr),
+          layout: {
+            visibility: state.qgisLayerActive ? 'visible' : 'none',
+            'icon-image': IKON_RESERVOIR,
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
           },
         });
       }
@@ -1494,7 +1543,7 @@ export default function MapLibrePrimaryMap({
           // Klik reservoir atau BPT menyorot pipa yang kolom sumbernya menunjuk ke titik itu; klik lagi mematikannya.
           if (isPoint && (props._kat === 'reservoir' || props._kat === 'bpt')) {
             const nama = String(getProp(props, ['nama_aksesoris', 'nama']) || '');
-            if (nama) setSorotSumber((lama) => (lama === nama ? null : nama));
+            if (nama) onSorotSumberRef.current?.(nama);
           }
           const rawTitle =
             getProp(props, [
@@ -1756,6 +1805,10 @@ export default function MapLibrePrimaryMap({
       map.setLayoutProperty('pdam-qgis-valves-inner', 'visibility', vis);
       map.setFilter('pdam-qgis-valves-inner', valveInnerFilterExpr);
     }
+    if (map.getLayer('pdam-qgis-valves-icon')) {
+      map.setLayoutProperty('pdam-qgis-valves-icon', 'visibility', vis);
+      map.setFilter('pdam-qgis-valves-icon', filterIkonReservoir(hiddenArr));
+    }
   }, [qgisLayerActive, hiddenLayers]);
 
   // ── Update Layer Batas Wilayah Kecamatan & Dekade ──
@@ -1922,50 +1975,6 @@ export default function MapLibrePrimaryMap({
         ref={instantCanvasRef}
         className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
       />
-      {qgisLayerActive && qgisPipesGeoJson.features.length > 0 && (
-        <div className="absolute left-3 bottom-9 z-[5] w-[230px] max-w-[70vw] rounded-lg border border-slate-200 bg-white/95 p-2.5 text-[12px] text-slate-800 shadow-md">
-          <label className="flex items-center justify-between gap-2">
-            <span className="font-medium">Warna pipa</span>
-            <select
-              value={warnaPipa}
-              onChange={(e) => setWarnaPipa(e.target.value as typeof warnaPipa)}
-              className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[12px]"
-            >
-              <option value="bawaan">Bawaan</option>
-              <option value="spam">Per SPAM</option>
-              <option value="sumber">Per sumber</option>
-            </select>
-          </label>
-          {sorotSumber !== null && (
-            <div className="mt-2 flex items-start justify-between gap-2 rounded bg-amber-50 px-2 py-1.5 text-amber-900">
-              <span>
-                Disorot: pipa bersumber <b>{sorotSumber}</b>
-                <br />
-                {infoSorot.ruas} ruas, {infoSorot.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
-              </span>
-              <button type="button" onClick={() => setSorotSumber(null)} aria-label="Matikan sorotan" className="px-1 font-semibold">
-                ×
-              </button>
-            </div>
-          )}
-          {legendaPipa.length > 0 && (
-            <ul className="mt-2 max-h-[38vh] space-y-1 overflow-y-auto pr-1">
-              {legendaPipa.map((b) => (
-                <li key={b.label} className="flex items-center gap-2">
-                  <span className="h-[3px] w-4 shrink-0 rounded" style={{ backgroundColor: b.warna }} />
-                  <span className="min-w-0 flex-1 truncate" title={b.label}>{b.label}</span>
-                  <span className="shrink-0 tabular-nums text-slate-500">
-                    {b.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {sorotSumber === null && (
-            <p className="mt-1.5 text-[11px] text-slate-500">Klik titik reservoir atau BPT untuk menyorot pipa yang bersumber darinya.</p>
-          )}
-        </div>
-      )}
     </div>
   );
 }

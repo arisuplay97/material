@@ -44,3 +44,40 @@ export function sumberCocok(namaTitik: unknown, sumberPipa: unknown): boolean {
   if (!a || !b) return false;
   return a === b || (a.length >= 8 && bedaSatuHuruf(a, b));
 }
+
+export type BarisLegenda = { label: string; warna: string; ruas: number; km: number };
+
+/** Legenda pipa per nilai (SPAM atau sumber): terpanjang dulu, "Tanpa data" paling akhir. */
+export function legendaPipa(pipa: Iterable<{ nilai: string; km: number }>): BarisLegenda[] {
+  const daftar = Array.from(pipa);
+  const warna = petaWarna(daftar.map((p) => p.nilai));
+  const baris = new Map<string, BarisLegenda>();
+  for (const p of daftar) {
+    const kunci = kunciNama(p.nilai);
+    const b = baris.get(kunci) ?? {
+      label: kunci ? p.nilai.trim() : LABEL_TANPA_DATA,
+      warna: warna.get(kunci) ?? WARNA_TANPA_DATA,
+      ruas: 0,
+      km: 0,
+    };
+    b.ruas += 1;
+    b.km += p.km;
+    baris.set(kunci, b);
+  }
+  return Array.from(baris.values()).sort(
+    (a, b) => Number(a.label === LABEL_TANPA_DATA) - Number(b.label === LABEL_TANPA_DATA) || b.km - a.km,
+  );
+}
+
+export type ModeWarnaPipa = 'bawaan' | 'spam' | 'sumber' | 'bahan';
+
+const BUKAN_BAHAN = new Set(['transmisi', 'distribusi', 'retikulasi']);
+
+/** Bahan pipa (PVC, HDPE, ...) dari beberapa kolom kandidat; kelas jaringan dan "-" bukan bahan. */
+export function bahanPipa(kandidat: unknown[]): string {
+  for (const v of kandidat) {
+    const kunci = kunciNama(v);
+    if (kunci && !BUKAN_BAHAN.has(kunci)) return String(v).trim().toUpperCase();
+  }
+  return '';
+}
