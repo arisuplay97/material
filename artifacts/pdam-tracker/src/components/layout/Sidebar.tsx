@@ -14,6 +14,17 @@ import {
   ChevronDown,
   ChevronsUpDown,
   PanelLeft,
+  MapPinned,
+  TriangleAlert,
+  Copy,
+  Network,
+  Waves,
+  Gauge,
+  Workflow,
+  Stethoscope,
+  History,
+  MonitorPlay,
+  type LucideIcon,
 } from 'lucide-react';
 import {
   Sidebar as SidebarPrimitive,
@@ -37,6 +48,46 @@ import { cn } from '@/lib/utils';
  * - Section label ("Operasional") in normal sentence case 12px grey
  * - Bottom bar with PanelLeft collapse icon on the left
  */
+/** Satu baris submenu: ikon, label, dan penanda halaman aktif. */
+function MenuAnak({
+  href,
+  aktif,
+  ikon: Ikon,
+  label,
+  onClick,
+}: {
+  href: string;
+  aktif: boolean;
+  ikon: LucideIcon;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <Link href={href} onClick={onClick}>
+      <div
+        aria-current={aktif ? 'page' : undefined}
+        className={cn(
+          'group/anak flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer',
+          aktif
+            ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
+            : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
+        )}
+      >
+        <Ikon
+          className={cn(
+            'h-[15px] w-[15px] shrink-0 transition-colors',
+            aktif
+              ? 'text-primary'
+              : 'text-[#a1a1aa] group-hover/anak:text-[#52525b] dark:text-zinc-500 dark:group-hover/anak:text-zinc-300',
+          )}
+          strokeWidth={1.75}
+        />
+        <span className="truncate">{label}</span>
+      </div>
+    </Link>
+  );
+}
+
 export function Sidebar() {
   const { user, logout, can } = useAuth();
   const [location, setLocation] = useLocation();
@@ -154,7 +205,7 @@ export function Sidebar() {
                     : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
                 )}
               >
-                <Home className="h-4 w-4 shrink-0 text-[#71717a]" strokeWidth={1.65} />
+                <Home className={cn('h-4 w-4 shrink-0 transition-colors', isDashboard ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
                 <span className="truncate group-data-[collapsible=icon]:hidden">Ringkasan utama</span>
               </div>
             </Link>
@@ -181,7 +232,7 @@ export function Sidebar() {
                   : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
               )}
             >
-              <Globe className="h-4 w-4 shrink-0 text-[#71717a]" strokeWidth={1.65} />
+              <Globe className={cn('h-4 w-4 shrink-0 transition-colors', isGis ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
               <span className="truncate group-data-[collapsible=icon]:hidden">Pemetaan GIS</span>
               <ChevronDown
                 className={cn(
@@ -195,42 +246,9 @@ export function Sidebar() {
             {/* Sub-menu with left vertical line (Cloudflare Tree Style) */}
             {gisExpanded && (
               <div className="ml-[18px] mt-0.5 pl-2.5 border-l border-[#e4e4e7] dark:border-zinc-800 space-y-0.5 group-data-[collapsible=icon]:hidden">
-                <Link href="/gis" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      isGis && !window.location.search.includes('kual=')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Peta sebaran</span>
-                  </div>
-                </Link>
-                <Link href="/gis?kual=anomaly" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      isGis && window.location.search.includes('kual=anomaly')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Anomali batas</span>
-                  </div>
-                </Link>
-                <Link href="/gis?kual=colocation" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      isGis && window.location.search.includes('kual=colocation')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Titik dobel</span>
-                  </div>
-                </Link>
+                <MenuAnak href="/gis" aktif={isGis && !window.location.search.includes('kual=')} ikon={MapPinned} label="Peta sebaran" onClick={handleNavClick} />
+                <MenuAnak href="/gis?kual=anomaly" aktif={isGis && window.location.search.includes('kual=anomaly')} ikon={TriangleAlert} label="Anomali batas" onClick={handleNavClick} />
+                <MenuAnak href="/gis?kual=colocation" aktif={isGis && window.location.search.includes('kual=colocation')} ikon={Copy} label="Titik dobel" onClick={handleNavClick} />
               </div>
             )}
           </SidebarMenuItem>
@@ -248,7 +266,7 @@ export function Sidebar() {
                     : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
                 )}
               >
-                <Activity className="h-4 w-4 shrink-0 text-[#71717a]" strokeWidth={1.65} />
+                <Activity className={cn('h-4 w-4 shrink-0 transition-colors', isCorrection ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
                 <span className="truncate group-data-[collapsible=icon]:hidden">Koreksi data</span>
                 <span className="rounded-full border border-dashed border-[#d4d4d8] dark:border-zinc-700 px-2 py-0.2 text-[11px] font-medium text-[#18181b] dark:text-zinc-200 group-data-[collapsible=icon]:hidden">
                   Audit
@@ -279,7 +297,7 @@ export function Sidebar() {
                   : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
               )}
             >
-              <Droplets className="h-4 w-4 shrink-0 text-[#71717a]" strokeWidth={1.65} />
+              <Droplets className={cn('h-4 w-4 shrink-0 transition-colors', isDist ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
               <span className="truncate group-data-[collapsible=icon]:hidden">Distribusi</span>
               <ChevronDown
                 className={cn(
@@ -291,90 +309,13 @@ export function Sidebar() {
             </button>
             {distExpanded && (
               <div className="ml-[18px] mt-0.5 pl-2.5 border-l border-[#e4e4e7] dark:border-zinc-800 space-y-0.5 group-data-[collapsible=icon]:hidden">
-                <Link href="/distribusi/spam" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      location.startsWith('/distribusi/spam')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">SPAM</span>
-                  </div>
-                </Link>
-                <Link href="/distribusi/sumber" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      location.startsWith('/distribusi/sumber')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Sumber air</span>
-                  </div>
-                </Link>
-                <Link href="/distribusi/monitoring" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      location.startsWith('/distribusi/monitoring')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Monitoring bak</span>
-                  </div>
-                </Link>
-                <Link href="/distribusi/alur" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      location.startsWith('/distribusi/alur')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Alur distribusi</span>
-                  </div>
-                </Link>
-                <Link href="/distribusi/diagnosis" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      location.startsWith('/distribusi/diagnosis')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Diagnosis distribusi</span>
-                  </div>
-                </Link>
-                <Link href="/distribusi/riwayat" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      location.startsWith('/distribusi/riwayat')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Riwayat input</span>
-                  </div>
-                </Link>
-                <Link href="/tv" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-8.5 w-full items-center rounded-lg px-3 text-[13.5px] transition-colors cursor-pointer',
-                      location.startsWith('/tv')
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <span className="truncate">Mode TV</span>
-                  </div>
-                </Link>
+                <MenuAnak href="/distribusi/spam" aktif={location.startsWith('/distribusi/spam')} ikon={Network} label="SPAM" onClick={handleNavClick} />
+                <MenuAnak href="/distribusi/sumber" aktif={location.startsWith('/distribusi/sumber')} ikon={Waves} label="Sumber air" onClick={handleNavClick} />
+                <MenuAnak href="/distribusi/monitoring" aktif={location.startsWith('/distribusi/monitoring')} ikon={Gauge} label="Monitoring bak" onClick={handleNavClick} />
+                <MenuAnak href="/distribusi/alur" aktif={location.startsWith('/distribusi/alur')} ikon={Workflow} label="Alur distribusi" onClick={handleNavClick} />
+                <MenuAnak href="/distribusi/diagnosis" aktif={location.startsWith('/distribusi/diagnosis')} ikon={Stethoscope} label="Diagnosis distribusi" onClick={handleNavClick} />
+                <MenuAnak href="/distribusi/riwayat" aktif={location.startsWith('/distribusi/riwayat')} ikon={History} label="Riwayat input" onClick={handleNavClick} />
+                <MenuAnak href="/tv" aktif={location.startsWith('/tv')} ikon={MonitorPlay} label="Mode TV" onClick={handleNavClick} />
               </div>
             )}
           </SidebarMenuItem>
@@ -411,7 +352,7 @@ export function Sidebar() {
                         : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
                     )}
                   >
-                    <Database className="h-4 w-4 shrink-0 text-[#71717a]" strokeWidth={1.65} />
+                    <Database className={cn('h-4 w-4 shrink-0 transition-colors', isSettings ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
                     <span className="truncate group-data-[collapsible=icon]:hidden">Master &amp; database</span>
                     <ChevronRight className="ml-auto h-3.5 w-3.5 text-[#a1a1aa] group-data-[collapsible=icon]:hidden" strokeWidth={1.75} />
                   </div>
