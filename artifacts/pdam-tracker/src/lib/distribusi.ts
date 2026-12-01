@@ -621,6 +621,14 @@ export function ringkasSemuaBak(state: DistribusiState): RingkasBak[] {
   });
 }
 
+/** Kondisi bak dari tinggi air dan pasokan sumbernya, tanpa valve; null bila tinggi airnya belum pernah dicatat. */
+export function tingkatBak(state: DistribusiState, bak: Bak): Tingkat | null {
+  const d = diagnosaTersimpan(state, bak);
+  if (!d.bakStatus) return null;
+  const dariBak: Tingkat = d.bakStatus.label === 'Kritis' ? 'terganggu' : d.bakStatus.label === 'Rendah' ? 'waspada' : 'normal';
+  return terburuk(dariBak, d.pasokan?.tingkat ?? 'normal');
+}
+
 /**
  * Diagnosis semua bak digabung per kode wilayah, dipakai layer peta.
  * `andai` berisi putaran pengandaian per valve, untuk simulasi sebelum disimpan.

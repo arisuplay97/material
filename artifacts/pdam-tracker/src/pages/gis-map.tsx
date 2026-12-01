@@ -28,8 +28,16 @@ import {
   kunciNama,
   legendaPipa,
   sumberCocok,
+  BATAS_TEMPEL_M,
+  ringkasAset,
+  tempelPelanggan,
+  type PipaAset,
+  type PipaTempel,
+  type Tempelan,
+  type TitikAset,
 } from '@/lib/jaringan';
-import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
+import { RingkasanAset } from '@/components/map/RingkasanAset';
+import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, tingkatBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
   Search,
   Layers,
@@ -1809,6 +1817,121 @@ export default function GisMap() {
     };
   }, [qgisData, warnaPipa, sorotSumber]);
 
+  // Atribut jaringan yang dinormalkan sekali, untuk ringkasan aset dan perkiraan pelanggan per pipa.
+  const jaringanAset = useMemo(() => {
+    const pipa: PipaAset[] = [];
+    const tempel: PipaTempel[] = [];
+    const titik: TitikAset[] = [];
+    const angkaPositif = (v: unknown) => {
+      const n = Number(String(v ?? '').replace(',', '.'));
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    for (const f of Array.isArray(qgisData?.features) ? qgisData.features : []) {
+      const type = f?.geometry?.type;
+      const props = f?.properties || {};
+      if (type === 'LineString' || type === 'MultiLineString') {
+        const rawKat = String(getProp(props, ['kategori', 'category', 'fungsi', 'jenis', 'kelas', 'type']) || '').toLowerCase();
+        const rawDiam = getProp(props, ['diameter_mm', 'diameter', 'diam', 'dia', 'dn', 'ukuran', 'd_mm', 'size', 'dim']) || 100;
+        const kelas = kelasPipa(rawKat, Number(String(rawDiam).replace(/[^\d.-]/g, '')) || 100);
+        const spam = String(getProp(props, ['spam']) ?? '');
+        const tahun = angkaPositif(getProp(props, ['tahun_pasang', 'thn_pasang', 'tahun']));
+        pipa.push({
+          spam,
+          bahan: bahanPipa(['jns_pipa', 'materipipa', 'material', 'kategori'].map((k) => getProp(props, [k]))),
+          kelas,
+          km: (Number(getProp(props, ['panjang_m', 'panjang'])) || 0) / 1000,
+          kondisi: String(getProp(props, ['kondisi']) ?? ''),
+          tahun: tahun !== null && tahun >= 1900 ? tahun : null,
+        });
+        // Sambungan rumah diambil dari pipa distribusi dan retikulasi, bukan dari pipa transmisi.
+        if (kelas !== 'transmisi') {
+          const sumber = String(getProp(props, ['sumber_air', 'sumber']) ?? '');
+          const garis: number[][][] = type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates;
+          for (const g of garis) if (Array.isArray(g) && g.length >= 2) tempel.push({ garis: g, spam, sumber });
+        }
+      } else if (type === 'Point') {
+        const meta = getAccessoryMeta(props);
+        titik.push({
+          kategori: meta.category,
+          label: meta.label,
+          spam: String(getProp(props, ['spam']) ?? ''),
+          kondisi: String(getProp(props, ['kondisi']) ?? ''),
+          kapasitas: angkaPositif(getProp(props, ['kapasitas_terpasang', 'kpsts_trpsg', 'kapasitas'])),
+        });
+      }
+    }
+    return { pipa, tempel, titik };
+  }, [qgisData]);
+
+  // Perkiraan pipa yang melayani tiap pelanggan (pipa terdekat); taksiran dari jarak, bukan data sambungan rumah.
+  const perkiraanPelanggan = useMemo(() => {
+    if (jaringanAset.tempel.length === 0 || pelangganList.length === 0) return null;
+    const hasil = tempelPelanggan(pelangganList.map((c) => ({ lat: c.latitude, lng: c.longitude })), jaringanAset.tempel);
+    const perKode = new Map<string, Tempelan>();
+    const perSpam = new Map<string, number>();
+    const hitung = { yakin: 0, ragu: 0, jauh: 0, tanpaSpam: 0, tanpaKoordinat: 0, batasMeter: BATAS_TEMPEL_M };
+    hasil.forEach((t, i) => {
+      if (!t) {
+        hitung.tanpaKoordinat += 1;
+        return;
+      }
+      perKode.set(pelangganList[i].kode_pelanggan, t);
+      if (t.status === 'jauh') hitung.jauh += 1;
+      else if (!kunciNama(t.spam)) hitung.tanpaSpam += 1;
+      else {
+        hitung[t.status] += 1;
+        perSpam.set(t.spam, (perSpam.get(t.spam) ?? 0) + 1);
+      }
+    });
+    return { perKode, perSpam, hitung };
+  }, [jaringanAset, pelangganList]);
+
+  const aset = useMemo(
+    () => ringkasAset(jaringanAset.pipa, jaringanAset.titik, perkiraanPelanggan?.perSpam),
+    [jaringanAset, perkiraanPelanggan],
+  );
+  const [bukaAset, setBukaAset] = useState(false);
+
+  /**
+   * Status perkiraan untuk pelanggan di luar zona Master: mengikuti kondisi bak yang dikaitkan
+   * ke reservoir sumber pipa terdekatnya. Zona yang diisi di Master selalu didahulukan.
+   */
+  const distribusiPerkiraan = useMemo(() => {
+    if (!distribusi || !perkiraanPelanggan) return null;
+    // Tidak bergantung pada simulasi valve, supaya titik pelanggan tidak dibangun ulang tiap putaran digeser.
+    const diZona = wilayahSemuaBak(distribusi);
+    const bak = distribusi.bak
+      .filter((b) => b.reservoirPeta)
+      .map((b) => ({ reservoir: b.reservoirPeta as string, tingkat: tingkatBak(distribusi, b) }));
+    if (bak.every((b) => b.tingkat === null)) return null;
+    const URUT: Tingkat[] = ['normal', 'waspada', 'terganggu'];
+    const perSumber = new Map<string, Tingkat | null>();
+    const tingkatSumber = (sumber: string) => {
+      if (!perSumber.has(sumber)) {
+        let t: Tingkat | null = null;
+        for (const b of bak) {
+          if (b.tingkat !== null && sumberCocok(b.reservoir, sumber) && (t === null || URUT.indexOf(b.tingkat) > URUT.indexOf(t))) t = b.tingkat;
+        }
+        perSumber.set(sumber, t);
+      }
+      return perSumber.get(sumber) ?? null;
+    };
+    const warna = new Map<string, string>();
+    const jumlah: Record<Tingkat, number> = { normal: 0, waspada: 0, terganggu: 0 };
+    let ragu = 0;
+    for (const c of pelangganList) {
+      if (diZona.has(c.kode_wilayah)) continue;
+      const t = perkiraanPelanggan.perKode.get(c.kode_pelanggan);
+      if (!t || t.status === 'jauh' || !t.sumber) continue;
+      const tingkat = tingkatSumber(t.sumber);
+      if (tingkat === null) continue;
+      warna.set(c.kode_pelanggan, TINGKAT_WARNA[tingkat]);
+      jumlah[tingkat] += 1;
+      if (t.status === 'ragu') ragu += 1;
+    }
+    return warna.size > 0 ? { warna, jumlah, ragu, total: warna.size } : null;
+  }, [distribusi, perkiraanPelanggan, pelangganList]);
+
   // Ekstraksi layer-layer GeoJSON yang diunggah / aktif dari data QGIS untuk Legenda interaktif (hide/show)
   const uploadedLayers = useMemo<QgisLayerItem[]>(() => {
     if (!qgisData || !Array.isArray(qgisData.features) || qgisData.features.length === 0) {
@@ -2880,6 +3003,27 @@ export default function GisMap() {
               </div>
             </div>
 
+            {(() => {
+              const t = perkiraanPelanggan?.perKode.get(selectedCustomer.kode_pelanggan);
+              if (!t) return null;
+              return (
+                <div className="p-2.5 rounded-md border border-border bg-card text-xs">
+                  <div className="text-[10px] font-mono uppercase text-muted-foreground">Jaringan (perkiraan dari pipa terdekat)</div>
+                  {t.status === 'jauh' ? (
+                    <div className="mt-0.5 text-muted-foreground">Tidak ada pipa distribusi dalam {BATAS_TEMPEL_M} m.</div>
+                  ) : (
+                    <>
+                      <div className="mt-0.5 font-semibold text-foreground">{kunciNama(t.spam) ? t.spam : 'SPAM belum didata'}</div>
+                      <div className="text-muted-foreground">
+                        {kunciNama(t.sumber) ? t.sumber : 'Sumber belum didata'}, {Math.round(t.jarak ?? 0)} m dari pipa
+                      </div>
+                      {t.status === 'ragu' && <div className="mt-0.5 text-amber-600 dark:text-amber-400">Ragu: ada pipa SPAM lain yang hampir sama dekatnya.</div>}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Coordinates Box */}
             <div className="p-2.5 rounded-md border border-border bg-card flex items-center justify-between">
               <div className="font-mono text-xs text-foreground">
@@ -3210,6 +3354,9 @@ export default function GisMap() {
 
                   <p className="border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
                     Total {ringkasJaringan.ruas.toLocaleString('id-ID')} ruas, {ringkasJaringan.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
+                    <button type="button" onClick={() => setBukaAset(true)} className="ml-2 cursor-pointer font-medium text-primary hover:underline">
+                      Ringkasan aset
+                    </button>
                   </p>
                 </>
               )}
@@ -3406,14 +3553,19 @@ export default function GisMap() {
                     <span key={t} className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <i className="h-2 w-2 rounded-full" style={{ background: TINGKAT_WARNA[t] }} />
                       {TINGKAT_LABEL[t]}
-                      <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah[t], 0)}</b>
+                      <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah[t] + (distribusiPerkiraan?.jumlah[t] ?? 0), 0)}</b>
                     </span>
                   ))}
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#71717a] dark:text-zinc-400">
                     <i className="h-2 w-2 rounded-full" style={{ background: WARNA_LUAR_ZONA }} />
                     Di luar zona
-                    <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah.luar, 0)}</b>
+                    <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah.luar - (distribusiPerkiraan?.total ?? 0), 0)}</b>
                   </span>
+                  {distribusiPerkiraan && (
+                    <span className="whitespace-nowrap text-[#71717a] dark:text-zinc-400">
+                      {angka(distribusiPerkiraan.total, 0)} di antaranya perkiraan dari pipa terdekat{distribusiPerkiraan.ragu > 0 ? `, ${angka(distribusiPerkiraan.ragu, 0)} ragu` : ''}
+                    </span>
+                  )}
                 </>
               ) : (
                 <span className="text-[#71717a] dark:text-zinc-400">Data distribusi belum tersedia</span>
@@ -3451,6 +3603,8 @@ export default function GisMap() {
         />
       )}
 
+      <RingkasanAset buka={bukaAset} onTutup={() => setBukaAset(false)} data={aset} pelanggan={perkiraanPelanggan?.hitung ?? null} />
+
       {/* ── Viewport Peta Utama: MapLibre GL (Default) atau Leaflet (Fallback Flag) ── */}
       {mapEngine === 'maplibre' ? (
         <div className="w-full h-full overflow-hidden">
@@ -3467,6 +3621,7 @@ export default function GisMap() {
             useCluster={useCluster}
             colorBy={andaiValve ? 'distribusi' : colorBy}
             distribusiWarna={distribusiPeta?.warna}
+            distribusiPelanggan={distribusiPerkiraan?.warna}
             sumber={tampilTitikMaster ? bakDiPeta.sumber : undefined}
             statusReservoir={bakDiPeta.reservoir}
             titikSumber={tampilTitikMaster ? distribusiPeta?.titikSumber : undefined}

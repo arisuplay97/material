@@ -64,6 +64,8 @@ export interface MapLibrePrimaryMapProps {
   colorBy: 'wilayah' | 'status' | 'distribusi';
   /** kode wilayah -> warna status distribusi; wilayah di luar zona tidak ada di sini. */
   distribusiWarna?: Map<string, string> | null;
+  /** kode pelanggan -> warna status perkiraan (dari pipa terdekat), untuk pelanggan yang wilayahnya di luar zona. */
+  distribusiPelanggan?: Map<string, string> | null;
   /** Titik sumber (bak) yang ditampilkan sebagai penanda. */
   sumber?: { lat: number; lng: number; nama: string; warna: string; html: string }[];
   /** Sumber air (mata air, sumur, intake) yang mengisi bak; penandanya bulat dengan ikon tetes. */
@@ -412,6 +414,7 @@ export default function MapLibrePrimaryMap({
   useCluster,
   colorBy,
   distribusiWarna,
+  distribusiPelanggan,
   sumber,
   titikSumber,
   warnaPipa = 'bawaan',
@@ -455,6 +458,8 @@ export default function MapLibrePrimaryMap({
   const titikSumberRef = useRef<maplibregl.Marker[]>([]);
   const distribusiWarnaRef = useRef<Map<string, string> | null>(distribusiWarna ?? null);
   distribusiWarnaRef.current = distribusiWarna ?? null;
+  const distribusiPelangganRef = useRef<Map<string, string> | null>(distribusiPelanggan ?? null);
+  distribusiPelangganRef.current = distribusiPelanggan ?? null;
 
   // Telemetry refs
   const fpsRef = useRef<number>(60);
@@ -569,6 +574,7 @@ export default function MapLibrePrimaryMap({
           f: c.is_flagged ? 1 : 0,
           a: c.spatial_anomaly ? 1 : 0,
           c: c.colocation_anomaly ? 1 : 0,
+          dw: distribusiPelanggan?.get(c.kode_pelanggan),
           col,
         },
       });
@@ -594,7 +600,7 @@ export default function MapLibrePrimaryMap({
       allCustomerGeoJson: collection,
       payloadMetrics: { webglPayloadKb, fullPayloadKb, memorySavedPct },
     };
-  }, [allCustomers, wilayahMap]);
+  }, [allCustomers, wilayahMap, distribusiPelanggan]);
 
   // ── 2. Bangun GeoJSON Terfilter HANYA Saat Mode Klaster Aktif (Hemat CPU/Worker Saat Mode Sebaran) ──
   const filteredCustomerGeoJson = useMemo(() => {
@@ -620,6 +626,7 @@ export default function MapLibrePrimaryMap({
           s: c.status_sambungan || 'Aktif',
           a: c.spatial_anomaly ? 1 : 0,
           c: c.colocation_anomaly ? 1 : 0,
+          dw: distribusiPelanggan?.get(c.kode_pelanggan),
           col,
         },
       });
@@ -628,7 +635,7 @@ export default function MapLibrePrimaryMap({
       type: 'FeatureCollection' as const,
       features,
     };
-  }, [useCluster, filteredCustomers, wilayahMap]);
+  }, [useCluster, filteredCustomers, wilayahMap, distribusiPelanggan]);
 
   // ── 3. Bangun GeoJSON Batas Wilayah Kecamatan, Zona DMA & Titik Pusat Dekade ──
   const { boundariesGeoJson, centroidsGeoJson } = useMemo(() => {
@@ -870,10 +877,12 @@ export default function MapLibrePrimaryMap({
         if (arr) arr.push(kode);
         else perWarna.set(warna, [kode]);
       }
-      if (perWarna.size === 0) return WARNA_LUAR_ZONA;
+      // Pelanggan di luar zona memakai warna perkiraannya (properti dw) bila ada.
+      const luar = ['coalesce', ['get', 'dw'], WARNA_LUAR_ZONA];
+      if (perWarna.size === 0) return luar;
       const expr: any[] = ['match', ['get', 'w']];
       for (const [warna, kode] of perWarna) expr.push(kode, warna);
-      expr.push(WARNA_LUAR_ZONA);
+      expr.push(luar);
       return expr;
     }
     if (mode === 'status') {
@@ -968,7 +977,7 @@ export default function MapLibrePrimaryMap({
 
       let col = '#3B6EA8';
       if (mode === 'distribusi') {
-        col = distribusiWarnaRef.current?.get(c.kode_wilayah) ?? WARNA_LUAR_ZONA;
+        col = distribusiWarnaRef.current?.get(c.kode_wilayah) ?? distribusiPelangganRef.current?.get(c.kode_pelanggan) ?? WARNA_LUAR_ZONA;
       } else if (mode === 'status') {
         col =
           c.status_sambungan === 'Aktif'
@@ -1755,7 +1764,7 @@ export default function MapLibrePrimaryMap({
     if (!webglCustomerReadyRef.current) {
       paintInstantCanvas();
     }
-  }, [filteredCustomers, colorBy, distribusiWarna, showCustomerPoints, useCluster, paintInstantCanvas]);
+  }, [filteredCustomers, colorBy, distribusiWarna, distribusiPelanggan, showCustomerPoints, useCluster, paintInstantCanvas]);
 
   // ── Update Data Sumber Klaster ──
   useEffect(() => {
