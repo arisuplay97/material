@@ -4,6 +4,7 @@ import { AuthProvider } from '@/contexts/AuthContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AppLayout } from '@/components/layout/AppLayout';
+import { Toaster } from '@/components/ui/sonner';
 
 // New PDAM Tirta Ardhia Rinjani GIS & Dashboard Pages
 import Login from '@/pages/login';
@@ -76,6 +77,7 @@ export default function App() {
           <WouterRouter base={import.meta.env.BASE_URL?.replace(/\/$/, '') || ''}>
             <Router />
           </WouterRouter>
+          <Toaster />
         </AuthProvider>
       </TooltipProvider>
     </ThemeProvider>

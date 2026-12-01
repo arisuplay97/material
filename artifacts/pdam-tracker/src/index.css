@@ -436,3 +436,54 @@ svg.leaflet-zoom-animated {
 .dark .gis-sumber-demo{color:#d4d4d8;border-color:#52525b}
 .dark .gis-sumber-card dt,.dark .gis-sumber-card p,.dark .gis-sumber-empty{color:#a1a1aa}
 .dark .gis-sumber-card a{color:#60a5fa}
+
+/* Pemberitahuan hasil aksi (sonner). Warna aksen per jenis lewat --notif. */
+.notif{--notif:217 92% 52%;font-family:var(--font-sans)}
+.notif [data-sonner-toast]{--notif:240 5% 46%}
+.notif [data-sonner-toast][data-type=success]{--notif:152 62% 38%}
+.notif [data-sonner-toast][data-type=error]{--notif:0 74% 50%}
+.notif [data-sonner-toast][data-type=warning]{--notif:32 92% 44%}
+.notif [data-sonner-toast][data-type=info],.notif [data-sonner-toast][data-type=loading]{--notif:217 92% 52%}
+.dark .notif [data-sonner-toast][data-type=success]{--notif:152 60% 50%}
+.dark .notif [data-sonner-toast][data-type=error]{--notif:0 84% 64%}
+.dark .notif [data-sonner-toast][data-type=warning]{--notif:36 95% 58%}
+.dark .notif [data-sonner-toast][data-type=info],.dark .notif [data-sonner-toast][data-type=loading]{--notif:217 92% 66%}
+
+.notif [data-sonner-toast][data-styled=true]{
+  gap:12px;padding:13px 40px 14px 14px;overflow:hidden;
+  border-radius:14px;border:1px solid hsl(var(--border));
+  background:hsl(var(--card) / .94);color:hsl(var(--card-foreground));
+  -webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);
+  box-shadow:0 1px 1px rgba(15,23,42,.04),0 6px 16px -4px rgba(15,23,42,.10),0 22px 44px -12px rgba(15,23,42,.18);
+  font-size:13.5px;line-height:1.4;
+}
+.dark .notif [data-sonner-toast][data-styled=true]{
+  box-shadow:0 0 0 1px rgba(255,255,255,.03) inset,0 10px 24px -6px rgba(0,0,0,.55),0 28px 56px -16px rgba(0,0,0,.6);
+}
+.notif [data-sonner-toast] [data-icon]{width:26px;height:26px;margin:0;flex-shrink:0;align-self:flex-start}
+.notif [data-sonner-toast] [data-content]{gap:2px;padding-top:3px}
+.notif [data-sonner-toast] [data-title]{font-weight:600;letter-spacing:-.005em}
+.notif [data-sonner-toast] [data-description]{color:hsl(var(--muted-foreground));font-size:12.5px}
+
+.notif-lencana{
+  display:grid;place-items:center;width:26px;height:26px;border-radius:999px;
+  color:hsl(var(--notif));background:hsl(var(--notif) / .13);
+  box-shadow:0 0 0 1px hsl(var(--notif) / .22) inset;
+  animation:notif-lencana .42s cubic-bezier(.34,1.56,.64,1) both;
+}
+.notif-lencana svg{width:14px;height:14px}
+.notif-putar{width:18px;height:18px;margin:4px;color:hsl(var(--notif));animation:notif-putar .8s linear infinite}
+
+.notif [data-sonner-toast][data-styled=true] [data-close-button]{
+  left:auto;right:10px;top:12px;transform:none;width:22px;height:22px;
+  border:0;border-radius:7px;background:transparent;color:hsl(var(--muted-foreground));
+  opacity:.7;transition:opacity .15s,background-color .15s,color .15s;
+}
+.notif [data-sonner-toast][data-styled=true] [data-close-button]:hover{opacity:1;background:hsl(var(--muted));color:hsl(var(--foreground))}
+.notif [data-sonner-toast][data-styled=true] [data-close-button] svg{width:13px;height:13px}
+
+@keyframes notif-lencana{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes notif-putar{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+  .notif-lencana{animation:none}
+}
