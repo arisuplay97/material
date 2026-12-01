@@ -31,11 +31,16 @@ import {
   BATAS_TEMPEL_M,
   ringkasAset,
   tempelPelanggan,
+  WARNA_TANPA_DATA,
+  petaWarna,
   type PipaAset,
   type PipaTempel,
   type Tempelan,
   type TitikAset,
 } from '@/lib/jaringan';
+
+/** Warna titik pelanggan yang tidak punya pipa dalam batas jarak. */
+const WARNA_JAUH = '#52525B';
 import { RingkasanAset } from '@/components/map/RingkasanAset';
 import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, tingkatBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
@@ -1181,7 +1186,7 @@ export default function GisMap() {
   });
 
   // Pewarnaan titik pelanggan: 'wilayah' (warna dekade) | 'status' (ekspresi match berdasarkan status_sambungan)
-  const [colorBy, setColorBy] = useState<'wilayah' | 'status' | 'distribusi'>(() =>
+  const [colorBy, setColorBy] = useState<'wilayah' | 'status' | 'distribusi' | 'spam'>(() =>
     new URLSearchParams(window.location.search).get('warna') === 'distribusi' ? 'distribusi' : 'wilayah',
   );
 
@@ -1883,8 +1888,26 @@ export default function GisMap() {
         perSpam.set(t.spam, (perSpam.get(t.spam) ?? 0) + 1);
       }
     });
-    return { perKode, perSpam, hitung };
+    // Warna SPAM sama dengan warna pipa pada mode "per SPAM".
+    const palet = petaWarna(jaringanAset.pipa.map((p) => p.spam));
+    const warna = new Map<string, { warna: string; ragu: boolean }>();
+    for (const [kode, t] of perKode) {
+      warna.set(kode, {
+        warna: t.status === 'jauh' ? WARNA_JAUH : palet.get(kunciNama(t.spam)) ?? WARNA_TANPA_DATA,
+        ragu: t.status === 'ragu',
+      });
+    }
+    const legenda = Array.from(perSpam, ([nama, jumlah]) => ({ nama, jumlah, warna: palet.get(kunciNama(nama)) ?? WARNA_TANPA_DATA })).sort((a, b) => b.jumlah - a.jumlah);
+    return { perKode, perSpam, hitung, warna, legenda };
   }, [jaringanAset, pelangganList]);
+
+  // Pipa terdekat pelanggan terpilih, untuk disorot di peta.
+  const tautanPelanggan = useMemo(() => {
+    const t = selectedCustomer ? perkiraanPelanggan?.perKode.get(selectedCustomer.kode_pelanggan) : null;
+    const pipa = t && t.pipa >= 0 ? jaringanAset.tempel[t.pipa] : null;
+    if (!selectedCustomer || !t?.kaki || !pipa) return null;
+    return { dari: [selectedCustomer.longitude, selectedCustomer.latitude] as [number, number], ke: t.kaki, pipa: pipa.garis };
+  }, [selectedCustomer, perkiraanPelanggan, jaringanAset]);
 
   const aset = useMemo(
     () => ringkasAset(jaringanAset.pipa, jaringanAset.titik, perkiraanPelanggan?.perSpam),
@@ -1903,7 +1926,6 @@ export default function GisMap() {
     const bak = distribusi.bak
       .filter((b) => b.reservoirPeta)
       .map((b) => ({ reservoir: b.reservoirPeta as string, tingkat: tingkatBak(distribusi, b) }));
-    if (bak.every((b) => b.tingkat === null)) return null;
     const URUT: Tingkat[] = ['normal', 'waspada', 'terganggu'];
     const perSumber = new Map<string, Tingkat | null>();
     const tingkatSumber = (sumber: string) => {
@@ -1919,17 +1941,23 @@ export default function GisMap() {
     const warna = new Map<string, string>();
     const jumlah: Record<Tingkat, number> = { normal: 0, waspada: 0, terganggu: 0 };
     let ragu = 0;
+    // Di luar zona Master dan tidak punya pipa dalam batas jarak (atau tanpa koordinat).
+    let jauh = 0;
     for (const c of pelangganList) {
       if (diZona.has(c.kode_wilayah)) continue;
       const t = perkiraanPelanggan.perKode.get(c.kode_pelanggan);
-      if (!t || t.status === 'jauh' || !t.sumber) continue;
+      if (!t || t.status === 'jauh') {
+        jauh += 1;
+        continue;
+      }
+      if (!t.sumber) continue;
       const tingkat = tingkatSumber(t.sumber);
       if (tingkat === null) continue;
       warna.set(c.kode_pelanggan, TINGKAT_WARNA[tingkat]);
       jumlah[tingkat] += 1;
       if (t.status === 'ragu') ragu += 1;
     }
-    return warna.size > 0 ? { warna, jumlah, ragu, total: warna.size } : null;
+    return { warna, jumlah, ragu, jauh, total: warna.size };
   }, [distribusi, perkiraanPelanggan, pelangganList]);
 
   // Ekstraksi layer-layer GeoJSON yang diunggah / aktif dari data QGIS untuk Legenda interaktif (hide/show)
@@ -2759,10 +2787,10 @@ export default function GisMap() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => setColorBy(colorBy === 'wilayah' ? 'status' : colorBy === 'status' ? 'distribusi' : 'wilayah')}
+                        onClick={() => setColorBy(colorBy === 'wilayah' ? 'status' : colorBy === 'status' ? 'distribusi' : colorBy === 'distribusi' ? 'spam' : 'wilayah')}
                         className="h-6 px-2.5 text-[11.5px]"
                       >
-                        {colorBy === 'status' ? 'Status sambungan' : colorBy === 'distribusi' ? 'Status distribusi' : 'Wilayah dekade'}
+                        {colorBy === 'status' ? 'Status sambungan' : colorBy === 'distribusi' ? 'Status distribusi' : colorBy === 'spam' ? 'SPAM (perkiraan)' : 'Wilayah dekade'}
                       </Button>
                     </div>
                   </>
@@ -3015,7 +3043,7 @@ export default function GisMap() {
                     <>
                       <div className="mt-0.5 font-semibold text-foreground">{kunciNama(t.spam) ? t.spam : 'SPAM belum didata'}</div>
                       <div className="text-muted-foreground">
-                        {kunciNama(t.sumber) ? t.sumber : 'Sumber belum didata'}, {Math.round(t.jarak ?? 0)} m dari pipa
+                        {kunciNama(t.sumber) ? t.sumber : 'Sumber belum didata'}, {Math.round(t.jarak ?? 0)} m dari pipa{mapEngine === 'maplibre' ? ' (disorot di peta)' : ''}
                       </div>
                       {t.status === 'ragu' && <div className="mt-0.5 text-amber-600 dark:text-amber-400">Ragu: ada pipa SPAM lain yang hampir sama dekatnya.</div>}
                     </>
@@ -3542,7 +3570,43 @@ export default function GisMap() {
         </Card>
       )}
 
-      {mapEngine === 'maplibre' && (colorBy === 'distribusi' || (distribusiPeta && bakDiPeta.sumber.length + distribusiPeta.titikSumber.length > 0)) && (
+      {mapEngine === 'maplibre' && colorBy === 'spam' && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12.5px] text-[#18181b] dark:text-zinc-100">
+          <span className="font-medium">SPAM pelanggan (perkiraan dari pipa terdekat)</span>
+          {perkiraanPelanggan ? (
+            <>
+              {perkiraanPelanggan.legenda.map((s) => (
+                <span key={s.nama} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <i className="h-2 w-2 rounded-full" style={{ background: s.warna }} />
+                  {s.nama}
+                  <b className="font-medium tabular-nums">{angka(s.jumlah, 0)}</b>
+                </span>
+              ))}
+              {[
+                { label: 'SPAM pipa belum didata', warna: WARNA_TANPA_DATA, n: perkiraanPelanggan.hitung.tanpaSpam },
+                { label: `Jauh dari jaringan (lebih dari ${BATAS_TEMPEL_M} m)`, warna: WARNA_JAUH, n: perkiraanPelanggan.hitung.jauh },
+              ].filter((b) => b.n > 0).map((b) => (
+                <span key={b.label} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#71717a] dark:text-zinc-400">
+                  <i className="h-2 w-2 rounded-full" style={{ background: b.warna }} />
+                  {b.label}
+                  <b className="font-medium tabular-nums">{angka(b.n, 0)}</b>
+                </span>
+              ))}
+              {perkiraanPelanggan.hitung.ragu > 0 && (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#71717a] dark:text-zinc-400">
+                  <i className="h-2.5 w-2.5 rounded-full border-2 border-amber-500" />
+                  Tepi kuning: ragu, dekat pipa SPAM lain
+                  <b className="font-medium tabular-nums">{angka(perkiraanPelanggan.hitung.ragu, 0)}</b>
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-[#71717a] dark:text-zinc-400">Butuh lapisan jaringan pipa dan titik pelanggan</span>
+          )}
+        </div>
+      )}
+
+      {mapEngine === 'maplibre' && colorBy !== 'spam' && (colorBy === 'distribusi' || (distribusiPeta && bakDiPeta.sumber.length + distribusiPeta.titikSumber.length > 0)) && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[#18181b] dark:text-zinc-100">
           {colorBy === 'distribusi' && (
             <>
@@ -3558,10 +3622,17 @@ export default function GisMap() {
                   ))}
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#71717a] dark:text-zinc-400">
                     <i className="h-2 w-2 rounded-full" style={{ background: WARNA_LUAR_ZONA }} />
-                    Di luar zona
-                    <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah.luar - (distribusiPerkiraan?.total ?? 0), 0)}</b>
+                    {distribusiPerkiraan ? 'Belum ada bak yang dipantau' : 'Di luar zona'}
+                    <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah.luar - (distribusiPerkiraan?.total ?? 0) - (distribusiPerkiraan?.jauh ?? 0), 0)}</b>
                   </span>
-                  {distribusiPerkiraan && (
+                  {distribusiPerkiraan && distribusiPerkiraan.jauh > 0 && (
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#71717a] dark:text-zinc-400">
+                      <i className="h-2 w-2 rounded-full" style={{ background: WARNA_LUAR_ZONA }} />
+                      Jauh dari jaringan
+                      <b className="font-medium tabular-nums">{angka(distribusiPerkiraan.jauh, 0)}</b>
+                    </span>
+                  )}
+                  {distribusiPerkiraan && distribusiPerkiraan.total > 0 && (
                     <span className="whitespace-nowrap text-[#71717a] dark:text-zinc-400">
                       {angka(distribusiPerkiraan.total, 0)} di antaranya perkiraan dari pipa terdekat{distribusiPerkiraan.ragu > 0 ? `, ${angka(distribusiPerkiraan.ragu, 0)} ragu` : ''}
                     </span>
@@ -3622,6 +3693,8 @@ export default function GisMap() {
             colorBy={andaiValve ? 'distribusi' : colorBy}
             distribusiWarna={distribusiPeta?.warna}
             distribusiPelanggan={distribusiPerkiraan?.warna}
+            spamPelanggan={perkiraanPelanggan?.warna}
+            tautanPelanggan={tautanPelanggan}
             sumber={tampilTitikMaster ? bakDiPeta.sumber : undefined}
             statusReservoir={bakDiPeta.reservoir}
             titikSumber={tampilTitikMaster ? distribusiPeta?.titikSumber : undefined}

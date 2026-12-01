@@ -92,9 +92,14 @@ test('tempelPelanggan: pipa terdekat, jarak ke garis, ragu, jauh, dan koordinat 
   // Jarak dihitung ke garis, bukan ke ujung pipa yang berjarak lebih dari 500 m.
   assert.ok(Math.abs(tengahGaris!.jarak! - 55.3) < 1, String(tengahGaris!.jarak));
   assert.equal(tengahGaris!.sumber, 'Rsv. Gerunung');
+  // Titik kaki ada di garis pipa yang ditunjuk, sejauh jarak yang dilaporkan dari pelanggan.
+  assert.equal(dekat!.pipa, 2);
+  const [kLng, kLat] = dekat!.kaki!;
+  const jarakKaki = Math.hypot((kLng - 116.305) * 111320 * Math.cos((-8.7 * Math.PI) / 180), (kLat - -8.7002) * 110540);
+  assert.ok(Math.abs(jarakKaki - dekat!.jarak!) < 0.5, String(jarakKaki));
   // Di tengah dua SPAM: tetap ditempelkan, tapi ditandai ragu.
   assert.equal(tengah!.status, 'ragu');
-  assert.deepEqual(jauh, { status: 'jauh', spam: '', sumber: '', jarak: null });
+  assert.deepEqual(jauh, { status: 'jauh', spam: '', sumber: '', jarak: null, pipa: -1, kaki: null });
   assert.equal(kosong, null);
   assert.equal(nol, null);
   assert.equal(tempelPelanggan([{ lat: -8.7, lng: 116.305 }], [])[0]!.status, 'jauh');

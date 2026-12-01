@@ -122,6 +122,10 @@ export interface Tempelan {
   sumber: string;
   /** Jarak ke pipa terdekat dalam meter; null bila jauh. */
   jarak: number | null;
+  /** Urutan pipa terdekat di daftar masukan; -1 bila jauh. */
+  pipa: number;
+  /** Titik terdekat di garis pipa sebagai [bujur, lintang]; null bila jauh. */
+  kaki: [number, number] | null;
 }
 
 /**
@@ -177,6 +181,8 @@ export function tempelPelanggan(
     const perSpam = new Map<string, number>();
     let d1 = Infinity;
     let p1 = -1;
+    let kx = 0;
+    let ky = 0;
     for (let x = cx - 1; x <= cx + 1; x++) {
       for (let y = cy - 1; y <= cy + 1; y++) {
         for (const r of sel.get(x + ':' + y) ?? []) {
@@ -184,19 +190,21 @@ export function tempelPelanggan(
           const dy = r.by - r.ay;
           const pj = dx * dx + dy * dy;
           const u = pj === 0 ? 0 : Math.max(0, Math.min(1, ((px - r.ax) * dx + (py - r.ay) * dy) / pj));
-          const d = Math.hypot(px - (r.ax + u * dx), py - (r.ay + u * dy));
+          const fx = r.ax + u * dx;
+          const fy = r.ay + u * dy;
+          const d = Math.hypot(px - fx, py - fy);
           if (d > batas) continue;
-          if (d < d1) { d1 = d; p1 = r.pipa; }
+          if (d < d1) { d1 = d; p1 = r.pipa; kx = fx; ky = fy; }
           const k = kunciPipa[r.pipa];
           if (d < (perSpam.get(k) ?? Infinity)) perSpam.set(k, d);
         }
       }
     }
-    if (p1 < 0) return { status: 'jauh', spam: '', sumber: '', jarak: null };
+    if (p1 < 0) return { status: 'jauh', spam: '', sumber: '', jarak: null, pipa: -1, kaki: null };
     const ambang = Math.max(d1 * 2, d1 + 20);
     let ragu = false;
     for (const [k, d] of perSpam) if (k && k !== kunciPipa[p1] && d <= ambang) ragu = true;
-    return { status: ragu ? 'ragu' : 'yakin', spam: pipa[p1].spam.trim(), sumber: pipa[p1].sumber.trim(), jarak: d1 };
+    return { status: ragu ? 'ragu' : 'yakin', spam: pipa[p1].spam.trim(), sumber: pipa[p1].sumber.trim(), jarak: d1, pipa: p1, kaki: [kx / mx, ky / my] };
   });
 }
 

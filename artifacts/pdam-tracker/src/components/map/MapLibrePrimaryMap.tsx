@@ -45,6 +45,9 @@ export interface MapPerformanceMetrics {
   memorySavedPct: number;
 }
 
+export type ModeWarnaTitik = 'wilayah' | 'status' | 'distribusi' | 'spam';
+const WARNA_RAGU = '#F59E0B';
+
 export interface MapLibrePrimaryMapProps {
   allCustomers: Pelanggan[];
   filteredCustomers: Pelanggan[];
@@ -61,7 +64,11 @@ export interface MapLibrePrimaryMapProps {
   userRole?: UserRole;
   basemapKey: string;
   useCluster: boolean;
-  colorBy: 'wilayah' | 'status' | 'distribusi';
+  colorBy: ModeWarnaTitik;
+  /** Warna SPAM perkiraan per kode pelanggan (dari pipa terdekat), untuk mode warna 'spam'. */
+  spamPelanggan?: Map<string, { warna: string; ragu: boolean }> | null;
+  /** Pipa terdekat pelanggan terpilih dan garis dari rumah ke pipa itu. */
+  tautanPelanggan?: { dari: [number, number]; ke: [number, number]; pipa: number[][] } | null;
   /** kode wilayah -> warna status distribusi; wilayah di luar zona tidak ada di sini. */
   distribusiWarna?: Map<string, string> | null;
   /** kode pelanggan -> warna status perkiraan (dari pipa terdekat), untuk pelanggan yang wilayahnya di luar zona. */
@@ -415,6 +422,8 @@ export default function MapLibrePrimaryMap({
   colorBy,
   distribusiWarna,
   distribusiPelanggan,
+  spamPelanggan,
+  tautanPelanggan = null,
   sumber,
   titikSumber,
   warnaPipa = 'bawaan',
@@ -460,6 +469,22 @@ export default function MapLibrePrimaryMap({
   distribusiWarnaRef.current = distribusiWarna ?? null;
   const distribusiPelangganRef = useRef<Map<string, string> | null>(distribusiPelanggan ?? null);
   distribusiPelangganRef.current = distribusiPelanggan ?? null;
+  const spamPelangganRef = useRef(spamPelanggan ?? null);
+  spamPelangganRef.current = spamPelanggan ?? null;
+  const tautanGeoJson = useMemo(
+    () => ({
+      type: 'FeatureCollection' as const,
+      features: tautanPelanggan
+        ? [
+            { type: 'Feature' as const, properties: { j: 'pipa' }, geometry: { type: 'LineString' as const, coordinates: tautanPelanggan.pipa } },
+            { type: 'Feature' as const, properties: { j: 'kaki' }, geometry: { type: 'LineString' as const, coordinates: [tautanPelanggan.dari, tautanPelanggan.ke] } },
+          ]
+        : [],
+    }),
+    [tautanPelanggan],
+  );
+  const tautanRef = useRef(tautanGeoJson);
+  tautanRef.current = tautanGeoJson;
 
   // Telemetry refs
   const fpsRef = useRef<number>(60);
@@ -575,6 +600,8 @@ export default function MapLibrePrimaryMap({
           a: c.spatial_anomaly ? 1 : 0,
           c: c.colocation_anomaly ? 1 : 0,
           dw: distribusiPelanggan?.get(c.kode_pelanggan),
+          sp: spamPelanggan?.get(c.kode_pelanggan)?.warna,
+          sr: spamPelanggan?.get(c.kode_pelanggan)?.ragu ? 1 : 0,
           col,
         },
       });
@@ -600,7 +627,7 @@ export default function MapLibrePrimaryMap({
       allCustomerGeoJson: collection,
       payloadMetrics: { webglPayloadKb, fullPayloadKb, memorySavedPct },
     };
-  }, [allCustomers, wilayahMap, distribusiPelanggan]);
+  }, [allCustomers, wilayahMap, distribusiPelanggan, spamPelanggan]);
 
   // ── 2. Bangun GeoJSON Terfilter HANYA Saat Mode Klaster Aktif (Hemat CPU/Worker Saat Mode Sebaran) ──
   const filteredCustomerGeoJson = useMemo(() => {
@@ -635,7 +662,7 @@ export default function MapLibrePrimaryMap({
       type: 'FeatureCollection' as const,
       features,
     };
-  }, [useCluster, filteredCustomers, wilayahMap, distribusiPelanggan]);
+  }, [useCluster, filteredCustomers, wilayahMap, distribusiPelanggan, spamPelanggan]);
 
   // ── 3. Bangun GeoJSON Batas Wilayah Kecamatan, Zona DMA & Titik Pusat Dekade ──
   const { boundariesGeoJson, centroidsGeoJson } = useMemo(() => {
@@ -868,7 +895,8 @@ export default function MapLibrePrimaryMap({
   });
 
   // Ekspresi warna titik pelanggan: mendukung match berdasarkan status_sambungan atau warna wilayah
-  const getCircleColorExpr = useCallback((mode: 'wilayah' | 'status' | 'distribusi'): any => {
+  const getCircleColorExpr = useCallback((mode: ModeWarnaTitik): any => {
+    if (mode === 'spam') return ['coalesce', ['get', 'sp'], WARNA_LUAR_ZONA];
     if (mode === 'distribusi') {
       // Kelompokkan kode wilayah per warna supaya ekspresi match tetap pendek.
       const perWarna = new Map<string, string[]>();
@@ -902,8 +930,12 @@ export default function MapLibrePrimaryMap({
   }, []);
 
   // Garis pinggir (stroke) titik pelanggan: putih bersih (#FFFFFF) persis seperti tampilan asli
-  const getCircleStrokeColorExpr = useCallback((): any => {
-    return '#FFFFFF';
+  const getCircleStrokeColorExpr = useCallback((mode?: ModeWarnaTitik): any => {
+    // Mode SPAM: pelanggan yang perkiraannya ragu diberi tepi kuning.
+    return mode === 'spam' ? ['case', ['==', ['get', 'sr'], 1], WARNA_RAGU, '#FFFFFF'] : '#FFFFFF';
+  }, []);
+  const tebalTepi = useCallback((mode: ModeWarnaTitik, dasar: number): any => {
+    return mode === 'spam' ? ['case', ['==', ['get', 'sr'], 1], dasar + 1.2, dasar] : dasar;
   }, []);
 
   // ── Instant First-Paint Canvas (0ms Delay Bridge) ──
@@ -976,7 +1008,9 @@ export default function MapLibrePrimaryMap({
       if (pt.x < -8 || pt.x > w + 8 || pt.y < -8 || pt.y > h + 8) continue;
 
       let col = '#3B6EA8';
-      if (mode === 'distribusi') {
+      if (mode === 'spam') {
+        col = spamPelangganRef.current?.get(c.kode_pelanggan)?.warna ?? WARNA_LUAR_ZONA;
+      } else if (mode === 'distribusi') {
         col = distribusiWarnaRef.current?.get(c.kode_wilayah) ?? distribusiPelangganRef.current?.get(c.kode_pelanggan) ?? WARNA_LUAR_ZONA;
       } else if (mode === 'status') {
         col =
@@ -1133,6 +1167,30 @@ export default function MapLibrePrimaryMap({
         });
       }
 
+      // Pipa terdekat pelanggan terpilih: pipanya disorot, dan garis putus-putus dari rumah ke pipa.
+      if (!map.getSource('pdam-tautan-source')) {
+        map.addSource('pdam-tautan-source', { type: 'geojson', data: tautanRef.current as any });
+      }
+      if (!map.getLayer('pdam-tautan-pipa')) {
+        map.addLayer({
+          id: 'pdam-tautan-pipa',
+          type: 'line',
+          source: 'pdam-tautan-source',
+          filter: ['==', ['get', 'j'], 'pipa'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#22D3EE', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 17, 8], 'line-opacity': 0.75 },
+        });
+      }
+      if (!map.getLayer('pdam-tautan-kaki')) {
+        map.addLayer({
+          id: 'pdam-tautan-kaki',
+          type: 'line',
+          source: 'pdam-tautan-source',
+          filter: ['==', ['get', 'j'], 'kaki'],
+          paint: { 'line-color': '#F59E0B', 'line-width': 2.5, 'line-dasharray': [1.5, 1.5] },
+        });
+      }
+
       if (!map.getSource('pdam-qgis-valves-source')) {
         map.addSource('pdam-qgis-valves-source', {
           type: 'geojson',
@@ -1230,8 +1288,8 @@ export default function MapLibrePrimaryMap({
             'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.85, 13, 2.9, 16, 4.2, 18, 5.2],
             'circle-color': getCircleColorExpr(state.colorBy),
             'circle-opacity': 0.95,
-            'circle-stroke-color': getCircleStrokeColorExpr(),
-            'circle-stroke-width': 0.6,
+            'circle-stroke-color': getCircleStrokeColorExpr(state.colorBy),
+            'circle-stroke-width': tebalTepi(state.colorBy, 0.6),
           },
         });
       }
@@ -1310,15 +1368,15 @@ export default function MapLibrePrimaryMap({
             'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 3.2, 14, 4.8, 17, 6.5],
             'circle-color': getCircleColorExpr(state.colorBy),
             'circle-opacity': 0.95,
-            'circle-stroke-color': getCircleStrokeColorExpr(),
-            'circle-stroke-width': 1.2,
+            'circle-stroke-color': getCircleStrokeColorExpr(state.colorBy),
+            'circle-stroke-width': tebalTepi(state.colorBy, 1.2),
           },
         });
       }
 
       styleReadyRef.current = true;
     },
-    [getCircleColorExpr, getCircleStrokeColorExpr]
+    [getCircleColorExpr, getCircleStrokeColorExpr, tebalTepi]
   );
 
   // Helper buka popup pelanggan di koordinat MapLibre
@@ -1764,7 +1822,7 @@ export default function MapLibrePrimaryMap({
     if (!webglCustomerReadyRef.current) {
       paintInstantCanvas();
     }
-  }, [filteredCustomers, colorBy, distribusiWarna, distribusiPelanggan, showCustomerPoints, useCluster, paintInstantCanvas]);
+  }, [filteredCustomers, colorBy, distribusiWarna, distribusiPelanggan, spamPelanggan, showCustomerPoints, useCluster, paintInstantCanvas]);
 
   // ── Update Data Sumber Klaster ──
   useEffect(() => {
@@ -1815,13 +1873,19 @@ export default function MapLibrePrimaryMap({
     if (!map || !styleReadyRef.current) return;
     const colorExpr = getCircleColorExpr(colorBy);
 
-    if (map.getLayer('pdam-customers-unclustered-circle')) {
-      map.setPaintProperty('pdam-customers-unclustered-circle', 'circle-color', colorExpr);
+    for (const [id, tepi] of [['pdam-customers-unclustered-circle', 0.6], ['pdam-customers-cluster-unclustered', 1.2]] as const) {
+      if (!map.getLayer(id)) continue;
+      map.setPaintProperty(id, 'circle-color', colorExpr);
+      map.setPaintProperty(id, 'circle-stroke-color', getCircleStrokeColorExpr(colorBy));
+      map.setPaintProperty(id, 'circle-stroke-width', tebalTepi(colorBy, tepi));
     }
-    if (map.getLayer('pdam-customers-cluster-unclustered')) {
-      map.setPaintProperty('pdam-customers-cluster-unclustered', 'circle-color', colorExpr);
-    }
-  }, [colorBy, distribusiWarna, getCircleColorExpr]);
+  }, [colorBy, distribusiWarna, getCircleColorExpr, getCircleStrokeColorExpr, tebalTepi]);
+
+  // ── Update sorotan pipa terdekat pelanggan terpilih ──
+  useEffect(() => {
+    const src = mapRef.current?.getSource('pdam-tautan-source') as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData(tautanGeoJson as any);
+  }, [tautanGeoJson]);
 
   // ── Update Layer Pipa & Aksesoris QGIS ──
   useEffect(() => {
