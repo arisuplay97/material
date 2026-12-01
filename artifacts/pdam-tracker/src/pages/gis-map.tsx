@@ -17,7 +17,17 @@ import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/li
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
 import MapLibrePrimaryMap, { MapPerformanceMetrics } from '@/components/map/MapLibrePrimaryMap';
 import { toast } from 'sonner';
-import { type ModeWarnaPipa, bahanPipa, kunciNama, legendaPipa, sumberCocok } from '@/lib/jaringan';
+import {
+  type ModeWarnaPipa,
+  LABEL_TANPA_DATA,
+  bahanPipa,
+  kelasPipa,
+  kunciBarisPipa,
+  kunciBarisTitik,
+  kunciNama,
+  legendaPipa,
+  sumberCocok,
+} from '@/lib/jaringan';
 import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
   Search,
@@ -1064,6 +1074,56 @@ function CustomerClusterLayer({
   return null;
 }
 
+const UKURAN_VALVE: { label: string; r: number }[] = [
+  { label: 'sampai 50 mm (2")', r: 4 },
+  { label: '51–80 mm (3")', r: 5 },
+  { label: '81–115 mm (4")', r: 6 },
+  { label: '116–165 mm (6")', r: 7 },
+  { label: '166–225 mm (8")', r: 8 },
+  { label: 'di atas 225 mm (10" ke atas)', r: 9 },
+];
+
+/** Satu baris legenda jaringan: klik kotak warna untuk ganti warna, klik barisnya untuk tampil/sembunyi. */
+function BarisLegendaJaringan(p: {
+  simbol: React.ReactNode;
+  label: string;
+  ket?: string;
+  nilai: React.ReactNode;
+  warna: string;
+  tersembunyi: boolean;
+  onToggle: () => void;
+  onWarna: (warna: string) => void;
+}) {
+  return (
+    <li className={cn('flex items-center gap-1.5 rounded-lg px-1 py-0.5 hover:bg-muted/60', p.tersembunyi && 'opacity-45')}>
+      <label className="relative flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center" title={'Ganti warna ' + p.label}>
+        {p.simbol}
+        <input
+          type="color"
+          value={/^#[0-9a-f]{6}$/i.test(p.warna) ? p.warna : '#888888'}
+          onChange={(e) => p.onWarna(e.target.value)}
+          aria-label={'Ganti warna ' + p.label}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+        />
+      </label>
+      <button
+        type="button"
+        onClick={p.onToggle}
+        aria-pressed={!p.tersembunyi}
+        title={(p.tersembunyi ? 'Tampilkan ' : 'Sembunyikan ') + p.label}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium text-foreground">{p.label}</span>
+          {p.ket && <span className="block text-[10px] text-muted-foreground">{p.ket}</span>}
+        </span>
+        <span className="shrink-0 text-right tabular-nums text-muted-foreground">{p.nilai}</span>
+        {p.tersembunyi ? <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <Eye className="h-3.5 w-3.5 shrink-0 text-primary" />}
+      </button>
+    </li>
+  );
+}
+
 export default function GisMap() {
   const { user } = useAuth();
   const { pelanggan: pelangganList, wilayah: wilayahList } = usePdamData();
@@ -1212,6 +1272,28 @@ export default function GisMap() {
     setSorotSumber((lama) => (lama === nama ? null : nama));
   }, []);
   const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(new Set());
+  // Tampil/sembunyi dan warna per baris legenda jaringan (warna tersimpan di browser).
+  const [barisSembunyi, setBarisSembunyi] = useState<Set<string>>(new Set());
+  const toggleBaris = (kunci: string) =>
+    setBarisSembunyi((lama) => {
+      const baru = new Set(lama);
+      if (!baru.delete(kunci)) baru.add(kunci);
+      return baru;
+    });
+  const [warnaBaris, setWarnaBaris] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('pdam_warna_legenda_jaringan');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {};
+  });
+  const simpanWarnaBaris = (baru: Record<string, string>) => {
+    setWarnaBaris(baru);
+    try {
+      localStorage.setItem('pdam_warna_legenda_jaringan', JSON.stringify(baru));
+    } catch {}
+  };
+  const [tampilTitikMaster, setTampilTitikMaster] = useState<boolean>(true);
 
   // Kustomisasi warna per layer GeoJSON (tersimpan di browser localStorage)
   const [layerColors, setLayerColors] = useState<Record<string, string>>(() => {
@@ -1661,7 +1743,7 @@ export default function GisMap() {
         const rawDiam = getProp(props, ['diameter_mm', 'diameter', 'diam', 'dia', 'dn', 'ukuran', 'd_mm', 'size', 'dim']) || 100;
         const diam = Number(String(rawDiam).replace(/[^\d.-]/g, '')) || 100;
         const panjangKm = (Number(getProp(props, ['panjang_m', 'panjang'])) || 0) / 1000;
-        const k = rawKat.includes('transmisi') || diam >= 200 ? kelas.transmisi : rawKat.includes('retikulasi') || diam <= 90 ? kelas.retikulasi : kelas.distribusi;
+        const k = kelas[kelasPipa(rawKat, diam)];
         k.ruas += 1;
         k.km += panjangKm;
         km += panjangKm;
@@ -3041,31 +3123,59 @@ export default function GisMap() {
                   <ul className="space-y-1">
                     {warnaPipa === 'bawaan' || mapEngine !== 'maplibre'
                       ? ([
-                          { label: 'Transmisi', ket: 'Ø 200 mm ke atas', warna: '#E11D48', tebal: 4, d: ringkasJaringan.kelas.transmisi },
-                          { label: 'Distribusi', ket: 'Ø di atas 90 sampai di bawah 200 mm', warna: '#2563EB', tebal: 3, d: ringkasJaringan.kelas.distribusi },
-                          { label: 'Retikulasi', ket: 'Ø 90 mm ke bawah', warna: '#0284C7', tebal: 2, d: ringkasJaringan.kelas.retikulasi },
-                        ]).map((k) => (
-                          <li key={k.label} className="flex items-center gap-2">
-                            <span className="w-5 shrink-0 rounded" style={{ backgroundColor: k.warna, height: k.tebal }} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block font-medium text-foreground">{k.label}</span>
-                              <span className="block text-[10px] text-muted-foreground">{k.ket}</span>
-                            </span>
-                            <span className="shrink-0 text-right tabular-nums text-muted-foreground">
-                              {k.d.ruas.toLocaleString('id-ID')} ruas
-                              <br />
-                              {k.d.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
-                            </span>
-                          </li>
-                        ))
-                      : ringkasJaringan.legenda.map((b) => (
-                          <li key={b.label} className="flex items-center gap-2">
-                            <span className="h-[3px] w-5 shrink-0 rounded" style={{ backgroundColor: b.warna }} />
-                            <span className="min-w-0 flex-1 truncate text-foreground" title={b.label}>{b.label}</span>
-                            <span className="shrink-0 tabular-nums text-muted-foreground">{b.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km</span>
-                          </li>
-                        ))}
+                          { kelas: 'transmisi' as const, label: 'Transmisi', ket: 'Ø 200 mm ke atas', warna: '#E11D48', tebal: 4, d: ringkasJaringan.kelas.transmisi },
+                          { kelas: 'distribusi' as const, label: 'Distribusi', ket: 'Ø di atas 90 sampai di bawah 200 mm', warna: '#2563EB', tebal: 3, d: ringkasJaringan.kelas.distribusi },
+                          { kelas: 'retikulasi' as const, label: 'Retikulasi', ket: 'Ø 90 mm ke bawah', warna: '#0284C7', tebal: 2, d: ringkasJaringan.kelas.retikulasi },
+                        ]).map((k) => {
+                          const kunci = kunciBarisPipa('bawaan', k.kelas, '');
+                          const warna = mapEngine === 'maplibre' ? warnaBaris[kunci] ?? k.warna : k.warna;
+                          return (
+                            <BarisLegendaJaringan
+                              key={kunci}
+                              simbol={<span className="w-5 rounded" style={{ backgroundColor: warna, height: k.tebal }} />}
+                              label={k.label}
+                              ket={k.ket}
+                              nilai={
+                                <>
+                                  {k.d.ruas.toLocaleString('id-ID')} ruas
+                                  <br />
+                                  {k.d.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
+                                </>
+                              }
+                              warna={warna}
+                              tersembunyi={barisSembunyi.has(kunci)}
+                              onToggle={() => toggleBaris(kunci)}
+                              onWarna={(w) => simpanWarnaBaris({ ...warnaBaris, [kunci]: w })}
+                            />
+                          );
+                        })
+                      : ringkasJaringan.legenda.map((b) => {
+                          const kunci = kunciBarisPipa(warnaPipa, 'distribusi', b.label === LABEL_TANPA_DATA ? '' : b.label);
+                          const warna = warnaBaris[kunci] ?? b.warna;
+                          return (
+                            <BarisLegendaJaringan
+                              key={kunci}
+                              simbol={<span className="h-[3px] w-5 rounded" style={{ backgroundColor: warna }} />}
+                              label={b.label}
+                              nilai={b.km.toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' km'}
+                              warna={warna}
+                              tersembunyi={barisSembunyi.has(kunci)}
+                              onToggle={() => toggleBaris(kunci)}
+                              onWarna={(w) => simpanWarnaBaris({ ...warnaBaris, [kunci]: w })}
+                            />
+                          );
+                        })}
                   </ul>
+                  {mapEngine === 'maplibre' && (
+                    <p className="text-[10px] text-muted-foreground">
+                      Klik baris untuk menampilkan atau menyembunyikan, klik garis warnanya untuk mengganti warna.
+                      {Object.keys(warnaBaris).length > 0 && (
+                        <button type="button" onClick={() => simpanWarnaBaris({})} className="ml-1 text-primary hover:underline cursor-pointer">
+                          Kembalikan warna awal
+                        </button>
+                      )}
+                    </p>
+                  )}
 
                   <p className="border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
                     Total {ringkasJaringan.ruas.toLocaleString('id-ID')} ruas, {ringkasJaringan.km.toLocaleString('id-ID', { maximumFractionDigits: 1 })} km
@@ -3104,10 +3214,20 @@ export default function GisMap() {
                     </button>
                   </div>
                   <ul className="space-y-1">
-                    {ringkasJaringan.titik.map((t) => (
-                      <li key={t.kategori} className="flex items-center gap-2">
-                        {t.kategori === 'reservoir' ? (
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white shadow-xs" style={{ backgroundColor: t.warna }}>
+                    {ringkasJaringan.titik.map((t) => {
+                      const kunci = kunciBarisTitik(t.kategori);
+                      const warna = mapEngine === 'maplibre' ? warnaBaris[kunci] ?? t.warna : t.warna;
+                      return (
+                      <BarisLegendaJaringan
+                        key={kunci}
+                        label={t.label}
+                        nilai={t.jumlah.toLocaleString('id-ID')}
+                        warna={warna}
+                        tersembunyi={barisSembunyi.has(kunci)}
+                        onToggle={() => toggleBaris(kunci)}
+                        onWarna={(w) => simpanWarnaBaris({ ...warnaBaris, [kunci]: w })}
+                        simbol={t.kategori === 'reservoir' ? (
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white shadow-xs" style={{ backgroundColor: warna }}>
                             <svg viewBox="0 0 32 32" width="13" height="13" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                               <path d="M6 11 16 5.5 26 11" />
                               <rect x="8" y="11" width="16" height="15" />
@@ -3115,17 +3235,50 @@ export default function GisMap() {
                             </svg>
                           </span>
                         ) : (
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-                            <span className="h-3 w-3 rounded-full border border-white shadow-xs" style={{ backgroundColor: t.warna }} />
-                          </span>
+                          <span className="h-3 w-3 rounded-full border border-white shadow-xs" style={{ backgroundColor: warna }} />
                         )}
-                        <span className="min-w-0 flex-1 truncate text-foreground">{t.label}</span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">{t.jumlah.toLocaleString('id-ID')}</span>
+                      />
+                      );
+                    })}
+                    {mapEngine === 'maplibre' && distribusiPeta && distribusiPeta.sumber.length + distribusiPeta.titikSumber.length > 0 && (
+                      <li className={cn('flex items-center gap-1.5 rounded-lg px-1 py-0.5 hover:bg-muted/60', !tampilTitikMaster && 'opacity-45')}>
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                          <i className="h-3 w-3 rounded-[3px] border-[1.5px] border-current" />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTampilTitikMaster((v) => !v)}
+                          aria-pressed={tampilTitikMaster}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium text-foreground">Bak dan sumber (Master Distribusi)</span>
+                            <span className="block text-[10px] text-muted-foreground">Penanda dengan status pembacaan petugas</span>
+                          </span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">
+                            {distribusiPeta.sumber.length + distribusiPeta.titikSumber.length}
+                          </span>
+                          {tampilTitikMaster ? <Eye className="h-3.5 w-3.5 shrink-0 text-primary" /> : <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+                        </button>
                       </li>
-                    ))}
+                    )}
                   </ul>
+                  <div className="border-t border-border/50 pt-1.5">
+                    <p className="mb-1 font-medium text-foreground">Ukuran titik valve menurut diameter</p>
+                    <ul className="space-y-0.5">
+                      {UKURAN_VALVE.map((u) => (
+                        <li key={u.r} className="flex items-center gap-2 text-muted-foreground">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                            <span className="rounded-full border border-white bg-[#D97706] shadow-xs" style={{ width: u.r * 2, height: u.r * 2 }} />
+                          </span>
+                          {u.label}
+                        </li>
+                      ))}
+                      <li className="pl-7 text-[10px] text-muted-foreground">Valve tanpa diameter digambar seukuran 51–80 mm.</li>
+                    </ul>
+                  </div>
                   <p className="border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
-                    Ukuran titik valve mengikuti diameternya. Klik titik reservoir atau BPT untuk menyorot pipa yang bersumber darinya.
+                    Klik baris untuk menampilkan atau menyembunyikan, klik bulatan warnanya untuk mengganti warna. Klik titik reservoir atau BPT di peta untuk menyorot pipa yang bersumber darinya.
                   </p>
                 </>
               )}
@@ -3268,8 +3421,10 @@ export default function GisMap() {
             useCluster={useCluster}
             colorBy={colorBy}
             distribusiWarna={distribusiPeta?.warna}
-            sumber={distribusiPeta?.sumber}
-            titikSumber={distribusiPeta?.titikSumber}
+            sumber={tampilTitikMaster ? distribusiPeta?.sumber : undefined}
+            titikSumber={tampilTitikMaster ? distribusiPeta?.titikSumber : undefined}
+            barisSembunyi={barisSembunyi}
+            warnaBaris={warnaBaris}
             warnaPipa={warnaPipa}
             sorotSumber={sorotSumber}
             onSorotSumber={handleSorotSumber}

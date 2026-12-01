@@ -81,3 +81,22 @@ export function bahanPipa(kandidat: unknown[]): string {
   }
   return '';
 }
+
+export type KelasPipa = 'transmisi' | 'distribusi' | 'retikulasi';
+
+/** Kelas pipa dari kolom kategori atau diameternya (mm). */
+export function kelasPipa(kategori: unknown, diameterMm: number): KelasPipa {
+  const k = String(kategori ?? '').toLowerCase();
+  if (k.includes('transmisi') || diameterMm >= 200) return 'transmisi';
+  if (k.includes('retikulasi') || diameterMm <= 90) return 'retikulasi';
+  return 'distribusi';
+}
+
+/** Kunci satu baris legenda pipa; dipakai untuk sembunyikan dan ganti warna per baris. */
+export function kunciBarisPipa(mode: ModeWarnaPipa, kelas: KelasPipa, nilai: unknown): string {
+  return `pipa:${mode}:${mode === 'bawaan' ? kelas : kunciNama(nilai)}`;
+}
+
+export function kunciBarisTitik(kategori: string): string {
+  return `titik:${kategori}`;
+}

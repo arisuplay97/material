@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bahanPipa, LABEL_TANPA_DATA, WARNA_TANPA_DATA, kunciNama, kunciSumber, legendaPipa, petaWarna, sumberCocok } from '../src/lib/jaringan.ts';
+import { bahanPipa, kelasPipa, kunciBarisPipa, kunciBarisTitik, LABEL_TANPA_DATA, WARNA_TANPA_DATA, kunciNama, kunciSumber, legendaPipa, petaWarna, sumberCocok } from '../src/lib/jaringan.ts';
 
 test('kunciNama: mengabaikan huruf besar, spasi, dan tanda baca', () => {
   assert.equal(kunciNama('TN II & AB'), 'tniiab');
@@ -54,4 +54,15 @@ test('bahanPipa: melewati kelas jaringan dan "-", menyatukan huruf besar-kecil',
   assert.equal(bahanPipa(['Ductile']), bahanPipa(['DUCTILE']));
   assert.equal(bahanPipa(['-', 'Distribusi']), '');
   assert.equal(bahanPipa([]), '');
+});
+
+test('kelasPipa dan kunci baris legenda', () => {
+  assert.equal(kelasPipa('', 200), 'transmisi');
+  assert.equal(kelasPipa('', 110), 'distribusi');
+  assert.equal(kelasPipa('', 90), 'retikulasi');
+  assert.equal(kelasPipa('Pipa Transmisi', 50), 'transmisi');
+  assert.equal(kunciBarisPipa('bawaan', 'transmisi', 'Aik Bone'), 'pipa:bawaan:transmisi');
+  assert.equal(kunciBarisPipa('spam', 'transmisi', 'TN II & AB'), 'pipa:spam:tniiab');
+  assert.equal(kunciBarisPipa('spam', 'distribusi', ''), 'pipa:spam:');
+  assert.equal(kunciBarisTitik('reservoir'), 'titik:reservoir');
 });

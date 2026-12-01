@@ -8,7 +8,17 @@ import { displayName, displayAddress } from '@/lib/privacy';
 import { futuristicLightMapStyle } from '@/lib/futuristicLightMapStyle';
 import { lombokTengahStyle } from '@/lib/lombokTengahStyle';
 import { WARNA_LUAR_ZONA } from '@/lib/distribusi';
-import { type ModeWarnaPipa, WARNA_TANPA_DATA, bahanPipa, kunciNama, petaWarna, sumberCocok } from '@/lib/jaringan';
+import {
+  type ModeWarnaPipa,
+  WARNA_TANPA_DATA,
+  bahanPipa,
+  kelasPipa,
+  kunciBarisPipa,
+  kunciBarisTitik,
+  kunciNama,
+  petaWarna,
+  sumberCocok,
+} from '@/lib/jaringan';
 
 // Gunakan worker mandiri di /maplibre-gl-worker.js (folder public) agar:
 // 1. Saat mode dev, Vite tidak menyuntikkan /@vite/client (yang memakai `document` dan membuat worker mati).
@@ -64,6 +74,10 @@ export interface MapLibrePrimaryMapProps {
   sorotSumber?: string | null;
   /** Dipanggil saat titik reservoir atau BPT diklik. */
   onSorotSumber?: (nama: string) => void;
+  /** Baris legenda jaringan yang disembunyikan (kunci dari kunciBarisPipa / kunciBarisTitik). */
+  barisSembunyi?: Set<string>;
+  /** Warna pilihan pengguna per baris legenda jaringan. */
+  warnaBaris?: Record<string, string>;
   isTilted: boolean;
   showCustomerPoints: boolean;
   showBoundaries: boolean;
@@ -399,6 +413,8 @@ export default function MapLibrePrimaryMap({
   warnaPipa = 'bawaan',
   sorotSumber = null,
   onSorotSumber,
+  barisSembunyi,
+  warnaBaris,
   isTilted,
   showCustomerPoints,
   showBoundaries,
@@ -741,6 +757,9 @@ export default function MapLibrePrimaryMap({
           }
 
           if (warnaNilai) color = warnaNilai.get(kunciNama(nilaiPipa(props))) ?? WARNA_TANPA_DATA;
+          const baris = kunciBarisPipa(warnaPipa, kelasPipa(rawKat, diam), warnaNilai ? nilaiPipa(props) : '');
+          if (barisSembunyi?.has(baris)) continue;
+          if (warnaBaris?.[baris]) color = warnaBaris[baris];
           const disorot = sorotSumber !== null && sumberCocok(sorotSumber, getProp(props, ['sumber_air', 'sumber']));
 
           pipeFeatures.push({
@@ -758,9 +777,11 @@ export default function MapLibrePrimaryMap({
         } else if (geomType === 'Point') {
           const diam = parseAccessoryDiameter(props);
           const meta = getAccessoryMeta(props);
-          const markerColor = customColor || meta.color;
+          const barisTitik = kunciBarisTitik(meta.category);
+          if (barisSembunyi?.has(barisTitik)) continue;
+          const markerColor = warnaBaris?.[barisTitik] || customColor || meta.color;
           const reservoir = meta.category === 'reservoir';
-          const { outerR, innerR } = reservoir ? { outerR: 11, innerR: 0 } : getValveRadii(diam);
+          const { outerR, innerR } = reservoir ? { outerR: 15, innerR: 0 } : getValveRadii(diam);
 
           valveFeatures.push({
             type: 'Feature',
@@ -786,7 +807,7 @@ export default function MapLibrePrimaryMap({
       qgisPipesGeoJson: { type: 'FeatureCollection' as const, features: pipeFeatures },
       qgisValvesGeoJson: { type: 'FeatureCollection' as const, features: valveFeatures },
     };
-  }, [qgisData, layerColors, getFeatureLayerKey, warnaPipa, sorotSumber]);
+  }, [qgisData, layerColors, getFeatureLayerKey, warnaPipa, sorotSumber, barisSembunyi, warnaBaris]);
 
   // Refs untuk akses data terkini saat event style.load terjadi
   const latestDataRef = useRef({
@@ -1138,6 +1159,7 @@ export default function MapLibrePrimaryMap({
           layout: {
             visibility: state.qgisLayerActive ? 'visible' : 'none',
             'icon-image': IKON_RESERVOIR,
+            'icon-size': 1.4,
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,
           },
