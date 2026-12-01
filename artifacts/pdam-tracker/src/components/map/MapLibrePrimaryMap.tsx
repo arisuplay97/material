@@ -744,19 +744,19 @@ export default function MapLibrePrimaryMap({
           const diam = Number(String(rawDiam).replace(/[^\d.-]/g, '')) || 100;
 
           let color = customColor || '#2563EB';
-          let weight = 3.5;
+          let weight = 2;
 
           if (!customColor) {
             if (kategori.includes('transmisi') || diam >= 200) {
               color = '#E11D48';
-              weight = 4.5;
+              weight = 3;
             } else if (kategori.includes('retikulasi') || diam <= 90) {
               color = '#0284C7';
-              weight = 2.5;
+              weight = 1.3;
             }
           } else {
-            if (kategori.includes('transmisi') || diam >= 200) weight = 4.5;
-            else if (kategori.includes('retikulasi') || diam <= 90) weight = 2.5;
+            if (kategori.includes('transmisi') || diam >= 200) weight = 3;
+            else if (kategori.includes('retikulasi') || diam <= 90) weight = 1.3;
           }
 
           if (warnaNilai) color = warnaNilai.get(kunciNama(nilaiPipa(props))) ?? WARNA_TANPA_DATA;
@@ -773,7 +773,7 @@ export default function MapLibrePrimaryMap({
               _idx: idx,
               _layerKey: layerKey,
               _color: color,
-              _weight: disorot ? weight + 2 : weight,
+              _weight: disorot ? weight + 1.5 : weight,
               _op: sorotSumber === null ? 0.92 : disorot ? 1 : 0.12,
             },
           });
@@ -1107,7 +1107,13 @@ export default function MapLibrePrimaryMap({
           },
           paint: {
             'line-color': ['coalesce', ['get', '_color'], '#2563EB'],
-            'line-width': ['coalesce', ['get', '_weight'], 3.5],
+            // Menipis saat peta dijauhkan supaya ruas yang rapat tidak menjadi gumpalan.
+            'line-width': [
+              'interpolate', ['linear'], ['zoom'],
+              10, ['*', ['coalesce', ['get', '_weight'], 2], 0.45],
+              14, ['*', ['coalesce', ['get', '_weight'], 2], 0.75],
+              17, ['coalesce', ['get', '_weight'], 2],
+            ],
             'line-opacity': ['coalesce', ['get', '_op'], 0.92],
           },
         });
