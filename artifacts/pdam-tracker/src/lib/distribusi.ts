@@ -63,6 +63,8 @@ export interface Valve {
   nama: string;
   putaranPenuh: number;
   ambangWaspada: number;
+  /** Kode valve yang sama di peta jaringan; null bila belum dikaitkan. */
+  kodePeta: string | null;
   isDemo: boolean;
 }
 
@@ -503,9 +505,10 @@ export function rekomendasi(
 }
 
 /** Diagnosis dari input terakhir yang tersimpan, dipakai layer peta. */
-export function diagnosaTersimpan(state: DistribusiState, bak: Bak | undefined = state.bak[0]): Diagnosis {
+export function diagnosaTersimpan(state: DistribusiState, bak: Bak | undefined = state.bak[0], andai?: Map<number, number>): Diagnosis {
   const terakhir = state.pembacaanTerakhir.find((p) => p.bakId === bak?.id);
   const putaran = new Map<number, number | null>(state.valveTerakhir.map((v) => [v.valveId, v.putaran]));
+  for (const [id, p] of andai ?? []) putaran.set(id, p);
   return diagnosa(bak, terakhir ? terakhir.tinggi : null, state.valves, putaran, state.zona, pasokanBak(state, bak?.id));
 }
 
@@ -618,11 +621,36 @@ export function ringkasSemuaBak(state: DistribusiState): RingkasBak[] {
   });
 }
 
-/** Diagnosis semua bak digabung per kode wilayah, dipakai layer peta. */
-export function wilayahSemuaBak(state: DistribusiState): Map<string, Tingkat> {
+/**
+ * Diagnosis semua bak digabung per kode wilayah, dipakai layer peta.
+ * `andai` berisi putaran pengandaian per valve, untuk simulasi sebelum disimpan.
+ */
+export function wilayahSemuaBak(state: DistribusiState, andai?: Map<number, number>): Map<string, Tingkat> {
   const semua = new Map<string, Tingkat>();
-  for (const bak of state.bak) for (const [k, t] of diagnosaTersimpan(state, bak).perWilayah) semua.set(k, t);
+  for (const bak of state.bak) for (const [k, t] of diagnosaTersimpan(state, bak, andai).perWilayah) semua.set(k, t);
   return semua;
+}
+
+/** Valve Master yang dikaitkan ke kode valve di peta; huruf besar-kecil dan spasi tepi diabaikan. */
+export function valveDariKodePeta(valves: Valve[], kode: string | null | undefined): Valve | null {
+  const k = String(kode ?? '').trim().toLowerCase();
+  return k ? (valves.find((v) => (v.kodePeta ?? '').trim().toLowerCase() === k) ?? null) : null;
+}
+
+export interface SimulasiValve {
+  /** Kondisi zona valve ini menurut catatan terakhir, dan bila putarannya diandaikan. */
+  sebelum: HasilValve;
+  sesudah: HasilValve;
+  berubah: boolean;
+}
+
+/** Dampak pengandaian putaran satu valve ke zonanya, memakai aturan diagnosis yang sama (bukan hitungan hidrolika). */
+export function simulasiValve(state: DistribusiState, valve: Valve, putaran: number): SimulasiValve | null {
+  const bak = state.bak.find((b) => b.id === valve.bakId);
+  const sebelum = diagnosaTersimpan(state, bak).valves.find((v) => v.valve.id === valve.id);
+  const sesudah = diagnosaTersimpan(state, bak, new Map([[valve.id, putaran]])).valves.find((v) => v.valve.id === valve.id);
+  if (!sebelum || !sesudah) return null;
+  return { sebelum, sesudah, berubah: sebelum.putaran !== putaran };
 }
 
 const KUNCI_BAK = 'pdam_dist_bak_terpilih';

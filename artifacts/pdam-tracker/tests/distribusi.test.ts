@@ -10,6 +10,9 @@ import {
   pasokanBak,
   perkiraanBatas,
   produksiSumber,
+  simulasiValve,
+  valveDariKodePeta,
+  wilayahSemuaBak,
   jadwalUkurSumber,
   umurCatatanSumber,
   statusBak,
@@ -26,7 +29,7 @@ import {
 const JAM = 3600000;
 const bak: Bak = { id: 1, nama: 'Bak A', spam: 'SPAM A', tinggi: 6, luasDasar: 100, batasBawah: 2, batasAtas: 5, satuanTekanan: 'bar', targetTahan: 6, lat: null, lng: null, isDemo: false };
 const sumber: Sumber = { id: 1, nama: 'Sumber A', jenis: 'mata_air', kapasitas: 20, ambangWaspada: 70, lat: null, lng: null, bakIds: [1], isDemo: false };
-const valve = (id: number, bakId = 1): Valve => ({ id, bakId, nama: 'Valve ' + id, putaranPenuh: 20, ambangWaspada: 50, isDemo: false });
+const valve = (id: number, bakId = 1): Valve => ({ id, bakId, nama: 'Valve ' + id, putaranPenuh: 20, ambangWaspada: 50, kodePeta: null, isDemo: false });
 const zona: Zona[] = [
   { kodeWilayah: 'W1', valveId: 1, isDemo: false },
   { kodeWilayah: 'W2', valveId: 2, isDemo: false },
@@ -251,4 +254,41 @@ test('jadwalUkurSumber: batas terlambat mengikuti selang catatan sumber itu send
   assert.equal(umurCatatanSumber(w, sepuluh, 15 * HARI + 1).terlambat, true);
   assert.equal(umurCatatanSumber(w, sepuluh, 6 * HARI).teks, '6 hari lalu');
   assert.equal(umurCatatanSumber(w, sepuluh, 1000).teks, 'baru saja');
+});
+
+test('simulasi valve dari peta: kaitan kode dan dampak pengandaian putaran ke zona', () => {
+  const v1 = { ...valve(1), kodePeta: 'TRD-TN2A-VLV-0012' };
+  const v2 = valve(2);
+  const catat = (id: number, valveId: number, putaran: number) => ({
+    id, valveId, waktu: new Date(0).toISOString(), putaran, catatan: null, petugas: 'uji', isDemo: false, bisaEdit: false, edit: null,
+  });
+  const state: DistribusiState = {
+    sumber: [], sumberArsip: [], sumberInputs: [], sumberTerakhir: [],
+    bak: [bak],
+    valves: [v1, v2],
+    valvesArsip: [],
+    zona,
+    pembacaan: [], valveInputs: [],
+    pembacaanTerakhir: [baca(1, 0, 3)],
+    valveTerakhir: [catat(1, 1, 20), catat(2, 2, 20)],
+  };
+  assert.equal(valveDariKodePeta(state.valves, ' trd-tn2a-vlv-0012 ')?.id, 1);
+  assert.equal(valveDariKodePeta(state.valves, 'TRD-TN2A-VLV-0013'), null);
+  assert.equal(valveDariKodePeta(state.valves, ''), null);
+  assert.equal(valveDariKodePeta(state.valves, null), null);
+
+  const tutup = simulasiValve(state, v1, 0)!;
+  assert.equal(tutup.sebelum.tingkat, 'normal');
+  assert.equal(tutup.sesudah.tingkat, 'terganggu');
+  assert.deepEqual(tutup.sesudah.zona, ['W1']);
+  assert.equal(tutup.berubah, true);
+  assert.equal(simulasiValve(state, v1, 8)!.sesudah.tingkat, 'waspada');
+  assert.equal(simulasiValve(state, v1, 20)!.berubah, false);
+
+  // Pengandaian hanya mengubah zona valve itu, dan tidak mengubah catatan yang tersimpan.
+  const andai = wilayahSemuaBak(state, new Map([[1, 0]]));
+  assert.equal(andai.get('W1'), 'terganggu');
+  assert.equal(andai.get('W2'), 'normal');
+  assert.equal(wilayahSemuaBak(state).get('W1'), 'normal');
+  assert.equal(state.valveTerakhir[0].putaran, 20);
 });

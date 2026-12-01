@@ -597,6 +597,22 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ reservoir: Array.from(nama).sort((a, b) => a.localeCompare(b, 'id')) });
     }
 
+    // Daftar ringkas kode valve untuk pilihan di Master Distribusi.
+    if (String(req.query?.hanya ?? '') === 'valve') {
+      const valve = new Map<string, { kode: string; nama: string; putaranPenuh: number | null }>();
+      for (const f of allFeatures) {
+        const p = f?.properties ?? {};
+        if (f?.geometry?.type !== 'Point') continue;
+        const jenis = String(p.kategori ?? '').toLowerCase();
+        if (jenis && jenis !== 'valve') continue;
+        const kode = String(p.kode_aksesoris ?? '').trim();
+        if (!kode || valve.has(kode.toLowerCase())) continue;
+        const penuh = Number(String(p.putaran_penuh ?? '').replace(',', '.'));
+        valve.set(kode.toLowerCase(), { kode, nama: String(p.nama_aksesoris ?? '').trim(), putaranPenuh: Number.isFinite(penuh) && penuh > 0 ? penuh : null });
+      }
+      return res.status(200).json({ valve: Array.from(valve.values()).sort((a, b) => a.kode.localeCompare(b.kode, 'id')) });
+    }
+
     return res.status(200).json({
       type: 'FeatureCollection',
       name: 'Jaringan_Pipa_dan_Aksesoris_PostGIS',

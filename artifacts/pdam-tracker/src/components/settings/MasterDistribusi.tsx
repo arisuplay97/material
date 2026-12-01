@@ -32,6 +32,7 @@ interface ValveForm {
   nama: string;
   putaranPenuh: string;
   ambangWaspada: string;
+  kodePeta: string;
   isDemo: boolean;
 }
 
@@ -75,6 +76,20 @@ export function MasterDistribusi() {
     () => (bak.reservoirPeta && !reservoirPeta.includes(bak.reservoirPeta) ? [bak.reservoirPeta, ...reservoirPeta] : reservoirPeta),
     [bak.reservoirPeta, reservoirPeta],
   );
+  /** Kode valve dari peta jaringan; kosong bila berkas valve belum diunggah. */
+  const [valvePeta, setValvePeta] = useState<{ kode: string; nama: string; putaranPenuh: number | null }[]>([]);
+  useEffect(() => {
+    let batal = false;
+    fetch('/api/gis/pipa?hanya=valve')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!batal && Array.isArray(j?.valve)) setValvePeta(j.valve);
+      })
+      .catch(() => {});
+    return () => {
+      batal = true;
+    };
+  }, []);
   const [cari, setCari] = useState('');
   const [hanyaTerpasok, setHanyaTerpasok] = useState(false);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -109,7 +124,7 @@ export function MasterDistribusi() {
   useEffect(() => {
     if (!data) return;
     setSumber(data.sumber.map((s) => ({ id: s.id, nama: s.nama, jenis: s.jenis, kapasitas: teks(s.kapasitas), ambangWaspada: String(s.ambangWaspada), lat: teks(s.lat), lng: teks(s.lng), bakIds: s.bakIds, isDemo: s.isDemo })));
-    setValves(data.valves.map((v) => ({ id: v.id, nama: v.nama, putaranPenuh: teks(v.putaranPenuh), ambangWaspada: String(v.ambangWaspada), isDemo: v.isDemo, bakId: v.bakId })));
+    setValves(data.valves.map((v) => ({ id: v.id, nama: v.nama, putaranPenuh: teks(v.putaranPenuh), ambangWaspada: String(v.ambangWaspada), kodePeta: v.kodePeta ?? '', isDemo: v.isDemo, bakId: v.bakId })));
     setZona(Object.fromEntries(data.zona.map((z) => [z.kodeWilayah, String(z.valveId)])));
   }, [data]);
 
@@ -192,7 +207,7 @@ export function MasterDistribusi() {
           lng: koordinatTerisi ? desimal(bak.lng) : null,
           targetTahan: desimal(bak.targetTahan),
         },
-        valves: valves.map((v) => ({ id: v.id, bakId: v.bakId, nama: v.nama, putaranPenuh: desimal(v.putaranPenuh), ambangWaspada: desimal(v.ambangWaspada) })),
+        valves: valves.map((v) => ({ id: v.id, bakId: v.bakId, nama: v.nama, putaranPenuh: desimal(v.putaranPenuh), ambangWaspada: desimal(v.ambangWaspada), kodePeta: v.kodePeta.trim() })),
         zona: Object.entries(zona).filter(([, id]) => id).map(([kodeWilayah, id]) => ({ kodeWilayah, valveId: Number(id) })),
       });
       toast.success('Master distribusi tersimpan.');
@@ -404,7 +419,10 @@ export function MasterDistribusi() {
       <section className={PANEL}>
         <div className="px-5 py-3.5 flex items-center justify-between gap-3">
           <h2 className="text-[14px] font-semibold">Valve {bakAsli ? bakAsli.nama : ''}</h2>
-          <Button type="button" variant="outline" size="sm" disabled={!bakAsli} onClick={() => bakAsli && setValves((s) => [...s, { id: null, bakId: bakAsli.id, nama: '', putaranPenuh: '', ambangWaspada: '50', isDemo: false }])}>
+          <datalist id="daftar-valve-peta">
+            {valvePeta.map((x) => <option key={x.kode} value={x.kode}>{x.nama}</option>)}
+          </datalist>
+          <Button type="button" variant="outline" size="sm" disabled={!bakAsli} onClick={() => bakAsli && setValves((s) => [...s, { id: null, bakId: bakAsli.id, nama: '', putaranPenuh: '', ambangWaspada: '50', kodePeta: '', isDemo: false }])}>
             <Plus className="w-3.5 h-3.5" />
             <span>Tambah valve</span>
           </Button>
@@ -416,6 +434,7 @@ export function MasterDistribusi() {
                 <th className={TH}>Nama valve</th>
                 <th className={TH}>Putaran penuh</th>
                 <th className={TH}>Waspada di bawah (%)</th>
+                <th className={TH}>Kode valve di peta</th>
                 <th className={cn(TH, 'text-right')}>Wilayah</th>
                 <th className={TH} />
               </tr>
@@ -431,6 +450,28 @@ export function MasterDistribusi() {
                   </td>
                   <td className={cn(TD, 'w-40')}><Input aria-label="Putaran penuh" inputMode="decimal" value={v.putaranPenuh} onChange={(e) => ubahValve(i, { putaranPenuh: e.target.value })} className="tabular-nums" /></td>
                   <td className={cn(TD, 'w-44')}><Input aria-label="Ambang waspada" inputMode="numeric" value={v.ambangWaspada} onChange={(e) => ubahValve(i, { ambangWaspada: e.target.value })} className="tabular-nums" /></td>
+                  <td className={cn(TD, 'min-w-[200px]')}>
+                    <Input
+                      aria-label="Kode valve di peta"
+                      list="daftar-valve-peta"
+                      placeholder={valvePeta.length > 0 ? 'Ketik atau pilih kode' : 'Belum ada valve di peta'}
+                      value={v.kodePeta}
+                      onChange={(e) => ubahValve(i, { kodePeta: e.target.value })}
+                      maxLength={60}
+                      autoComplete="off"
+                      className="font-mono text-[12.5px]"
+                    />
+                    {(() => {
+                      const k = v.kodePeta.trim().toLowerCase();
+                      if (!k) return null;
+                      const ganda = valves.some((x, j) => j !== i && x.kodePeta.trim().toLowerCase() === k);
+                      const diPeta = valvePeta.find((x) => x.kode.toLowerCase() === k);
+                      if (ganda) return <p className="mt-1 text-[12px] text-[#b91c1c] dark:text-red-400">Kode ini sudah dipakai valve lain.</p>;
+                      if (valvePeta.length > 0 && !diPeta) return <p className="mt-1 text-[12px] text-[#b45309] dark:text-amber-400">Kode ini tidak ada di peta.</p>;
+                      if (diPeta?.putaranPenuh) return <p className={cn('mt-1 text-[12px]', MUTED)}>Di berkas: {angka(diPeta.putaranPenuh, 1)} putaran penuh</p>;
+                      return null;
+                    })()}
+                  </td>
                   <td className={cn(TD, 'text-right tabular-nums align-middle')}>{v.id === null ? '-' : Object.values(zona).filter((id) => id === String(v.id)).length}</td>
                   <td className={cn(TD, 'w-12 text-right')}>
                     <Button type="button" variant="ghost" size="icon" aria-label={'Hapus ' + (v.nama || 'valve')} onClick={() => hapusValve(i)}>
@@ -440,7 +481,7 @@ export function MasterDistribusi() {
                 </tr>
               ))}
               {valves.length === 0 && (
-                <tr className={ROW}><td colSpan={5} className={cn(TD, 'py-8 text-center', MUTED)}>Belum ada valve.</td></tr>
+                <tr className={ROW}><td colSpan={6} className={cn(TD, 'py-8 text-center', MUTED)}>Belum ada valve.</td></tr>
               )}
             </tbody>
           </table>

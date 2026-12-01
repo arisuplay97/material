@@ -17,6 +17,7 @@ import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/li
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
 import MapLibrePrimaryMap, { MapPerformanceMetrics } from '@/components/map/MapLibrePrimaryMap';
 import { toast } from 'sonner';
+import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
 import {
   type ModeWarnaPipa,
   LABEL_TANPA_DATA,
@@ -28,7 +29,7 @@ import {
   legendaPipa,
   sumberCocok,
 } from '@/lib/jaringan';
-import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
+import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
   Search,
   Layers,
@@ -1125,7 +1126,7 @@ function BarisLegendaJaringan(p: {
 }
 
 export default function GisMap() {
-  const { user } = useAuth();
+  const { user, can, bolehIsiBak } = useAuth();
   const { pelanggan: pelangganList, wilayah: wilayahList } = usePdamData();
   const { filters, update, reset } = useFilters();
 
@@ -1177,10 +1178,13 @@ export default function GisMap() {
   );
 
   // Status distribusi dari input bak dan valve terakhir (aturan per zona).
-  const { data: distribusi } = useDistribusi(1);
+  const { data: distribusi, muat: muatDistribusi } = useDistribusi(1);
+  // Valve jaringan yang diklik, dan putaran pengandaiannya selama belum disimpan.
+  const [valveDipilih, setValveDipilih] = useState<ValvePetaDipilih | null>(null);
+  const [andaiValve, setAndaiValve] = useState<Map<number, number> | null>(null);
   const distribusiPeta = useMemo(() => {
     if (!distribusi || distribusi.bak.length === 0) return null;
-    const perWilayah = wilayahSemuaBak(distribusi);
+    const perWilayah = wilayahSemuaBak(distribusi, andaiValve ?? undefined);
     const warna = new Map<string, string>();
     for (const [kode, t] of perWilayah) warna.set(kode, TINGKAT_WARNA[t]);
     const jumlah: Record<Tingkat | 'luar', number> = { normal: 0, waspada: 0, terganggu: 0, luar: 0 };
@@ -1232,7 +1236,14 @@ export default function GisMap() {
         };
       });
     return { warna, jumlah, sumber, titikSumber };
-  }, [distribusi, pelangganList]);
+  }, [distribusi, pelangganList, andaiValve]);
+  const jumlahPerWilayah = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of pelangganList) m.set(c.kode_wilayah, (m.get(c.kode_wilayah) || 0) + 1);
+    return m;
+  }, [pelangganList]);
+  const namaWilayah = useMemo(() => new Map<string, string>(wilayahList.map((w: WilayahAcuan) => [w.kode, w.nama])), [wilayahList]);
+  const valveMaster = valveDipilih && distribusi ? valveDariKodePeta(distribusi.valves, valveDipilih.kode) : null;
 
   // Visibilitas layer Batas Wilayah Kecamatan & Centroid Dekade (default nonaktif agar peta bersih)
   const [showBoundaries, setShowBoundaries] = useState<boolean>(false);
@@ -3425,6 +3436,21 @@ export default function GisMap() {
         </div>
       )}
 
+      {mapEngine === 'maplibre' && valveDipilih && distribusi && (
+        <PanelValvePeta
+          dipilih={valveDipilih}
+          valve={valveMaster}
+          state={distribusi}
+          jumlahPerWilayah={jumlahPerWilayah}
+          namaWilayah={namaWilayah}
+          bolehIsi={can('distribusi') && can('in_valve') && valveMaster !== null && bolehIsiBak(valveMaster.bakId)}
+          bolehMaster={can('master')}
+          onAndai={setAndaiValve}
+          onTutup={() => setValveDipilih(null)}
+          onTersimpan={muatDistribusi}
+        />
+      )}
+
       {/* ── Viewport Peta Utama: MapLibre GL (Default) atau Leaflet (Fallback Flag) ── */}
       {mapEngine === 'maplibre' ? (
         <div className="w-full h-full overflow-hidden">
@@ -3439,7 +3465,7 @@ export default function GisMap() {
             userRole={user?.role}
             basemapKey={basemapKey}
             useCluster={useCluster}
-            colorBy={colorBy}
+            colorBy={andaiValve ? 'distribusi' : colorBy}
             distribusiWarna={distribusiPeta?.warna}
             sumber={tampilTitikMaster ? bakDiPeta.sumber : undefined}
             statusReservoir={bakDiPeta.reservoir}
@@ -3449,6 +3475,7 @@ export default function GisMap() {
             warnaPipa={warnaPipa}
             sorotSumber={sorotSumber}
             onSorotSumber={handleSorotSumber}
+            onKlikValve={setValveDipilih}
             isTilted={isTilted}
             showCustomerPoints={showCustomerPoints}
             showBoundaries={showBoundaries}

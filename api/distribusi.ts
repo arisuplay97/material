@@ -123,6 +123,8 @@ async function ensureTables(sql: Sql) {
   await sql.query(`ALTER TABLE dist_bak ADD COLUMN IF NOT EXISTS spam VARCHAR(120)`);
   // Nama titik reservoir di peta jaringan yang mewakili bak ini. Nama, bukan id, karena unggah ulang GeoJSON mengganti id.
   await sql.query(`ALTER TABLE dist_bak ADD COLUMN IF NOT EXISTS reservoir_peta VARCHAR(160)`);
+  // Kode valve di peta jaringan yang sama dengan valve ini; kosong bila belum dikaitkan.
+  await sql.query(`ALTER TABLE dist_valve ADD COLUMN IF NOT EXISTS kode_peta VARCHAR(60)`);
   await seedDemo(sql);
   if (sumberBaru) await seedSumberDemo(sql);
   if (spamBaru) await sql.query("UPDATE dist_bak SET spam = 'SPAM Gerunung' WHERE is_demo AND spam IS NULL");
@@ -359,6 +361,7 @@ function mapValve(v: any) {
     bakId: v.bak_id,
     nama: v.nama,
     putaranPenuh: Number(v.putaran_penuh),
+    kodePeta: v.kode_peta ?? null,
     ambangWaspada: v.ambang_waspada_pct,
     isDemo: v.is_demo,
   };
@@ -676,7 +679,8 @@ async function saveMaster(sql: Sql, body: any, res: any) {
     const bakPertama = bakSemua[0];
     const keep: number[] = [];
     const baru: number[] = [];
-    const bersih: { id: number | null; nama: string; penuh: number; ambang: number; bakId: number | null }[] = [];
+    const bersih: { id: number | null; nama: string; penuh: number; ambang: number; bakId: number | null; gantiKode: boolean; kode: string | null }[] = [];
+    const kodeTerpakai = new Map<string, string>();
     for (const v of body.valves.slice(0, 40)) {
       const nama = String(v.nama ?? '').trim().slice(0, 120);
       const penuh = num(v.putaranPenuh);
@@ -684,7 +688,13 @@ async function saveMaster(sql: Sql, body: any, res: any) {
       if (!nama) return bad(res, 'Nama valve wajib diisi.');
       if (!(penuh > 0 && penuh <= 500)) return bad(res, `Putaran penuh ${nama} harus lebih dari 0.`);
       if (!(ambang >= 1 && ambang <= 100)) return bad(res, `Ambang waspada ${nama} harus antara 1 dan 100 persen.`);
-      bersih.push({ id: num(v.id) > 0 ? num(v.id) : null, nama, penuh, ambang, bakId: bakSah.has(num(v.bakId)) ? num(v.bakId) : null });
+      const kode = String(v.kodePeta ?? '').trim().slice(0, 60) || null;
+      if (kode) {
+        const kunci = kode.toLowerCase();
+        if (kodeTerpakai.has(kunci)) return bad(res, `Kode valve peta ${kode} dipakai dua kali: ${kodeTerpakai.get(kunci)} dan ${nama}.`);
+        kodeTerpakai.set(kunci, nama);
+      }
+      bersih.push({ id: num(v.id) > 0 ? num(v.id) : null, nama, penuh, ambang, bakId: bakSah.has(num(v.bakId)) ? num(v.bakId) : null, gantiKode: v.kodePeta !== undefined, kode });
     }
     if (bersih.some((v) => v.id === null && v.bakId === null) && bakPertama === undefined) return bad(res, 'Buat bak dulu sebelum menambah valve.');
     for (const v of bersih) {
@@ -697,16 +707,17 @@ async function saveMaster(sql: Sql, body: any, res: any) {
             isi,
           ),
           sql.query(
-            'UPDATE dist_valve SET nama = $2, putaran_penuh = $3, ambang_waspada_pct = $4, bak_id = COALESCE($5, bak_id) WHERE id = $1',
-            isi,
+            `UPDATE dist_valve SET nama = $2, putaran_penuh = $3, ambang_waspada_pct = $4, bak_id = COALESCE($5, bak_id),
+               kode_peta = CASE WHEN $6::boolean THEN $7 ELSE kode_peta END WHERE id = $1`,
+            [...isi, v.gantiKode, v.kode],
           ),
         );
         keep.push(v.id);
       } else {
         const id = await idBaru(sql, 'dist_valve');
         tulis.push(sql.query(
-          'INSERT INTO dist_valve (id, bak_id, nama, putaran_penuh, ambang_waspada_pct) VALUES ($1, $2, $3, $4, $5)',
-          [id, v.bakId ?? bakPertama, v.nama, v.penuh, v.ambang],
+          'INSERT INTO dist_valve (id, bak_id, nama, putaran_penuh, ambang_waspada_pct, kode_peta) VALUES ($1, $2, $3, $4, $5, $6)',
+          [id, v.bakId ?? bakPertama, v.nama, v.penuh, v.ambang, v.kode],
         ));
         keep.push(id);
         baru.push(id);

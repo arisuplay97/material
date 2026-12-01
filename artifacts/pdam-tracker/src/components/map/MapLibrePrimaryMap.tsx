@@ -74,6 +74,8 @@ export interface MapLibrePrimaryMapProps {
   sorotSumber?: string | null;
   /** Dipanggil saat titik reservoir atau BPT diklik. */
   onSorotSumber?: (nama: string) => void;
+  /** Dipanggil saat titik valve jaringan diklik, dengan kode dan namanya dari berkas. */
+  onKlikValve?: (valve: { kode: string; nama: string }) => void;
   /** Baris legenda jaringan yang disembunyikan (kunci dari kunciBarisPipa / kunciBarisTitik). */
   barisSembunyi?: Set<string>;
   /** Warna pilihan pengguna per baris legenda jaringan. */
@@ -415,6 +417,7 @@ export default function MapLibrePrimaryMap({
   warnaPipa = 'bawaan',
   sorotSumber = null,
   onSorotSumber,
+  onKlikValve,
   barisSembunyi,
   warnaBaris,
   statusReservoir,
@@ -707,6 +710,8 @@ export default function MapLibrePrimaryMap({
   // ── 4. Bangun GeoJSON Jaringan Pipa & Aksesoris (QGIS) ──
   const onSorotSumberRef = useRef(onSorotSumber);
   onSorotSumberRef.current = onSorotSumber;
+  const onKlikValveRef = useRef(onKlikValve);
+  onKlikValveRef.current = onKlikValve;
 
   const { qgisPipesGeoJson, qgisValvesGeoJson } = useMemo(() => {
     const pipeFeatures: any[] = [];
@@ -1581,6 +1586,10 @@ export default function MapLibrePrimaryMap({
           if (isPoint && (props._kat === 'reservoir' || props._kat === 'bpt')) {
             const nama = String(getProp(props, ['nama_aksesoris', 'nama']) || '');
             if (nama) onSorotSumberRef.current?.(nama);
+          }
+          if (isPoint && props._kat === 'valve') {
+            const kode = String(props.kode_aksesoris ?? '').trim();
+            if (kode) onKlikValveRef.current?.({ kode, nama: String(props.nama_aksesoris ?? '') });
           }
           const rawTitle =
             getProp(props, [
