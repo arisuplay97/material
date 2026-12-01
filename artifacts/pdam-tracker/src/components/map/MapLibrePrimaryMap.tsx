@@ -1135,11 +1135,12 @@ export default function MapLibrePrimaryMap({
             visibility: state.qgisLayerActive ? 'visible' : 'none',
           },
           paint: {
-            'circle-radius': ['coalesce', ['get', '_outerR'], 5],
+            // Titik mengecil saat peta dijauhkan, seimbang dengan garis pipa.
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['*', ['coalesce', ['get', '_outerR'], 5], 0.55], 14, ['*', ['coalesce', ['get', '_outerR'], 5], 0.78], 17, ['coalesce', ['get', '_outerR'], 5]],
             'circle-color': ['coalesce', ['get', '_color'], '#D97706'],
             // Reservoir yang dikaitkan ke bak Distribusi memakai cincin berwarna status bak.
             'circle-stroke-color': ['coalesce', ['get', '_status'], '#ffffff'],
-            'circle-stroke-width': ['case', ['has', '_status'], 4.5, 1.5],
+            'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, ['*', ['case', ['has', '_status'], 4.5, 1.5], 0.55], 14, ['*', ['case', ['has', '_status'], 4.5, 1.5], 0.78], 17, ['case', ['has', '_status'], 4.5, 1.5]],
             'circle-opacity': 0.95,
           },
         });
@@ -1154,7 +1155,7 @@ export default function MapLibrePrimaryMap({
             visibility: state.qgisLayerActive ? 'visible' : 'none',
           },
           paint: {
-            'circle-radius': ['coalesce', ['get', '_innerR'], 2],
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['*', ['coalesce', ['get', '_innerR'], 2], 0.55], 14, ['*', ['coalesce', ['get', '_innerR'], 2], 0.78], 17, ['coalesce', ['get', '_innerR'], 2]],
             'circle-color': '#ffffff',
             'circle-opacity': 0.95,
           },
@@ -1173,7 +1174,7 @@ export default function MapLibrePrimaryMap({
           layout: {
             visibility: state.qgisLayerActive ? 'visible' : 'none',
             'icon-image': IKON_RESERVOIR,
-            'icon-size': 1.4,
+            'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.77, 14, 1.09, 17, 1.4],
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,
           },
