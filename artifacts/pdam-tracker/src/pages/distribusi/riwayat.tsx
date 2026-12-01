@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { DemoBadge, LoadState, MUTED, PAGE, PANEL, PageHeader, ROW, TD, TH } from '@/components/distribusi/parts';
-import { Bak, Pembacaan, Sumber, SumberInput, Valve, ValveInput, adaDataDemo, angka, dariBar, keBar, keWaktuLokal, kirimDistribusi, satuanLabel, useDistribusi, waktuLokalSekarang } from '@/lib/distribusi';
+import { Bak, Pembacaan, Sumber, SumberInput, Valve, ValveInput, adaDataDemo, angka, cmKeMeter, dariBar, meterKeCmTeks, keBar, keWaktuLokal, kirimDistribusi, satuanLabel, useDistribusi, waktuLokalSekarang } from '@/lib/distribusi';
 
 type Jenis = 'semua' | 'sumber' | 'bak' | 'valve';
 const JENIS_LABEL = { sumber: 'Debit sumber', bak: 'Tinggi bak', valve: 'Putaran valve' } as const;
@@ -54,7 +54,7 @@ function FormEdit({ baris, onBatal, onSimpan }: { baris: Baris; onBatal: () => v
   const src = baris.sumber;
   const bak = src.jenis === 'bak' ? src.bak : undefined;
   const [waktu, setWaktu] = useState(keWaktuLokal(src.data.waktu));
-  const [nilai, setNilai] = useState(String(src.jenis === 'bak' ? src.data.tinggi : src.jenis === 'valve' ? src.data.putaran : src.data.debit));
+  const [nilai, setNilai] = useState(src.jenis === 'bak' ? meterKeCmTeks(src.data.tinggi) : String(src.jenis === 'valve' ? src.data.putaran : src.data.debit));
   const [tekanan, setTekanan] = useState(
     src.jenis === 'bak' && src.data.tekanan !== null && bak ? String(Number(dariBar(src.data.tekanan, bak).toFixed(3))) : '',
   );
@@ -72,11 +72,17 @@ function FormEdit({ baris, onBatal, onSimpan }: { baris: Baris; onBatal: () => v
       const w = d.toISOString();
       const n = Number(nilai.replace(',', '.'));
       if (src.jenis === 'bak') {
+        const tinggi = cmKeMeter(nilai);
+        if (!Number.isFinite(tinggi)) {
+          setGalat('Isi tinggi air dalam cm.');
+          setSibuk(false);
+          return;
+        }
         const t = tekanan.trim() === '' ? null : Number(tekanan.replace(',', '.'));
         await kirimDistribusi('edit-pembacaan', {
           id: src.data.id,
           waktu: w,
-          tinggi: n,
+          tinggi,
           tekanan: t === null ? null : bak ? keBar(t, bak) : t,
           catatan,
         });
@@ -98,7 +104,7 @@ function FormEdit({ baris, onBatal, onSimpan }: { baris: Baris; onBatal: () => v
         <Kolom label="Tanggal & jam">
           <input type="datetime-local" required max={waktuLokalSekarang()} value={waktu} onChange={(e) => setWaktu(e.target.value)} className={INPUT} />
         </Kolom>
-        <Kolom label={src.jenis === 'bak' ? 'Tinggi air (m)' : src.jenis === 'sumber' ? 'Debit (L/detik)' : 'Putaran' + (src.valve ? ' (maks. ' + angka(src.valve.putaranPenuh, 0) + ')' : '')}>
+        <Kolom label={src.jenis === 'bak' ? 'Tinggi air (cm)' : src.jenis === 'sumber' ? 'Debit (L/detik)' : 'Putaran' + (src.valve ? ' (maks. ' + angka(src.valve.putaranPenuh, 0) + ')' : '')}>
           <input inputMode="decimal" required value={nilai} onChange={(e) => setNilai(e.target.value)} className={INPUT} />
         </Kolom>
         {src.jenis === 'bak' ? (

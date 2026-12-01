@@ -12,9 +12,18 @@ import {
   diagnosaTersimpan,
   ketidakcocokan,
   neraca,
+  perkiraanBatas,
   ringkasSemuaBak,
+  type Neraca,
   useDistribusi,
 } from '@/lib/distribusi';
+
+function perkiraanTeks(n: Neraca, waktuBaca: string, sampai: 'batas' | 'ambang' = 'batas'): string {
+  const pb = perkiraanBatas(n, waktuBaca, Date.now(), sampai);
+  if (!pb) return '-';
+  if (pb.lewat) return 'waktunya sudah lewat';
+  return pb.hariIni ? `± pukul ${pb.jam}` : `± ${pb.tanggal}, ${pb.jam}`;
+}
 import './tv.css';
 
 const SEGAR_MS = 30000;
@@ -456,7 +465,13 @@ export default function ModeTv() {
                           {laju.jamSampaiBatas !== null && laju.jamSampaiBatas < 72 && (
                             <>
                               <dt>{laju.arah === 'naik' ? 'Penuh' : 'Habis'}</dt>
-                              <dd>± {angka(laju.jamSampaiBatas, 1)} jam</dd>
+                              <dd>{perkiraanTeks(laju, baca.waktu)}</dd>
+                            </>
+                          )}
+                          {laju.jamSampaiAmbang !== null && laju.jamSampaiAmbang < 72 && (
+                            <>
+                              <dt>{laju.arah === 'naik' ? 'Batas atas' : 'Batas bawah'}</dt>
+                              <dd>{perkiraanTeks(laju, baca.waktu, 'ambang')}</dd>
                             </>
                           )}
                         </>

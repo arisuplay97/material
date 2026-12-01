@@ -32,6 +32,9 @@ import {
   useDistribusi,
   waktuLokalSekarang,
   waktuTeks,
+  perkiraanBatas,
+  cmKeMeter,
+  type PerkiraanBatas,
 } from '@/lib/distribusi';
 import type { PeriodeLaporan } from '@/services/laporanBakPdf';
 
@@ -142,8 +145,8 @@ export default function MonitoringBak() {
 
   const simpan = async (e: React.FormEvent) => {
     e.preventDefault();
-    const h = parseFloat(tinggi.replace(',', '.'));
-    if (!(h >= 0 && h <= bak.tinggi)) return setPesan(`Isi tinggi air antara 0 dan ${angka(bak.tinggi)} m.`);
+    const h = cmKeMeter(tinggi);
+    if (!(h >= 0 && h <= bak.tinggi)) return setPesan(`Isi tinggi air antara 0 dan ${angka(bak.tinggi * 100, 0)} cm.`);
     let p: number | null = null;
     if (tekanan.trim() !== '') {
       const v = parseFloat(tekanan.replace(',', '.'));
@@ -207,8 +210,11 @@ export default function MonitoringBak() {
       <h2 className="text-[14px] font-semibold">Catat pembacaan</h2>
       <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3.5">
         <div className="space-y-1.5">
-          <Label htmlFor="bak-tinggi" className="text-[12.5px] font-normal">Tinggi air (m)</Label>
-          <Input id="bak-tinggi" inputMode="decimal" placeholder="0,00" value={tinggi} onChange={(e) => setTinggi(e.target.value)} className={cn('tabular-nums', FIELD)} />
+          <Label htmlFor="bak-tinggi" className="text-[12.5px] font-normal">Tinggi air (cm)</Label>
+          <Input id="bak-tinggi" inputMode="decimal" placeholder="0" value={tinggi} onChange={(e) => setTinggi(e.target.value)} className={cn('tabular-nums', FIELD)} />
+          {Number.isFinite(cmKeMeter(tinggi)) && (
+            <p className={cn('text-[12px] tabular-nums', MUTED)}>= {angka(cmKeMeter(tinggi))} m</p>
+          )}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="bak-tekanan" className="text-[12.5px] font-normal">Tekanan ({u}), opsional</Label>
@@ -248,14 +254,22 @@ export default function MonitoringBak() {
   const usia = Date.now() - new Date(terakhir.waktu).getTime();
   const usang = usia > 12 * 3600000;
   const tekananTerakhir = [...semua].reverse().find((p) => p.tekanan !== null) || null;
-  let perkiraan: React.ReactNode = '-';
-  let perkiraanUnit: string | undefined;
-  if (n) {
-    if (n.jamSampaiBatas === null) perkiraan = 'Stabil';
-    else if (n.jamSampaiBatas < 1) [perkiraan, perkiraanUnit] = [Math.round(n.jamSampaiBatas * 60), 'menit'];
-    else if (n.jamSampaiBatas >= 48) [perkiraan, perkiraanUnit] = [Math.round(n.jamSampaiBatas / 24), 'hari'];
-    else [perkiraan, perkiraanUnit] = [angka(n.jamSampaiBatas, 1), 'jam'];
-  }
+  const kini = Date.now();
+  const naik = n?.arah === 'naik';
+  const teksPb = (p: PerkiraanBatas) => (p.hariIni ? `± ${p.jam}` : `± ${p.tanggal}, ${p.jam}`);
+  const statPerkiraan = (label: string, sampai: 'batas' | 'ambang', kosong: string) => {
+    const p = perkiraanBatas(n, terakhir.waktu, kini, sampai);
+    let hint: React.ReactNode;
+    if (p) {
+      hint = p.lewat ? (
+        <span className="text-[#b45309] dark:text-amber-400">Sudah lewat {durasi(kini - p.waktu)}, perbarui pembacaan</span>
+      ) : (
+        `${durasi(p.waktu - new Date(terakhir.waktu).getTime())} sejak pembacaan terakhir`
+      );
+    }
+    return <Stat label={label} value={p ? teksPb(p) : kosong} hint={hint} />;
+  };
+  const sudahLewatAmbang = Boolean(n && n.arah !== 'stabil' && n.jamSampaiAmbang === null);
 
   return (
     <div className={PAGE}>
@@ -295,16 +309,30 @@ export default function MonitoringBak() {
             <Stat label="Volume terisi" value={angka(L * bak.luasDasar, 0)} unit="m³" hint={`dari ${angka(bak.tinggi * bak.luasDasar, 0)} m³`} />
             <Stat label="Perubahan tinggi" value={n ? bertanda(n.dh) : '-'} unit={n ? 'm' : undefined} hint={n ? `${bertanda(n.dv, 0)} m³` : undefined} />
             <Stat label="Laju bersih rata-rata" value={n ? bertanda(n.laju, 1) : '-'} unit={n ? 'L/detik' : undefined} hint={n ? `selang ${durasi(n.dms)}` : undefined} />
-            <Stat label={n?.arah === 'naik' ? 'Perkiraan penuh' : n?.arah === 'turun' ? 'Perkiraan habis' : 'Perkiraan'} value={perkiraan} unit={perkiraanUnit} />
+            {n && n.arah !== 'stabil' ? (
+              statPerkiraan(naik ? 'Perkiraan penuh' : 'Perkiraan habis', 'batas', '-')
+            ) : (
+              <Stat label="Perkiraan" value={n ? 'Stabil' : '-'} />
+            )}
             <Stat
               label="Tekanan outlet"
               value={tekananTerakhir ? angka(dariBar(tekananTerakhir.tekanan as number, bak)) : '-'}
               unit={tekananTerakhir ? u : undefined}
-              hint={tekananTerakhir && tekananTerakhir.id !== terakhir.id ? waktuTeks(tekananTerakhir.waktu) : undefined}
+              hint={
+                tekananTerakhir && tekananTerakhir.id !== terakhir.id
+                  ? `${waktuTeks(tekananTerakhir.waktu)}, hidrostatik saat itu ${angka(dariBar(tekananTerakhir.tinggi * BAR_PER_METER, bak))} ${u}`
+                  : undefined
+              }
             />
             <Stat label="Tekanan hidrostatik" value={angka(dariBar(L * BAR_PER_METER, bak))} unit={u} hint="dari tinggi air" />
             <Stat label="Batas bawah" value={angka(bak.batasBawah)} unit="m" />
             <Stat label="Batas atas" value={angka(bak.batasAtas)} unit="m" />
+            {n && n.arah !== 'stabil' &&
+              statPerkiraan(
+                naik ? `Sampai batas atas (${angka(bak.batasAtas)} m)` : `Sampai batas bawah (${angka(bak.batasBawah)} m)`,
+                'ambang',
+                sudahLewatAmbang ? 'Sudah terlewati' : '-',
+              )}
           </section>
 
           <section className={cn(PANEL, 'p-5')}>

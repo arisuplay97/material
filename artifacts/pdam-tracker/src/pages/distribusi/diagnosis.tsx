@@ -14,6 +14,8 @@ import {
   Tingkat,
   adaDataDemo,
   angka,
+  cmKeMeter,
+  meterKeCmTeks,
   diagnosa,
   kirimDistribusi,
   pasokanBak,
@@ -52,7 +54,7 @@ export default function DiagnosisDistribusi() {
   // Form diisi dari kondisi tersimpan terakhir setiap kali data dimuat ulang.
   useEffect(() => {
     if (!data) return;
-    setTinggi(bacaTerakhir ? teks(bacaTerakhir.tinggi) : '');
+    setTinggi(bacaTerakhir ? meterKeCmTeks(bacaTerakhir.tinggi) : '');
     setPutaran(Object.fromEntries(valves.map((v) => [v.id, valveTerakhir.has(v.id) ? teks(valveTerakhir.get(v.id)!.putaran) : ''])));
     setPesan(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -65,7 +67,7 @@ export default function DiagnosisDistribusi() {
   }, [pelanggan]);
   const namaWilayah = useMemo(() => new Map(wilayah.map((w) => [w.kode, w.nama])), [wilayah]);
 
-  const h = tinggi.trim() === '' ? null : desimal(tinggi);
+  const h = tinggi.trim() === '' ? null : cmKeMeter(tinggi);
   const putaranAngka = useMemo(() => {
     const m = new Map<number, number | null>();
     for (const v of valves) {
@@ -127,7 +129,7 @@ export default function DiagnosisDistribusi() {
 
   const simpan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (h !== null && !(h >= 0 && h <= bak.tinggi)) return setPesan('Isi tinggi air antara 0 dan ' + angka(bak.tinggi) + ' m.');
+    if (h !== null && !(h >= 0 && h <= bak.tinggi)) return setPesan('Isi tinggi air antara 0 dan ' + angka(bak.tinggi * 100, 0) + ' cm.');
     for (const v of valves) {
       const p = putaranAngka.get(v.id);
       if (p !== null && p !== undefined && !(p >= 0 && p <= v.putaranPenuh)) {
@@ -191,9 +193,10 @@ export default function DiagnosisDistribusi() {
           </p>
 
           <div className="mt-4 space-y-1.5">
-            <Label htmlFor="dx-tinggi" className="text-[12.5px] font-normal">Tinggi air {bak.nama} (m)</Label>
-            <Input id="dx-tinggi" inputMode="decimal" placeholder="0,00" value={tinggi} onChange={(e) => setTinggi(e.target.value)} disabled={!bolehBak} className={cn('tabular-nums', FIELD)} />
+            <Label htmlFor="dx-tinggi" className="text-[12.5px] font-normal">Tinggi air {bak.nama} (cm)</Label>
+            <Input id="dx-tinggi" inputMode="decimal" placeholder="0" value={tinggi} onChange={(e) => setTinggi(e.target.value)} disabled={!bolehBak} className={cn('tabular-nums', FIELD)} />
             <p className={cn('text-[12px]', MUTED)}>
+              {h !== null && Number.isFinite(h) ? '= ' + angka(h) + ' m. ' : ''}
               {bacaTerakhir ? 'Tersimpan ' + angka(bacaTerakhir.tinggi) + ' m, ' + waktuTeks(bacaTerakhir.waktu) : 'Belum ada pembacaan tersimpan'}
             </p>
           </div>

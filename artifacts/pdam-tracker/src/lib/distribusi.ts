@@ -156,6 +156,18 @@ export function bertanda(n: number, desimal = 2): string {
   return (n > 0 ? '+' : '−') + s;
 }
 
+/** Tinggi air diketik petugas dalam cm; disimpan dan ditampilkan dalam meter. NaN bila bukan angka. */
+export function cmKeMeter(teks: string): number {
+  const s = teks.trim().replace(',', '.');
+  if (s === '' || !/^\d+(\.\d+)?$/.test(s)) return NaN;
+  return Math.round(Number(s) * 100) / 10000;
+}
+
+/** Meter ke teks cm untuk mengisi kolom input, mis. 3.34 menjadi "334". */
+export function meterKeCmTeks(m: number): string {
+  return String(Math.round(m * 1000) / 10).replace('.', ',');
+}
+
 export function durasi(ms: number): string {
   const m = Math.max(1, Math.round(ms / 60000));
   if (m < 60) return `${m} menit`;
@@ -218,6 +230,11 @@ export interface Neraca {
   arah: 'naik' | 'turun' | 'stabil';
   /** Jam sampai penuh (naik) atau habis (turun); null bila stabil. */
   jamSampaiBatas: number | null;
+  /**
+   * Jam sampai batas atas (naik) atau batas bawah (turun) dari Master;
+   * null bila stabil atau batas itu sudah terlewati.
+   */
+  jamSampaiAmbang: number | null;
 }
 
 export function neraca(bak: Bak, terakhir: Pembacaan, sebelumnya: Pembacaan | null): Neraca | null {
@@ -229,7 +246,42 @@ export function neraca(bak: Bak, terakhir: Pembacaan, sebelumnya: Pembacaan | nu
   const arah = laju > 0.3 ? 'naik' : laju < -0.3 ? 'turun' : 'stabil';
   const sisa = laju > 0 ? (bak.tinggi - terakhir.tinggi) * bak.luasDasar : terakhir.tinggi * bak.luasDasar;
   const jamSampaiBatas = arah === 'stabil' ? null : sisa / (Math.abs(laju) * 3.6);
-  return { dh, dv, dms, laju, arah, jamSampaiBatas };
+  const keAmbang = laju > 0 ? bak.batasAtas - terakhir.tinggi : terakhir.tinggi - bak.batasBawah;
+  const jamSampaiAmbang =
+    arah === 'stabil' || keAmbang <= 0 ? null : (keAmbang * bak.luasDasar) / (Math.abs(laju) * 3.6);
+  return { dh, dv, dms, laju, arah, jamSampaiBatas, jamSampaiAmbang };
+}
+
+export interface PerkiraanBatas {
+  waktu: number;
+  /** Jam setempat, mis. "06.56". */
+  jam: string;
+  /** Tanggal setempat, mis. "1 Des". */
+  tanggal: string;
+  hariIni: boolean;
+  /** Waktu perkiraan sudah terlewati tanpa pembacaan baru. */
+  lewat: boolean;
+}
+
+/** Jam perkiraan penuh atau habis. Dihitung dari waktu pembacaan terakhir, bukan dari sekarang. */
+export function perkiraanBatas(
+  n: Neraca | null,
+  waktuBaca: string,
+  kini: number,
+  sampai: 'batas' | 'ambang' = 'batas',
+): PerkiraanBatas | null {
+  const jam = n ? (sampai === 'ambang' ? n.jamSampaiAmbang : n.jamSampaiBatas) : null;
+  if (jam === null) return null;
+  const waktu = new Date(waktuBaca).getTime() + jam * 3600000;
+  if (!Number.isFinite(waktu)) return null;
+  const d = new Date(waktu);
+  return {
+    waktu,
+    jam: d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }),
+    tanggal: d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }),
+    hariIni: d.toDateString() === new Date(kini).toDateString(),
+    lewat: waktu <= kini,
+  };
 }
 
 export interface HasilValve {

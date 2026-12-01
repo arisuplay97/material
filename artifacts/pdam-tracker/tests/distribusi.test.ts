@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   awalTampil,
+  cmKeMeter,
+  meterKeCmTeks,
   daftarSpam,
   diagnosa,
   neraca,
   pasokanBak,
+  perkiraanBatas,
   produksiSumber,
   statusBak,
   statusSumber,
@@ -57,12 +60,17 @@ test('neraca: laju, arah, dan jam sampai batas', () => {
   dekat(turun.laju, -10);
   assert.equal(turun.arah, 'turun');
   dekat(turun.jamSampaiBatas!, 300 / 36);
+  dekat(turun.jamSampaiAmbang!, 100 / 36);
   const naik = neraca(bak, baca(2, 2 * JAM, 3.72), baca(1, 0, 3))!;
   assert.equal(naik.arah, 'naik');
   dekat(naik.jamSampaiBatas!, 228 / 36);
+  dekat(naik.jamSampaiAmbang!, 128 / 36);
+  assert.equal(neraca(bak, baca(2, 2 * JAM, 5.5), baca(1, 0, 5.2))!.jamSampaiAmbang, null);
+  assert.equal(neraca(bak, baca(2, 2 * JAM, 1.5), baca(1, 0, 1.9))!.jamSampaiAmbang, null);
   const stabil = neraca(bak, baca(2, 2 * JAM, 3), baca(1, 0, 3))!;
   assert.equal(stabil.arah, 'stabil');
   assert.equal(stabil.jamSampaiBatas, null);
+  assert.equal(stabil.jamSampaiAmbang, null);
 });
 
 test('diagnosa: valve normal, waspada, tertutup, belum diisi', () => {
@@ -186,4 +194,31 @@ test('awalTampil: grafik dimulai dekat catatan pertama bila data baru sedikit', 
   assert.equal(awalTampil(awal, akhir, [-JAM, 28 * 24 * JAM]), awal);
   const t = awalTampil(awal, akhir, [28 * 24 * JAM]);
   assert.ok(t > awal && t < 28 * 24 * JAM);
+});
+
+test('perkiraanBatas: dihitung dari waktu pembacaan, bukan dari sekarang', () => {
+  const naik = neraca(bak, baca(2, 2 * JAM, 3.72), baca(1, 0, 3))!;
+  const target = 2 * JAM + (228 / 36) * JAM;
+  const p = perkiraanBatas(naik, baca(2, 2 * JAM, 3.72).waktu, 3 * JAM)!;
+  dekat(p.waktu, target);
+  assert.equal(p.lewat, false);
+  assert.match(p.jam, /^\d{2}[.:]\d{2}$/);
+  assert.equal(perkiraanBatas(naik, baca(2, 2 * JAM, 3.72).waktu, target + 1)!.lewat, true);
+  assert.equal(perkiraanBatas(naik, baca(2, 2 * JAM, 3.72).waktu, 30 * 24 * JAM)!.hariIni, false);
+  const stabil = neraca(bak, baca(2, 2 * JAM, 3), baca(1, 0, 3))!;
+  assert.equal(perkiraanBatas(stabil, baca(2, 2 * JAM, 3).waktu, 0), null);
+  assert.equal(perkiraanBatas(null, baca(2, 0, 3).waktu, 0), null);
+  dekat(perkiraanBatas(naik, baca(2, 2 * JAM, 3.72).waktu, 0, 'ambang')!.waktu, 2 * JAM + (128 / 36) * JAM);
+});
+
+test('tinggi air: cm dari petugas diubah ke meter dan sebaliknya', () => {
+  assert.equal(cmKeMeter('334'), 3.34);
+  assert.equal(cmKeMeter(' 334,5 '), 3.345);
+  assert.equal(cmKeMeter('0'), 0);
+  assert.equal(cmKeMeter('29'), 0.29);
+  for (const s of ['', '  ', 'abc', '-5', '3,3,4', '1e3', '12cm']) assert.ok(Number.isNaN(cmKeMeter(s)), s);
+  assert.equal(meterKeCmTeks(3.34), '334');
+  assert.equal(meterKeCmTeks(0.29), '29');
+  assert.equal(meterKeCmTeks(3.345), '334,5');
+  for (const m of [0, 0.01, 0.29, 1.15, 2.5, 3.34, 5.99, 6]) assert.equal(cmKeMeter(meterKeCmTeks(m)), m);
 });
