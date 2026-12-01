@@ -213,6 +213,11 @@ export default async function handler(req: any, res: any) {
 
     // 1. Ambil Data Garis Pipa (dari tabel 'existing' QGIS atau 'gis_pipa')
     if (availableTables.has('existing')) {
+      // Tabel lama bisa belum punya kolom spam; tanpa pemeriksaan ini query gagal dan peta kosong.
+      const kolomSpam = await sql.query(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'existing' AND column_name = 'spam'",
+      );
+      const spamExpr = (kolomSpam || []).length > 0 ? "COALESCE(spam::text, '-')" : "'-'";
       const pipeRows = await sql.query(`
         SELECT 
           fid as id,
@@ -224,6 +229,7 @@ export default async function handler(req: any, res: any) {
           COALESCE(panjang, 0) as panjang_m,
           COALESCE(zona, '-') as zona_dma,
           COALESCE(sumber, '-') as sumber_air,
+          ${spamExpr} as spam,
           COALESCE(kondisi, 'Baik') as status,
           COALESCE(thn_pasang, 2020) as tahun_pasang,
           ST_AsGeoJSON(geom)::json as geometry
@@ -245,6 +251,7 @@ export default async function handler(req: any, res: any) {
             panjang_m: r.panjang_m,
             zona_dma: r.zona_dma,
             sumber_air: r.sumber_air,
+            spam: r.spam,
             status: r.status,
             tahun_pasang: r.tahun_pasang,
             layer_source: 'existing.geojson',
