@@ -1,6 +1,34 @@
 import { neon } from '@neondatabase/serverless';
 import { publicDbError, requireUser } from '../_lib/auth.js';
 
+/** Atribut operasional valve dari tabel QGIS, hanya yang terisi. Kolom yang tidak ada di tabel dilewati. */
+function atributValve(info: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  if (!info) return {};
+  const isi = (k: string) => {
+    const v = info[k];
+    return v === null || v === undefined || String(v).trim() === '' ? undefined : v;
+  };
+  const hasil: Record<string, unknown> = {};
+  const peta: [string, string][] = [
+    ['spam', 'spam'],
+    ['upt', 'upt'],
+    ['putaran', 'putaran_penuh'],
+    ['put_pagi', 'putaran_pagi'],
+    ['put_sore', 'putaran_sore'],
+    ['keterangan', 'keterangan'],
+    ['thn_psng', 'tahun_pasang'],
+    ['tgl_survey', 'tgl_survey'],
+  ];
+  for (const [kolom, nama] of peta) {
+    const v = isi(kolom);
+    if (v !== undefined) hasil[nama] = v;
+  }
+  const penuh = Number(isi('putaran'));
+  const lebih = ['put_pagi', 'put_sore'].some((k) => penuh > 0 && Number(isi(k)) > penuh);
+  if (lebih) hasil.catatan_data = 'Putaran pagi/sore melebihi putaran penuh, perlu dicek';
+  return hasil;
+}
+
 export default async function handler(req: any, res: any) {
 
   const databaseUrl = process.env.DATABASE_URL;
@@ -314,8 +342,9 @@ export default async function handler(req: any, res: any) {
           COALESCE(fungsi, 'Distribusi') as tipe,
           COALESCE(kondisi, 'Baik') as kondisi,
           COALESCE(NULLIF(regexp_replace(diameter::text, '[^0-9.]', '', 'g'), '')::numeric, 100) as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
-        FROM valve WHERE geom IS NOT NULL
+          ST_AsGeoJSON(geom)::json as geometry,
+          (to_jsonb(v) - 'geom') as info
+        FROM valve v WHERE geom IS NOT NULL
       `);
     }
 
@@ -329,7 +358,8 @@ export default async function handler(req: any, res: any) {
           COALESCE(fungsi, 'Pelepas Udara') as tipe,
           COALESCE(kondisi, 'Baik') as kondisi,
           COALESCE(NULLIF(regexp_replace(dimensi_av::text, '[^0-9.]', '', 'g'), '')::numeric, 50) as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM airvalve WHERE geom IS NOT NULL
       `);
     }
@@ -344,7 +374,8 @@ export default async function handler(req: any, res: any) {
           'Penguras' as tipe,
           'Baik' as kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM washout WHERE geom IS NOT NULL
       `);
     }
@@ -359,7 +390,8 @@ export default async function handler(req: any, res: any) {
           COALESCE(kondisi, 'Operasional') as tipe,
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM reservoir WHERE geom IS NOT NULL
       `);
     }
@@ -374,7 +406,8 @@ export default async function handler(req: any, res: any) {
           COALESCE(tp_pnglhn, 'Pengolahan') as tipe,
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM ipa WHERE geom IS NOT NULL
       `);
     }
@@ -389,7 +422,8 @@ export default async function handler(req: any, res: any) {
           'Pelepas Tekan' as tipe,
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM bpt WHERE geom IS NOT NULL
       `);
     }
@@ -404,7 +438,8 @@ export default async function handler(req: any, res: any) {
           COALESCE(jns_smbr, 'Air Baku') as tipe,
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM air_baku WHERE geom IS NOT NULL
       `);
     }
@@ -419,7 +454,8 @@ export default async function handler(req: any, res: any) {
           COALESCE(jenis, 'Penutup') as tipe,
           'Baik' as kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM dop WHERE geom IS NOT NULL
       `);
     }
@@ -434,7 +470,8 @@ export default async function handler(req: any, res: any) {
           COALESCE(fungsi, 'Tekanan') as tipe,
           COALESCE("Kondisi", 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM "Manometer" WHERE geom IS NOT NULL
       `);
     }
@@ -449,7 +486,8 @@ export default async function handler(req: any, res: any) {
           tipe,
           kondisi,
           NULL::numeric as diameter_mm,
-          ST_AsGeoJSON(geom)::json as geometry
+          ST_AsGeoJSON(geom)::json as geometry,
+          NULL::jsonb as info
         FROM gis_aksesoris WHERE geom IS NOT NULL
       `);
     }
@@ -468,6 +506,7 @@ export default async function handler(req: any, res: any) {
             tipe: a.tipe,
             kondisi: a.kondisi,
             diameter_mm: a.diameter_mm,
+            ...atributValve(a.info),
             layer_source: a.kategori ? `${a.kategori}.geojson` : 'valve.geojson',
           },
         });
