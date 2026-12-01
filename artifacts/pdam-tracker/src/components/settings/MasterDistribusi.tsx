@@ -35,7 +35,7 @@ interface ValveForm {
   isDemo: boolean;
 }
 
-const BAK_KOSONG = { nama: '', spam: '', tinggi: '', luasDasar: '', batasBawah: '', batasAtas: '', satuanTekanan: 'bar', lat: '', lng: '', targetTahan: '24' };
+const BAK_KOSONG = { nama: '', spam: '', reservoirPeta: '', tinggi: '', luasDasar: '', batasBawah: '', batasAtas: '', satuanTekanan: 'bar', lat: '', lng: '', targetTahan: '24' };
 
 function Field({ id, label, children }: { id: string; label: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -56,6 +56,25 @@ export function MasterDistribusi() {
   const [sumber, setSumber] = useState<SumberForm[]>([]);
   const [valves, setValves] = useState<ValveForm[]>([]);
   const [zona, setZona] = useState<Record<string, string>>({});
+  /** Nama reservoir dari peta jaringan; kosong bila berkas reservoir belum diunggah. */
+  const [reservoirPeta, setReservoirPeta] = useState<string[]>([]);
+  useEffect(() => {
+    let batal = false;
+    fetch('/api/gis/pipa?hanya=reservoir')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!batal && Array.isArray(j?.reservoir)) setReservoirPeta(j.reservoir.map(String));
+      })
+      .catch(() => {});
+    return () => {
+      batal = true;
+    };
+  }, []);
+  // Kaitan yang tersimpan tetap bisa dipilih walau namanya tidak ada lagi di peta.
+  const pilihanReservoir = useMemo(
+    () => (bak.reservoirPeta && !reservoirPeta.includes(bak.reservoirPeta) ? [bak.reservoirPeta, ...reservoirPeta] : reservoirPeta),
+    [bak.reservoirPeta, reservoirPeta],
+  );
   const [cari, setCari] = useState('');
   const [hanyaTerpasok, setHanyaTerpasok] = useState(false);
   const [pesan, setPesan] = useState<string | null>(null);
@@ -74,6 +93,7 @@ export function MasterDistribusi() {
       setBak({
         nama: b.nama,
         spam: b.spam ?? '',
+        reservoirPeta: b.reservoirPeta ?? '',
         tinggi: teks(b.tinggi),
         luasDasar: teks(b.luasDasar),
         batasBawah: teks(b.batasBawah),
@@ -162,6 +182,7 @@ export function MasterDistribusi() {
           id: bakAsli?.id ?? null,
           nama: bak.nama,
           spam: bak.spam,
+          reservoirPeta: bak.reservoirPeta,
           tinggi: desimal(bak.tinggi),
           luasDasar: desimal(bak.luasDasar),
           batasBawah: desimal(bak.batasBawah),
@@ -356,6 +377,24 @@ export function MasterDistribusi() {
           <Field id="mb-target" label="Target tahan (jam)"><Input id="mb-target" inputMode="decimal" value={bak.targetTahan} onChange={set('targetTahan')} className="tabular-nums" /></Field>
           <Field id="mb-lat" label="Latitude bak"><Input id="mb-lat" inputMode="decimal" placeholder="-8,7073" value={bak.lat} onChange={set('lat')} className="tabular-nums" /></Field>
           <Field id="mb-lng" label="Longitude bak"><Input id="mb-lng" inputMode="decimal" placeholder="116,2810" value={bak.lng} onChange={set('lng')} className="tabular-nums" /></Field>
+          <Field id="mb-reservoir" label="Titik reservoir di peta">
+            <select
+              id="mb-reservoir"
+              value={bak.reservoirPeta}
+              onChange={(e) => setBak((p) => ({ ...p, reservoirPeta: e.target.value }))}
+              className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="">Belum dikaitkan</option>
+              {pilihanReservoir.map((n) => {
+                const pemakai = data?.bak.find((x) => x.id !== bakAsli?.id && (x.reservoirPeta ?? '').toLowerCase() === n.toLowerCase());
+                return (
+                  <option key={n} value={n} disabled={Boolean(pemakai)}>
+                    {n}{pemakai ? ' (dipakai ' + pemakai.nama + ')' : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </Field>
         </div>
         <p className={cn('mt-3 text-[12.5px]', MUTED)}>
           Volume dihitung dari tinggi air kali luas dasar. Koordinat menentukan letak penanda bak di Peta sebaran.

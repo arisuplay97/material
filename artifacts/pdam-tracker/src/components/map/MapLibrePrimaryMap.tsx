@@ -78,6 +78,8 @@ export interface MapLibrePrimaryMapProps {
   barisSembunyi?: Set<string>;
   /** Warna pilihan pengguna per baris legenda jaringan. */
   warnaBaris?: Record<string, string>;
+  /** Status bak Distribusi per titik reservoir, dengan kunci kunciNama(nama reservoir). */
+  statusReservoir?: Map<string, { warna: string; html: string }>;
   isTilted: boolean;
   showCustomerPoints: boolean;
   showBoundaries: boolean;
@@ -415,6 +417,7 @@ export default function MapLibrePrimaryMap({
   onSorotSumber,
   barisSembunyi,
   warnaBaris,
+  statusReservoir,
   isTilted,
   showCustomerPoints,
   showBoundaries,
@@ -782,6 +785,9 @@ export default function MapLibrePrimaryMap({
           const markerColor = warnaBaris?.[barisTitik] || customColor || meta.color;
           const reservoir = meta.category === 'reservoir';
           const { outerR, innerR } = reservoir ? { outerR: 15, innerR: 0 } : getValveRadii(diam);
+          const statusBak = reservoir
+            ? statusReservoir?.get(kunciNama(getProp(props, ['nama_aksesoris', 'nama'])))
+            : undefined;
 
           valveFeatures.push({
             type: 'Feature',
@@ -797,6 +803,7 @@ export default function MapLibrePrimaryMap({
               _metaLabel: meta.label,
               _kat: meta.category,
               _diam: diam || 0,
+              ...(statusBak ? { _status: statusBak.warna, _bakHtml: statusBak.html } : {}),
             },
           });
         }
@@ -807,7 +814,7 @@ export default function MapLibrePrimaryMap({
       qgisPipesGeoJson: { type: 'FeatureCollection' as const, features: pipeFeatures },
       qgisValvesGeoJson: { type: 'FeatureCollection' as const, features: valveFeatures },
     };
-  }, [qgisData, layerColors, getFeatureLayerKey, warnaPipa, sorotSumber, barisSembunyi, warnaBaris]);
+  }, [qgisData, layerColors, getFeatureLayerKey, warnaPipa, sorotSumber, barisSembunyi, warnaBaris, statusReservoir]);
 
   // Refs untuk akses data terkini saat event style.load terjadi
   const latestDataRef = useRef({
@@ -1124,8 +1131,9 @@ export default function MapLibrePrimaryMap({
           paint: {
             'circle-radius': ['coalesce', ['get', '_outerR'], 5],
             'circle-color': ['coalesce', ['get', '_color'], '#D97706'],
-            'circle-stroke-color': '#ffffff',
-            'circle-stroke-width': 1.5,
+            // Reservoir yang dikaitkan ke bak Distribusi memakai cincin berwarna status bak.
+            'circle-stroke-color': ['coalesce', ['get', '_status'], '#ffffff'],
+            'circle-stroke-width': ['case', ['has', '_status'], 4.5, 1.5],
             'circle-opacity': 0.95,
           },
         });
@@ -1601,6 +1609,7 @@ export default function MapLibrePrimaryMap({
               <div style="font-size: 10px; color: #0284c7; font-weight: 600; margin-bottom: 8px; text-transform: uppercase;">
                 ${escapeHtml(subtitle)} • QGIS Realtime (WebGL)
               </div>
+              ${props._bakHtml ? `<div style="margin-bottom: 8px;">${props._bakHtml}</div>` : ''}
               <table style="width: 100%; border-collapse: collapse; margin-bottom: 6px;">
                 ${tableRows}
               </table>

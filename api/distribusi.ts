@@ -121,6 +121,8 @@ async function ensureTables(sql: Sql) {
   const spamBaru =
     ((await sql.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'dist_bak' AND column_name = 'spam'")) as any).length === 0;
   await sql.query(`ALTER TABLE dist_bak ADD COLUMN IF NOT EXISTS spam VARCHAR(120)`);
+  // Nama titik reservoir di peta jaringan yang mewakili bak ini. Nama, bukan id, karena unggah ulang GeoJSON mengganti id.
+  await sql.query(`ALTER TABLE dist_bak ADD COLUMN IF NOT EXISTS reservoir_peta VARCHAR(160)`);
   await seedDemo(sql);
   if (sumberBaru) await seedSumberDemo(sql);
   if (spamBaru) await sql.query("UPDATE dist_bak SET spam = 'SPAM Gerunung' WHERE is_demo AND spam IS NULL");
@@ -330,6 +332,7 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
       id: b.id,
       nama: b.nama,
       spam: b.spam ?? null,
+      reservoirPeta: b.reservoir_peta ?? null,
       tinggi: Number(b.tinggi_m),
       luasDasar: Number(b.luas_dasar_m2),
       batasBawah: Number(b.batas_bawah_m),
@@ -550,6 +553,15 @@ async function saveMaster(sql: Sql, body: any, res: any) {
     }
     const gantiSpam = b.spam !== undefined;
     const spam = String(b.spam ?? '').trim().slice(0, 120) || null;
+    const gantiReservoir = b.reservoirPeta !== undefined;
+    const reservoirPeta = String(b.reservoirPeta ?? '').trim().slice(0, 160) || null;
+    if (gantiReservoir && reservoirPeta) {
+      const dipakai: any = await sql.query(
+        'SELECT nama FROM dist_bak WHERE id <> $1 AND lower(reservoir_peta) = lower($2) LIMIT 1',
+        [num(b.id) || 0, reservoirPeta],
+      );
+      if (dipakai.length > 0) return bad(res, `Titik reservoir itu sudah dikaitkan ke ${dipakai[0].nama}.`);
+    }
     const satuan = b.satuanTekanan === 'kg' ? 'kg' : 'bar';
     if (num(b.id) > 0) {
       const isi = [num(b.id), nama, tinggi, luas, lo, hi, satuan, adaKoordinat ? lat : null, adaKoordinat ? lng : null, target, gantiSpam, spam];
@@ -567,17 +579,18 @@ async function saveMaster(sql: Sql, body: any, res: any) {
           `UPDATE dist_bak SET nama = $2, tinggi_m = $3, luas_dasar_m2 = $4, batas_bawah_m = $5, batas_atas_m = $6,
            satuan_tekanan = $7, latitude = $8, longitude = $9,
            target_tahan_jam = COALESCE($10, target_tahan_jam),
-           spam = CASE WHEN $11::boolean THEN $12 ELSE spam END WHERE id = $1`,
-          isi,
+           spam = CASE WHEN $11::boolean THEN $12 ELSE spam END,
+           reservoir_peta = CASE WHEN $13::boolean THEN $14 ELSE reservoir_peta END WHERE id = $1`,
+          [...isi, gantiReservoir, reservoirPeta],
         ),
       );
     } else {
       if (bakLama.length >= 60) return bad(res, 'Jumlah bak sudah mencapai batas 60.');
       bakBaru = await idBaru(sql, 'dist_bak');
       tulis.push(sql.query(
-        `INSERT INTO dist_bak (id, nama, tinggi_m, luas_dasar_m2, batas_bawah_m, batas_atas_m, satuan_tekanan, latitude, longitude, target_tahan_jam, spam)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, 24), $11)`,
-        [bakBaru, nama, tinggi, luas, lo, hi, satuan, adaKoordinat ? lat : null, adaKoordinat ? lng : null, target, spam],
+        `INSERT INTO dist_bak (id, nama, tinggi_m, luas_dasar_m2, batas_bawah_m, batas_atas_m, satuan_tekanan, latitude, longitude, target_tahan_jam, spam, reservoir_peta)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, 24), $11, $12)`,
+        [bakBaru, nama, tinggi, luas, lo, hi, satuan, adaKoordinat ? lat : null, adaKoordinat ? lng : null, target, spam, reservoirPeta],
       ));
     }
   }

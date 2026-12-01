@@ -1186,13 +1186,13 @@ export default function GisMap() {
     const jumlah: Record<Tingkat | 'luar', number> = { normal: 0, waspada: 0, terganggu: 0, luar: 0 };
     for (const c of pelangganList) jumlah[perWilayah.get(c.kode_wilayah) ?? 'luar']++;
     const sumber = distribusi.bak
-      .filter((bak) => bak.lat !== null && bak.lng !== null)
       .map((bak) => {
         const baca = distribusi.pembacaanTerakhir.find((p) => p.bakId === bak.id) ?? null;
         const st = baca ? statusBak(bak, baca.tinggi) : null;
         return {
-            lat: bak.lat as number,
-            lng: bak.lng as number,
+            lat: bak.lat,
+            lng: bak.lng,
+            reservoir: bak.reservoirPeta,
             nama: bak.nama,
             warna: st ? TINGKAT_WARNA[st.tingkat] : WARNA_LUAR_ZONA,
             html:
@@ -1379,6 +1379,26 @@ export default function GisMap() {
   const [qgisLayerActive, setQgisLayerActive] = useState<boolean>(true);
   const [qgisAutoSync, setQgisAutoSync] = useState<boolean>(true);
   const [qgisData, setQgisData] = useState<any>(null);
+
+  // Bak yang dikaitkan ke titik reservoir tampil di titik itu; sisanya digambar di koordinat Master.
+  const bakDiPeta = useMemo(() => {
+    type TitikBak = { lat: number; lng: number; nama: string; warna: string; html: string };
+    const sumber: TitikBak[] = [];
+    const reservoir = new Map<string, { warna: string; html: string }>();
+    const adaDiPeta = new Set<string>();
+    for (const f of Array.isArray(qgisData?.features) ? qgisData.features : []) {
+      const p = f?.properties || {};
+      if (f?.geometry?.type === 'Point' && getAccessoryMeta(p).category === 'reservoir') {
+        adaDiPeta.add(kunciNama(p.nama_aksesoris ?? p.nama));
+      }
+    }
+    for (const b of distribusiPeta?.sumber ?? []) {
+      const kunci = kunciNama(b.reservoir);
+      if (kunci && adaDiPeta.has(kunci)) reservoir.set(kunci, { warna: b.warna, html: b.html });
+      else if (b.lat !== null && b.lng !== null) sumber.push({ lat: b.lat, lng: b.lng, nama: b.nama, warna: b.warna, html: b.html });
+    }
+    return { sumber, reservoir };
+  }, [distribusiPeta, qgisData]);
   const [qgisLastSyncTime, setQgisLastSyncTime] = useState<string>('');
   const [qgisStats, setQgisStats] = useState<{ pipes: number; valves: number; dma: number }>({ pipes: 0, valves: 0, dma: 0 });
   const [showQgisModal, setShowQgisModal] = useState<boolean>(false);
@@ -3240,7 +3260,7 @@ export default function GisMap() {
                       />
                       );
                     })}
-                    {mapEngine === 'maplibre' && distribusiPeta && distribusiPeta.sumber.length + distribusiPeta.titikSumber.length > 0 && (
+                    {mapEngine === 'maplibre' && distribusiPeta && bakDiPeta.sumber.length + distribusiPeta.titikSumber.length > 0 && (
                       <li className={cn('flex items-center gap-1.5 rounded-lg px-1 py-0.5 hover:bg-muted/60', !tampilTitikMaster && 'opacity-45')}>
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                           <i className="h-3 w-3 rounded-[3px] border-[1.5px] border-current" />
@@ -3256,7 +3276,7 @@ export default function GisMap() {
                             <span className="block text-[10px] text-muted-foreground">Penanda dengan status pembacaan petugas</span>
                           </span>
                           <span className="shrink-0 tabular-nums text-muted-foreground">
-                            {distribusiPeta.sumber.length + distribusiPeta.titikSumber.length}
+                            {bakDiPeta.sumber.length + distribusiPeta.titikSumber.length}
                           </span>
                           {tampilTitikMaster ? <Eye className="h-3.5 w-3.5 shrink-0 text-primary" /> : <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                         </button>
@@ -3364,7 +3384,7 @@ export default function GisMap() {
         </Card>
       )}
 
-      {mapEngine === 'maplibre' && (colorBy === 'distribusi' || (distribusiPeta && distribusiPeta.sumber.length + distribusiPeta.titikSumber.length > 0)) && (
+      {mapEngine === 'maplibre' && (colorBy === 'distribusi' || (distribusiPeta && bakDiPeta.sumber.length + distribusiPeta.titikSumber.length > 0)) && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[#18181b] dark:text-zinc-100">
           {colorBy === 'distribusi' && (
             <>
@@ -3389,7 +3409,7 @@ export default function GisMap() {
               )}
             </>
           )}
-          {distribusiPeta && distribusiPeta.sumber.length + distribusiPeta.titikSumber.length > 0 && (
+          {distribusiPeta && bakDiPeta.sumber.length + distribusiPeta.titikSumber.length > 0 && (
             <span className={cn('inline-flex items-center gap-x-4 whitespace-nowrap', colorBy === 'distribusi' && 'border-l border-[#e5e7eb] pl-5 dark:border-zinc-700')}>
               <span className="inline-flex items-center gap-1.5">
                 <i className="h-3 w-3 rounded-full border-[1.5px] border-current" />
@@ -3421,7 +3441,8 @@ export default function GisMap() {
             useCluster={useCluster}
             colorBy={colorBy}
             distribusiWarna={distribusiPeta?.warna}
-            sumber={tampilTitikMaster ? distribusiPeta?.sumber : undefined}
+            sumber={tampilTitikMaster ? bakDiPeta.sumber : undefined}
+            statusReservoir={bakDiPeta.reservoir}
             titikSumber={tampilTitikMaster ? distribusiPeta?.titikSumber : undefined}
             barisSembunyi={barisSembunyi}
             warnaBaris={warnaBaris}

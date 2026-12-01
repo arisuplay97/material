@@ -583,6 +583,20 @@ export default async function handler(req: any, res: any) {
       }
     }
 
+    // Daftar ringkas nama reservoir untuk pilihan di Master Distribusi.
+    if (String(req.query?.hanya ?? '') === 'reservoir') {
+      const nama = new Set<string>();
+      for (const f of allFeatures) {
+        const p = f?.properties ?? {};
+        if (f?.geometry?.type !== 'Point') continue;
+        const teks = [p.kategori, p.tipe, p.nama, p.nama_aksesoris, p.layer_source].map((v) => String(v ?? '')).join(' ').toLowerCase();
+        if (!/reservoir|bak penampung|tandon/.test(teks)) continue;
+        const n = String(p.nama_aksesoris ?? p.nama ?? '').trim();
+        if (n) nama.add(n);
+      }
+      return res.status(200).json({ reservoir: Array.from(nama).sort((a, b) => a.localeCompare(b, 'id')) });
+    }
+
     return res.status(200).json({
       type: 'FeatureCollection',
       name: 'Jaringan_Pipa_dan_Aksesoris_PostGIS',

@@ -43,6 +43,8 @@ export interface Bak {
   nama: string;
   /** Nama SPAM tempat bak berada; null bila belum diisi. */
   spam: string | null;
+  /** Nama titik reservoir di peta jaringan yang mewakili bak ini; null bila belum dikaitkan. */
+  reservoirPeta: string | null;
   tinggi: number;
   luasDasar: number;
   batasBawah: number;
