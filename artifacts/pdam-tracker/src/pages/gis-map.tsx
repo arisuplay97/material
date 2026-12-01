@@ -1309,6 +1309,10 @@ export default function GisMap() {
             if (dbJson.features.length > 0) {
               json = dbJson;
               activeSource = 'PostgreSQL / PostGIS (Neon Cloud)';
+            } else if (dbJson.error) {
+              // Query gagal di server: jangan tampil sebagai peta kosong tanpa keterangan.
+              dbEmptyNotice = `Data jaringan gagal dimuat: ${dbJson.error}`;
+              toast.error(dbEmptyNotice, { id: 'qgis-db-error', duration: 8000 });
             } else {
               dbEmptyNotice = dbJson.notice || 'Tabel Neon terhubung, namun data fitur pipa & aksesoris masih 0 baris.';
             }
