@@ -1536,14 +1536,19 @@ export default function GisMap() {
         body: JSON.stringify(combinedCollection),
       })
         .then(async (r) => {
-          if (r.ok) {
-            const resJson = await r.json();
-            if (resJson.savedCount) {
-              toast.success(`Tersinkron ke Cloud Neon (${resJson.savedCount} fitur). Semua device sekarang menampilkan data ini!`, { duration: 5000 });
-            }
+          const resJson = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            toast.error(`Gagal menyimpan ke database: ${resJson.error || `kode ${r.status}`}. Data hanya tampil di perangkat ini.`, { duration: 10000 });
+            return;
+          }
+          if (resJson.savedCount) {
+            toast.success(`Tersinkron ke Cloud Neon (${resJson.savedCount} fitur). Semua device sekarang menampilkan data ini!`, { duration: 5000 });
+          }
+          if (Array.isArray(resJson.kodeGanda) && resJson.kodeGanda.length > 0) {
+            toast.warning(`Kode dipakai lebih dari satu titik: ${resJson.kodeGanda.join(', ')}`, { duration: 10000 });
           }
         })
-        .catch(() => {});
+        .catch(() => toast.error('Gagal menyimpan ke database. Data hanya tampil di perangkat ini.', { duration: 10000 }));
     } catch (err: any) {
       console.error('Error memproses file GeoJSON:', err);
       toast.error('Gagal membaca file: ' + (err?.message || 'Format tidak sesuai'));

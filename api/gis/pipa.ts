@@ -1,6 +1,45 @@
 import { neon } from '@neondatabase/serverless';
 import { publicDbError, requireUser } from '../_lib/auth.js';
 
+function teks(v: unknown): string | undefined {
+  const s = String(v ?? '').trim();
+  return s === '' || s === '-' ? undefined : s;
+}
+
+/** Angka dari teks berkas QGIS; koma desimal ("1,5") diterima. */
+function angka(v: unknown): number | null {
+  const s = String(v ?? '').trim().replace(',', '.').replace(/[^0-9.]/g, '');
+  const n = s === '' ? NaN : Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Diameter dalam mm. Kolom "diameter" berkas QGIS PDAM berisi inci (0,75 sampai 20),
+ * jadi nilai sampai 48 dianggap inci; nilai asli tetap tersimpan di kolom atribut.
+ */
+function diameterMm(props: Record<string, unknown>): number | null {
+  const mm = angka(props.diameter_mm);
+  if (mm !== null && mm > 0) return Math.round(mm);
+  const d = angka(props.diameter ?? props.dia);
+  if (d === null || d <= 0) return null;
+  return Math.round(d <= 48 ? d * 25.4 : d);
+}
+
+function tahun(v: unknown): number | null {
+  const n = angka(v);
+  return n !== null && Number.isInteger(n) && n >= 1900 && n <= 2100 ? n : null;
+}
+
+const KATEGORI_TITIK = ['reservoir', 'airvalve', 'washout', 'manometer', 'air_baku', 'bpt', 'ipa', 'dop'];
+
+/** Kategori titik: dari kolom kategori, atau dari nama berkas asalnya (mis. reservoir.geojson). */
+function kategoriTitik(props: Record<string, unknown>): string {
+  const k = teks(props.kategori);
+  if (k) return k.slice(0, 50);
+  const berkas = String(props.layer_source ?? '').toLowerCase().replace(/[\s-]+/g, '_');
+  return KATEGORI_TITIK.find((nama) => berkas.includes(nama)) ?? 'valve';
+}
+
 /** Atribut operasional valve dari tabel QGIS, hanya yang terisi. Kolom yang tidak ada di tabel dilewati. */
 function atributValve(info: Record<string, unknown> | null | undefined): Record<string, unknown> {
   if (!info) return {};
@@ -16,7 +55,14 @@ function atributValve(info: Record<string, unknown> | null | undefined): Record<
     ['put_pagi', 'putaran_pagi'],
     ['put_sore', 'putaran_sore'],
     ['keterangan', 'keterangan'],
+    ['diameter', 'diameter_asli'],
     ['thn_psng', 'tahun_pasang'],
+    ['thn_pmbgn', 'tahun_bangun'],
+    ['kpsts_trpsg', 'kapasitas_terpasang'],
+    ['elevasi', 'elevasi'],
+    ['pjng_bngnn', 'panjang_bangunan_m'],
+    ['lebar_bngnn', 'lebar_bangunan_m'],
+    ['tinggi_bngnn', 'tinggi_bangunan_m'],
     ['tgl_survey', 'tgl_survey'],
   ];
   for (const [kolom, nama] of peta) {
@@ -58,6 +104,7 @@ export default async function handler(req: any, res: any) {
 
       let savedPipes = 0;
       let savedValves = 0;
+      const kodeGanda = new Set<string>();
 
       // Filter fitur LineString / MultiLineString (Jalur Pipa)
       const lines = features.filter((f: any) => {
@@ -80,7 +127,9 @@ export default async function handler(req: any, res: any) {
       // 1. Batch insert garis pipa (LineString / MultiLineString)
       if (lines.length > 0) {
         if (existingTables.has('gis_pipa')) {
-          try { await sql.query('TRUNCATE TABLE gis_pipa'); } catch {}
+          // Atribut asli berkas (SPAM, sumber, zona, dll.) disimpan utuh supaya tidak hilang saat diunggah.
+          await sql.query('ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS atribut JSONB');
+          const tulis = [sql.query('TRUNCATE TABLE gis_pipa')];
           for (let i = 0; i < lines.length; i += 50) {
             const chunk = lines.slice(i, i + 50);
             const valueClauses: string[] = [];
@@ -89,27 +138,35 @@ export default async function handler(req: any, res: any) {
 
             for (const item of chunk) {
               const props = item.properties || {};
-              const geomStr = JSON.stringify(item.geometry);
-              const kode = String(props.kode_pipa || props.kode || `P-${savedPipes + 1}`).slice(0, 50);
-              const nama = String(props.nama_jalur || props.nama || props.name || `Pipa ${savedPipes + 1}`).slice(0, 255);
-              const kategori = String(props.kategori || props.jns_pipa || 'Distribusi').slice(0, 50);
-              const material = String(props.material || props.materipipa || 'PVC').slice(0, 50);
-              const rawDiam = String(props.diameter_mm || props.diameter || props.dia || '100').replace(/[^\d.]/g, '');
-              const diameter = Math.round(Number(rawDiam)) || 100;
-              const panjang = Number(props.panjang_m || props.panjang) || 0;
-
-              valueClauses.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, ST_SetSRID(ST_GeomFromGeoJSON($${pIdx++}), 4326))`);
-              params.push(kode, nama, kategori, material, diameter, panjang, geomStr);
               savedPipes++;
-            }
-
-            if (valueClauses.length > 0) {
-              await sql.query(
-                `INSERT INTO gis_pipa (kode_pipa, nama_jalur, kategori, material, diameter_mm, panjang_m, geom) VALUES ${valueClauses.join(', ')}`,
-                params
+              valueClauses.push(
+                `($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, NULL, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}::jsonb, ST_SetSRID(ST_GeomFromGeoJSON($${pIdx++}), 4326))`,
+              );
+              params.push(
+                String(props.kode_pipa || props.kode || `P-${savedPipes}`).slice(0, 50),
+                String(props.nama_jalur || props.nama || props.name || `Pipa ${savedPipes}`).slice(0, 255),
+                String(props.kategori || props.jns_pipa || 'Distribusi').slice(0, 50),
+                String(props.material || props.materipipa || '-').slice(0, 50),
+                diameterMm(props) ?? 100,
+                angka(props.panjang_m ?? props.panjang) ?? 0,
+                String(props.status || props.kondisi || '-').slice(0, 30),
+                tahun(props.tahun_pasang ?? props.thn_pasang),
+                String(props.zona_dma || props.zona || '-').slice(0, 100),
+                String(props.sumber_air || props.sumber || '-').slice(0, 100),
+                JSON.stringify(props),
+                JSON.stringify(item.geometry),
               );
             }
+
+            tulis.push(
+              sql.query(
+                `INSERT INTO gis_pipa (kode_pipa, nama_jalur, kategori, material, diameter_mm, panjang_m, tekanan_bar, status, tahun_pasang, zona_dma, sumber_air, atribut, geom) VALUES ${valueClauses.join(', ')}`,
+                params,
+              ),
+            );
           }
+          // Satu transaksi: data lama hanya terhapus bila seluruh data baru berhasil masuk.
+          await sql.transaction(tulis);
         }
 
         if (existingTables.has('existing')) {
@@ -147,7 +204,9 @@ export default async function handler(req: any, res: any) {
       // 2. Batch insert titik aksesoris (Point)
       if (points.length > 0) {
         if (existingTables.has('gis_aksesoris')) {
-          try { await sql.query('TRUNCATE TABLE gis_aksesoris'); } catch {}
+          await sql.query('ALTER TABLE gis_aksesoris ADD COLUMN IF NOT EXISTS atribut JSONB');
+          const tulis = [sql.query('TRUNCATE TABLE gis_aksesoris')];
+          const kodeTerpakai = new Map<string, number>();
           for (let i = 0; i < points.length; i += 50) {
             const chunk = points.slice(i, i + 50);
             const valueClauses: string[] = [];
@@ -156,25 +215,32 @@ export default async function handler(req: any, res: any) {
 
             for (const item of chunk) {
               const props = item.properties || {};
-              const geomStr = JSON.stringify(item.geometry);
-              const kode = String(props.kode_aksesoris || props.kode || `V-${savedValves + 1}`).slice(0, 50);
-              const nama = String(props.nama_aksesoris || props.jns_valve || props.nama || 'Aksesoris').slice(0, 255);
-              const kategori = String(props.kategori || 'valve').slice(0, 50);
-              const tipe = String(props.tipe || props.fungsi || 'Distribusi').slice(0, 50);
-              const kondisi = String(props.kondisi || 'Baik').slice(0, 50);
-
-              valueClauses.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, ST_SetSRID(ST_GeomFromGeoJSON($${pIdx++}), 4326))`);
-              params.push(kode, nama, kategori, tipe, kondisi, geomStr);
               savedValves++;
-            }
-
-            if (valueClauses.length > 0) {
-              await sql.query(
-                `INSERT INTO gis_aksesoris (kode_aksesoris, nama_aksesoris, kategori, tipe, kondisi, geom) VALUES ${valueClauses.join(', ')}`,
-                params
+              // Kolom kode wajib unik; kode ganda di berkas diberi akhiran dan dicatat, bukan ditolak diam-diam.
+              const kodeAsli = String(props.kode_aksesoris || props.kode || `V-${savedValves}`).slice(0, 44);
+              const ke = (kodeTerpakai.get(kodeAsli) ?? 0) + 1;
+              kodeTerpakai.set(kodeAsli, ke);
+              if (ke > 1) kodeGanda.add(kodeAsli);
+              valueClauses.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}::jsonb, ST_SetSRID(ST_GeomFromGeoJSON($${pIdx++}), 4326))`);
+              params.push(
+                ke > 1 ? `${kodeAsli}#${ke}` : kodeAsli,
+                String(props.nama_aksesoris || props.jns_valve || props.nama || 'Aksesoris').slice(0, 255),
+                kategoriTitik(props),
+                String(props.tipe || props.fungsi || '-').slice(0, 100),
+                String(props.kondisi || '-').slice(0, 50),
+                JSON.stringify(props),
+                JSON.stringify(item.geometry),
               );
             }
+
+            tulis.push(
+              sql.query(
+                `INSERT INTO gis_aksesoris (kode_aksesoris, nama_aksesoris, kategori, tipe, kondisi, atribut, geom) VALUES ${valueClauses.join(', ')}`,
+                params,
+              ),
+            );
           }
+          await sql.transaction(tulis);
         }
 
         if (existingTables.has('valve')) {
@@ -214,6 +280,7 @@ export default async function handler(req: any, res: any) {
         savedPipes,
         savedValves,
         savedCount: savedPipes + savedValves,
+        kodeGanda: Array.from(kodeGanda),
         message: `Berhasil mengunggah ${savedPipes} pipa dan ${savedValves} aksesoris ke Neon Cloud!`,
       });
     } catch (postErr: any) {
@@ -301,8 +368,9 @@ export default async function handler(req: any, res: any) {
           tahun_pasang,
           zona_dma,
           sumber_air,
+          to_jsonb(g)->'atribut' as atribut,
           ST_AsGeoJSON(geom)::json as geometry
-        FROM gis_pipa
+        FROM gis_pipa g
         WHERE geom IS NOT NULL
       `);
 
@@ -323,6 +391,8 @@ export default async function handler(req: any, res: any) {
             tahun_pasang: r.tahun_pasang,
             zona_dma: r.zona_dma,
             sumber_air: r.sumber_air,
+            spam: teks(r.atribut?.spam) ?? '-',
+            ...(teks(r.atribut?.diameter) ? { diameter_asli: r.atribut.diameter } : {}),
             layer_source: 'gis_pipa.geojson',
           },
         });
@@ -487,8 +557,8 @@ export default async function handler(req: any, res: any) {
           kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
-        FROM gis_aksesoris WHERE geom IS NOT NULL
+          to_jsonb(g)->'atribut' as info
+        FROM gis_aksesoris g WHERE geom IS NOT NULL
       `);
     }
 
@@ -505,7 +575,7 @@ export default async function handler(req: any, res: any) {
             kategori: a.kategori,
             tipe: a.tipe,
             kondisi: a.kondisi,
-            diameter_mm: a.diameter_mm,
+            diameter_mm: a.diameter_mm ?? (a.info ? diameterMm(a.info) : null),
             ...atributValve(a.info),
             layer_source: a.kategori ? `${a.kategori}.geojson` : 'valve.geojson',
           },
