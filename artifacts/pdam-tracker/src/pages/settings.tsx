@@ -49,6 +49,8 @@ export default function Settings() {
 
   // Upload States
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const restoreInputRef = useRef<HTMLInputElement>(null);
+  const [isRestoringBackup, setIsRestoringBackup] = useState<boolean>(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [parsingProgress, setParsingProgress] = useState<{ current: number; total: number; fileName: string } | null>(null);
   const [fileSummaries, setFileSummaries] = useState<{ name: string; rows: number; size: number }[]>([]);
@@ -434,6 +436,63 @@ export default function Settings() {
     } finally {
       setIsSyncingCloud(false);
       setCloudProgress(null);
+    }
+  };
+
+  // Pulihkan dari file backup (.json) — mendukung file besar (>5MB) via IndexedDB + auto-sync ke Neon Cloud
+  const handleRestoreBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsRestoringBackup(true);
+    const toastId = toast.loading(`Membaca & memulihkan "${file.name}"...`);
+
+    try {
+      const content = await file.text();
+      const res = await pdamService.restoreDatabaseBackup(content);
+      if (!res.ok) {
+        toast.error(res.reason || 'Gagal memulihkan database dari file JSON.', { id: toastId, duration: 8000 });
+        return;
+      }
+
+      const restoredCount = res.count || 0;
+      toast.success(
+        `Berhasil memulihkan ${restoredCount.toLocaleString('id-ID')} data pelanggan ke perangkat ini! Mengirim ke Neon Cloud...`,
+        { id: toastId }
+      );
+
+      // Langsung kirim hasil restore ke database Neon Cloud agar semua perangkat otomatis ikut terupdate
+      const restoredRecords = pdamService.getPelangganList();
+      if (restoredRecords.length > 0) {
+        setIsSyncingCloud(true);
+        setCloudProgress({ mode: 'push', sent: 0, total: restoredRecords.length });
+        try {
+          const cloudRes = await pdamService.pushToCloud(restoredRecords, 'replace', (sent, total) => {
+            setCloudProgress({ mode: 'push', sent, total });
+          });
+          if (cloudRes.ok) {
+            toast.success(
+              `Sinkronisasi selesai! ${restoredRecords.length.toLocaleString('id-ID')} data pelanggan kini tersimpan di Neon Cloud.`
+            );
+          } else {
+            toast.error(
+              `Data berhasil dipulihkan di perangkat ini, namun gagal kirim ke Neon Cloud: ${cloudRes.error}`,
+              { duration: 8000 }
+            );
+          }
+        } finally {
+          setIsSyncingCloud(false);
+          setCloudProgress(null);
+        }
+      }
+    } catch (err: any) {
+      toast.error(`Gagal memproses file backup: ${err?.message || 'File rusak atau terlalu besar.'}`, {
+        id: toastId,
+        duration: 8000,
+      });
+    } finally {
+      setIsRestoringBackup(false);
+      e.target.value = '';
     }
   };
 
@@ -1393,34 +1452,30 @@ export default function Settings() {
                   </div>
                   <div>
                     <input
+                      ref={restoreInputRef}
                       type="file"
-                      accept=".json"
+                      accept=".json,application/json"
                       id="restore-backup-input"
                       className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = (event) => {
-                          const content = event.target?.result as string;
-                          const res = pdamService.restoreDatabaseBackup(content);
-                          if (res.ok) {
-                            toast.success(`Berhasil memulihkan ${res.count?.toLocaleString('id-ID')} data pelanggan ke perangkat ini!`);
-                          } else {
-                            toast.error(res.reason || 'Gagal memulihkan database.');
-                          }
-                        };
-                        reader.readAsText(file);
-                        e.target.value = '';
-                      }}
+                      onChange={handleRestoreBackupFile}
                     />
                     <Button
                       variant="outline"
-                      onClick={() => document.getElementById('restore-backup-input')?.click()}
+                      disabled={isRestoringBackup || isSyncingCloud}
+                      onClick={() => restoreInputRef.current?.click()}
                       className="w-full"
                     >
-                      <UploadCloud className="w-3.5 h-3.5" />
-                      <span>Pilih file backup (.json) &amp; pulihkan</span>
+                      {isRestoringBackup ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Memulihkan file backup...</span>
+                        </>
+                      ) : (
+                        <>
+                          <UploadCloud className="w-3.5 h-3.5" />
+                          <span>Pilih file backup (.json) &amp; pulihkan</span>
+                        </>
+                      )}
                     </Button>
                   </div>
                 </div>

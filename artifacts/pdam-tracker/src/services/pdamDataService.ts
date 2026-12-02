@@ -1700,7 +1700,7 @@ class PdamDataService {
       snapshots: this.snapshots,
       activeSnapshotId: this.activeSnapshotId,
     };
-    const jsonStr = JSON.stringify(backupData, null, 2);
+    const jsonStr = JSON.stringify(backupData);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1714,39 +1714,114 @@ class PdamDataService {
 
   /**
    * Pulihkan database lokal dari file JSON backup.
+   * Tahan terhadap file besar (>5MB) dengan IndexedDB persistence dan mempertahankan 321 dekade bawaan.
    */
-  public restoreDatabaseBackup(jsonString: string): { ok: boolean; count?: number; reason?: string } {
+  public async restoreDatabaseBackup(
+    jsonString: string
+  ): Promise<{ ok: boolean; count?: number; reason?: string }> {
     try {
-      const data = JSON.parse(jsonString);
-      if (!data || !Array.isArray(data.pelanggan)) {
-        return { ok: false, reason: 'Format file backup tidak valid (properti pelanggan tidak ditemukan).' };
+      const cleaned = jsonString.replace(/^\uFEFF/, '').trim();
+      if (!cleaned) {
+        return { ok: false, reason: 'File backup JSON kosong.' };
       }
 
-      this.pelanggan = data.pelanggan;
-      if (Array.isArray(data.wilayah) && data.wilayah.length > 0) {
-        this.wilayah = data.wilayah;
+      const data = JSON.parse(cleaned);
+      const importedPelanggan: Pelanggan[] | null = Array.isArray(data)
+        ? data
+        : data && Array.isArray(data.pelanggan)
+        ? data.pelanggan
+        : null;
+
+      if (!importedPelanggan) {
+        return {
+          ok: false,
+          reason: 'Format file backup tidak valid (properti "pelanggan" tidak ditemukan).',
+        };
+      }
+
+      if (importedPelanggan.length === 0) {
+        return {
+          ok: false,
+          reason: 'File backup JSON tidak memiliki data pelanggan (0 baris).',
+        };
+      }
+
+      // Gabungkan acuan wilayah dengan DEFAULT_WILAYAH_LIST agar 321 dekade resmi tidak pernah hilang
+      if (!Array.isArray(data) && Array.isArray(data.wilayah) && data.wilayah.length > 0) {
+        const mergedMap = new Map<string, WilayahAcuan>(
+          DEFAULT_WILAYAH_LIST.map((w) => [w.kode, w])
+        );
+        for (const w of data.wilayah as WilayahAcuan[]) {
+          if (!w?.kode) continue;
+          const def = mergedMap.get(w.kode);
+          if (def && (!w.nama || w.nama === w.kode || w.nama.startsWith('Wilayah ' + w.kode))) {
+            mergedMap.set(w.kode, { ...w, nama: def.nama, namaKecamatan: def.namaKecamatan });
+          } else {
+            mergedMap.set(w.kode, w);
+          }
+        }
+        this.wilayah = Array.from(mergedMap.values()).sort((a, b) => a.kode.localeCompare(b.kode));
         this.safePersist(STORAGE_KEYS.WILAYAH, this.wilayah);
-      }
-      if (Array.isArray(data.snapshots)) {
-        this.snapshots = data.snapshots;
-        this.persistSnapshotMeta();
-      }
-      if (data.activeSnapshotId) {
-        this.activeSnapshotId = data.activeSnapshotId;
-        localStorage.setItem(STORAGE_KEYS.ACTIVE_SNAPSHOT_ID, data.activeSnapshotId);
       }
 
       // Recompute anomalies across imported data
-      for (const p of this.pelanggan) {
+      for (const p of importedPelanggan) {
         refreshAnomaly(p);
       }
-      detectColocationAnomalies(this.pelanggan);
+      detectColocationAnomalies(importedPelanggan);
 
-      this.writeWithPruning(STORAGE_KEYS.PELANGGAN, this.pelanggan);
+      this.pelanggan = importedPelanggan;
+
+      const now = new Date();
+      if (!Array.isArray(data) && Array.isArray(data.snapshots) && data.snapshots.length > 0) {
+        this.snapshots = data.snapshots;
+        this.activeSnapshotId =
+          data.activeSnapshotId && this.snapshots.some((s) => s.id === data.activeSnapshotId)
+            ? data.activeSnapshotId
+            : this.snapshots[0].id;
+      } else {
+        const snapId = newSnapshotId(now);
+        const flagged = this.pelanggan.filter((p) => p.is_flagged).length;
+        const restoredSnap: UploadSnapshot = {
+          id: snapId,
+          filename: 'Restore_Backup.json',
+          uploaded_at: now.toISOString(),
+          uploader_name: 'Pemulihan Cadangan',
+          uploader_role: 'Admin Data',
+          total_rows: this.pelanggan.length,
+          valid_rows: this.pelanggan.length - flagged,
+          flagged_rows: flagged,
+          error_rows: 0,
+          mode: 'replace',
+          is_active: true,
+          notes: `Dipulihkan dari file backup JSON (${this.pelanggan.length.toLocaleString('id-ID')} pelanggan).`,
+        };
+        this.snapshots = [restoredSnap, ...this.snapshots.map((s) => ({ ...s, is_active: false }))];
+        this.activeSnapshotId = snapId;
+      }
+
+      this.persistSnapshotMeta();
+
+      // Simpan ke localStorage bila muat (<5MB), dan WAJIB simpan penuh ke IndexedDB agar tidak gagal StorageQuotaError!
+      try {
+        this.writeWithPruning(STORAGE_KEYS.PELANGGAN, this.pelanggan);
+      } catch (e) {
+        console.warn('localStorage penuh saat restore JSON, data penuh disimpan di IndexedDB:', e);
+      }
+      await idbSet('current_pelanggan_dataset', this.pelanggan).catch((err) => {
+        console.warn('Gagal simpan IndexedDB saat restore:', err);
+      });
+      if (this.activeSnapshotId) {
+        idbSet(`archive_${this.activeSnapshotId}`, this.pelanggan).catch(() => {});
+      }
+      try {
+        localStorage.removeItem(STORAGE_KEYS.CLOUD_SIGNATURE);
+      } catch {}
+
       this.notify();
       return { ok: true, count: this.pelanggan.length };
     } catch (err: any) {
-      return { ok: false, reason: err.message || 'Gagal membaca file JSON backup.' };
+      return { ok: false, reason: err?.message || 'Gagal membaca file JSON backup.' };
     }
   }
 }
