@@ -1,30 +1,26 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { usePdamData } from '@/hooks/usePdamData';
 import { useAuth } from '@/contexts/AuthContext';
-import { Pelanggan, WilayahAcuan } from '@/types/pdam';
 import {
-  pdamService,
   kecamatanName,
   KECAMATAN_LIST,
-  KECAMATAN_BOUNDS,
-  boundsCenter,
 } from '@/services/pdamDataService';
 import {
   generateOutlierPdfReport,
   PelangganOutlierItem,
 } from '@/services/pdfReportService';
+import { generateOutlierExcelReport } from '@/services/excelReportService';
+import {
+  analyzeSpatialOutliersDbscanKnn,
+  isEstimatedPoint,
+} from '@/services/spatialOutlierService';
 import { toast } from 'sonner';
 import {
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import {
   Select,
@@ -33,100 +29,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
-  SearchCheck,
-  AlertTriangle,
-  MapPin,
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
   Download,
   ExternalLink,
   Filter,
-  Info,
-  Crosshair,
-  CheckCircle2,
-  Ruler,
-  BarChart3,
-  Eye,
-  Map as MapIcon,
   FileText,
   RefreshCw,
-  Sparkles,
-  ArrowRight,
-  AlertOctagon,
 } from 'lucide-react';
 
-// ── Haversine distance formula (returns meters) ──
-function haversineDistance(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number,
-): number {
-  const R = 6371000; // Earth radius in meters
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
 function formatDistance(meters: number): string {
+  if (!Number.isFinite(meters)) return '-';
   if (meters < 1000) return `${Math.round(meters)} m`;
   return `${(meters / 1000).toFixed(2)} km`;
 }
 
 function formatNumber(n: number): string {
   return n.toLocaleString('id-ID');
-}
-
-function isEstimatedPoint(p: Pelanggan): boolean {
-  return (p.flag_reasons || []).some((r) => {
-    const low = r.toLowerCase();
-    return low.includes('belum ada titik gps') || low.includes('estimasi');
-  });
-}
-
-interface DekadeClusterInfo {
-  wilayah: WilayahAcuan;
-  centerLat: number;
-  centerLng: number;
-  naturalRadius: number; // Radius sebaran alami (P85) pelanggan di dekade ini (meter)
-  sampleCount: number;
-  isEmpirical: boolean; // true jika dihitung dari median titik GPS aktual pelanggan
-}
-
-// ── Find nearest real dekade cluster to a given GPS coordinate ──
-function findNearestDekadeCluster(
-  lat: number,
-  lng: number,
-  clusters: DekadeClusterInfo[],
-): { cluster: DekadeClusterInfo; distance: number } | null {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || clusters.length === 0) return null;
-
-  let nearest: DekadeClusterInfo | null = null;
-  let minDistance = Infinity;
-
-  for (let i = 0; i < clusters.length; i++) {
-    const c = clusters[i];
-    // Pre-filter cepat berbasis derajat (~15 km) bila sudah menemukan kandidat dekat
-    if (minDistance < 15000) {
-      const dLatDeg = Math.abs(lat - c.centerLat);
-      const dLngDeg = Math.abs(lng - c.centerLng);
-      if (dLatDeg > 0.15 || dLngDeg > 0.15) continue;
-    }
-    const d = haversineDistance(lat, lng, c.centerLat, c.centerLng);
-    if (d < minDistance) {
-      minDistance = d;
-      nearest = c;
-    }
-  }
-
-  return nearest ? { cluster: nearest, distance: minDistance } : null;
 }
 
 type SortField = 'distance' | 'kode' | 'nama' | 'wilayah' | 'kesesuaian';
@@ -137,10 +58,12 @@ export default function DataCorrection() {
   const { user } = useAuth();
   const { pelanggan, wilayah } = usePdamData();
 
-  // ── Filter State ──
+  // ── Filter & Spatial Algorithm State ──
   const [selectedKecamatan, setSelectedKecamatan] = useState<string>('all');
   const [selectedWilayah, setSelectedWilayah] = useState<string>('all');
   const [distanceThreshold, setDistanceThreshold] = useState<number>(500); // meters
+  const [dbscanEpsMeters, setDbscanEpsMeters] = useState<number>(350); // DBSCAN epsilon (m)
+  const [knnK, setKnnK] = useState<number>(15); // kNN neighbors
   const [anomalyCategory, setAnomalyCategory] = useState<AnomalyCategory>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortField, setSortField] = useState<SortField>('distance');
@@ -148,212 +71,17 @@ export default function DataCorrection() {
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
 
-  // ── Build wilayah map for fast lookup ──
-  const wilayahMap = useMemo(() => {
-    const map = new Map<string, WilayahAcuan>();
-    for (const w of wilayah) map.set(w.kode, w);
-    return map;
-  }, [wilayah]);
-
-  // ── Hitung Titik Pusat Sebenarnya (Robust Median Centroid) & Radius Sebaran Alami (P85) tiap Dekade ──
-  // Mengatasi masalah titik acuan statis (DEFAULT_WILAYAH_LIST) yang meleset 3-13 km dari lokasi riil desa/dekade,
-  // sekaligus tahan terhadap titik mencar ekstrem (mis. titik nyasar ke luar pulau / kecamatan lain).
-  const { dekadeClusterMap, activeDekadeClusters } = useMemo(() => {
-    const byWilayah = new Map<string, Pelanggan[]>();
-
-    for (const p of pelanggan) {
-      if (
-        !Number.isFinite(p.latitude) ||
-        !Number.isFinite(p.longitude) ||
-        (p.latitude === 0 && p.longitude === 0)
-      ) {
-        continue;
-      }
-      if (isEstimatedPoint(p)) continue;
-      // Hanya gunakan koordinat valid di daratan Pulau Lombok untuk menghitung pusat klaster
-      if (
-        p.latitude < -9.2 ||
-        p.latitude > -8.1 ||
-        p.longitude < 115.7 ||
-        p.longitude > 116.8
-      ) {
-        continue;
-      }
-
-      let list = byWilayah.get(p.kode_wilayah);
-      if (!list) {
-        list = [];
-        byWilayah.set(p.kode_wilayah, list);
-      }
-      list.push(p);
-    }
-
-    const clusterMap = new Map<string, DekadeClusterInfo>();
-    const activeList: DekadeClusterInfo[] = [];
-
-    for (const [kode, pts] of byWilayah.entries()) {
-      const wRef = wilayahMap.get(kode);
-      if (pts.length >= 3) {
-        // Tahap 1: Median awal (tahan terhadap hingga 50% titik mencar ekstrem)
-        const lats = pts.map((p) => p.latitude).sort((a, b) => a - b);
-        const lngs = pts.map((p) => p.longitude).sort((a, b) => a - b);
-        const mid = Math.floor(pts.length / 2);
-        const medLat0 = lats[mid];
-        const medLng0 = lngs[mid];
-
-        // Tahap 2: Pertajam pusat klaster hanya dari inlier inti (<= 2.5 km dari median awal, atau 75% terdekat)
-        const withDist0 = pts
-          .map((p) => ({
-            p,
-            d: haversineDistance(p.latitude, p.longitude, medLat0, medLng0),
-          }))
-          .sort((a, b) => a.d - b.d);
-
-        let core = withDist0.filter((x) => x.d <= 2500);
-        if (core.length < Math.min(3, pts.length)) {
-          core = withDist0.slice(0, Math.max(3, Math.ceil(pts.length * 0.75)));
-        }
-
-        const coreLats = core.map((x) => x.p.latitude).sort((a, b) => a - b);
-        const coreLngs = core.map((x) => x.p.longitude).sort((a, b) => a - b);
-        const coreMid = Math.floor(core.length / 2);
-        const centerLat = coreLats[coreMid];
-        const centerLng = coreLngs[coreMid];
-
-        // Tahap 3: Hitung Radius Sebaran Alami (Persentil ke-85 dari klaster inti), dibatasi 250m - 1.600m
-        const coreDists = core
-          .map((x) => haversineDistance(x.p.latitude, x.p.longitude, centerLat, centerLng))
-          .sort((a, b) => a - b);
-        const p85 = coreDists[Math.floor(coreDists.length * 0.85)] || 350;
-        const naturalRadius = Math.max(250, Math.min(1600, p85));
-
-        const wilayahObj: WilayahAcuan = wRef
-          ? { ...wRef, centerLat, centerLng }
-          : {
-              kode,
-              nama: pts[0].nama_wilayah || `Wilayah ${kode}`,
-              kodeKecamatan: pts[0].kode_kecamatan || kode.slice(0, 2),
-              namaKecamatan: kecamatanName(pts[0].kode_kecamatan || kode.slice(0, 2)),
-              centerLat,
-              centerLng,
-              warna: '#0284c7',
-            };
-
-        const info: DekadeClusterInfo = {
-          wilayah: wilayahObj,
-          centerLat,
-          centerLng,
-          naturalRadius,
-          sampleCount: pts.length,
-          isEmpirical: true,
-        };
-        clusterMap.set(kode, info);
-        activeList.push(info);
-      }
-    }
-
-    // Fallback untuk wilayah yang punya < 3 titik GPS aktual
-    for (const w of wilayah) {
-      if (!clusterMap.has(w.kode) && Number.isFinite(w.centerLat) && Number.isFinite(w.centerLng)) {
-        const info: DekadeClusterInfo = {
-          wilayah: w,
-          centerLat: w.centerLat,
-          centerLng: w.centerLng,
-          naturalRadius: 500,
-          sampleCount: byWilayah.get(w.kode)?.length ?? 0,
-          isEmpirical: false,
-        };
-        clusterMap.set(w.kode, info);
-      }
-    }
-
-    return { dekadeClusterMap: clusterMap, activeDekadeClusters: activeList };
-  }, [pelanggan, wilayah, wilayahMap]);
-
-  // ── Enriched data with real distance to dekade cluster + accurate wrong-dekade detection ──
-  const enrichedData = useMemo(() => {
-    const result: PelangganOutlierItem[] = [];
-    for (const p of pelanggan) {
-      if (
-        !Number.isFinite(p.latitude) ||
-        !Number.isFinite(p.longitude) ||
-        (p.latitude === 0 && p.longitude === 0)
-      ) {
-        continue;
-      }
-
-      const isEst = isEstimatedPoint(p);
-      const ownCluster = dekadeClusterMap.get(p.kode_wilayah);
-      const wRef = wilayahMap.get(p.kode_wilayah);
-
-      let distanceToCenter = 0;
-      let wilayahCenter: { lat: number; lng: number } | null = null;
-      let wilayahNamaAcuan = wRef?.nama || p.nama_wilayah || `Wilayah ${p.kode_wilayah}`;
-      const ownNaturalRadius = ownCluster?.naturalRadius ?? 500;
-
-      if (ownCluster) {
-        wilayahCenter = { lat: ownCluster.centerLat, lng: ownCluster.centerLng };
-        wilayahNamaAcuan = ownCluster.wilayah.nama;
-        distanceToCenter = haversineDistance(
-          p.latitude,
-          p.longitude,
-          ownCluster.centerLat,
-          ownCluster.centerLng,
-        );
-      } else if (p.kode_kecamatan && KECAMATAN_BOUNDS[p.kode_kecamatan]) {
-        const [cLat, cLng] = boundsCenter(KECAMATAN_BOUNDS[p.kode_kecamatan]);
-        wilayahCenter = { lat: cLat, lng: cLng };
-        wilayahNamaAcuan = `Kec. ${kecamatanName(p.kode_kecamatan)} (Estimasi Pusat)`;
-        distanceToCenter = haversineDistance(p.latitude, p.longitude, cLat, cLng);
-      }
-
-      // Cari klaster dekade nyata terdekat dari titik GPS pelanggan
-      const nearest = findNearestDekadeCluster(
-        p.latitude,
-        p.longitude,
-        activeDekadeClusters,
-      );
-      const nearestCluster = nearest?.cluster ?? null;
-      const distanceToDetectedCenter = nearest?.distance ?? 0;
-
-      // Pelanggan dinyatakan "Beda Dekade (Nyasar ke Dekade Lain)" HANYA JIKA:
-      // 1. Bukan titik estimasi (memiliki koordinat GPS nyata)
-      // 2. Berada di luar radius sebaran alami dekadenya sendiri (> max(350m, radiusAlami * 1.15))
-      // 3. Klaster dekade terdekat berbeda dengan dekade terdaftar
-      // 4. Titik GPS benar-benar masuk ke dalam klaster dekade lain tersebut (<= max(550m, radiusTarget * 1.3))
-      //    dan jaraknya secara signifikan lebih dekat ke pusat dekade lain (< 65% jarak ke pusat dekade sendiri)
-      const isWrongDekade = Boolean(
-        !isEst &&
-          nearestCluster &&
-          nearestCluster.wilayah.kode !== p.kode_wilayah &&
-          distanceToCenter > Math.max(350, ownNaturalRadius * 1.15) &&
-          distanceToDetectedCenter <= Math.max(550, nearestCluster.naturalRadius * 1.3) &&
-          distanceToDetectedCenter < distanceToCenter * 0.65,
-      );
-
-      // Bila titik pelanggan sesuai dekade (atau mencar jauh di luar klaster manapun),
-      // tampilkan dekade terdeteksi sesuai status riilnya agar tidak menyesatkan
-      const detectedWilayah: WilayahAcuan | null = isWrongDekade
-        ? nearestCluster!.wilayah
-        : distanceToCenter <= Math.max(500, ownNaturalRadius * 1.25)
-        ? ownCluster?.wilayah ?? wRef ?? null
-        : nearestCluster && distanceToDetectedCenter <= Math.max(800, nearestCluster.naturalRadius * 1.5)
-        ? nearestCluster.wilayah
-        : null;
-
-      result.push({
-        ...p,
-        distanceToCenter,
-        wilayahCenter,
-        wilayahNamaAcuan,
-        detectedWilayah,
-        distanceToDetectedCenter,
-        isWrongDekade,
-        ownNaturalRadius,
-      });
-    }
-    return result;
-  }, [pelanggan, dekadeClusterMap, activeDekadeClusters, wilayahMap]);
+  // ── Hybrid DBSCAN + k-Nearest Neighbor (kNN) Spatial Outlier & Wrong-Dekade Engine ──
+  const { items: enrichedData } = useMemo(
+    () =>
+      analyzeSpatialOutliersDbscanKnn(pelanggan, wilayah, {
+        dbscanEpsMeters,
+        dbscanMinPts: 4,
+        knnK,
+        knnMaxRadiusMeters: Math.max(1200, dbscanEpsMeters * 3),
+      }),
+    [pelanggan, wilayah, dbscanEpsMeters, knnK],
+  );
 
   // ── Scoped data based on selected kecamatan and wilayah ──
   const scopedData = useMemo(() => {
@@ -373,13 +101,12 @@ export default function DataCorrection() {
     return wilayah.filter((w) => w.kodeKecamatan === selectedKecamatan);
   }, [wilayah, selectedKecamatan]);
 
-  // Helper: apakah titik pelanggan ini mencar (keluar dari sebaran alami dekadenya & melewati batas toleransi jarak)
+  // Helper: apakah titik pelanggan ini mencar (berstatus DBSCAN noise/klaster mikro di luar klaster utama dekadenya & jarak >= ambang batas)
   const isPointMencar = useCallback(
     (p: PelangganOutlierItem) => {
       if (isEstimatedPoint(p)) return false;
-      const minNatural = (p.ownNaturalRadius ?? 400) * 1.2;
-      const effectiveMinDist = Math.max(distanceThreshold, minNatural);
-      return p.distanceToCenter >= effectiveMinDist;
+      if (p.dbscanStatus === 'inlier') return false;
+      return p.distanceToCenter >= distanceThreshold;
     },
     [distanceThreshold],
   );
@@ -503,52 +230,39 @@ export default function DataCorrection() {
     );
   };
 
-  // ── Export to Excel (.xlsx) ──
+  // ── Export to Excel (.xlsx multi-sheet resmi) ──
   const handleExportExcel = useCallback(async () => {
     if (outliers.length === 0) {
       toast.error('Tidak ada data anomali untuk diekspor.');
       return;
     }
     try {
-      const XLSX = await import('xlsx');
-      const rows = outliers.map((p, idx) => ({
-        No: idx + 1,
-        Kode_Pelanggan: p.kode_pelanggan,
-        Nama_Pelanggan: p.nama_pelanggan,
-        Alamat: p.alamat,
-        Kode_Dekade_Terdaftar: p.kode_wilayah,
-        Dekade_Terdaftar: p.wilayahNamaAcuan,
-        Kode_Dekade_Terdeteksi: p.detectedWilayah?.kode ?? '-',
-        Dekade_Terdeteksi_GPS: p.detectedWilayah?.nama ?? '-',
-        Status_Kesesuaian: p.isWrongDekade ? 'BEDA DEKADE (SALAH WILAYAH)' : 'SESUAI DEKADE',
-        Kecamatan: kecamatanName(p.kode_kecamatan),
-        Latitude: p.latitude,
-        Longitude: p.longitude,
-        Lat_Pusat_Dekade: p.wilayahCenter?.lat ?? '',
-        Lng_Pusat_Dekade: p.wilayahCenter?.lng ?? '',
-        Jarak_ke_Pusat_Meter: Math.round(p.distanceToCenter),
-        Jarak_ke_Pusat_Km: (p.distanceToCenter / 1000).toFixed(3),
-        Status: p.status_sambungan,
-        Golongan: p.golongan,
-        Catatan_Flag: (p.flag_reasons || []).join('; '),
-      }));
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Koreksi Data');
-
-      // Auto column widths
-      const colWidths = Object.keys(rows[0] || {}).map((key) => ({
-        wch: Math.max(key.length, 15),
-      }));
-      ws['!cols'] = colWidths;
-
-      const filename = `Koreksi_Lokasi_PDAM_${selectedKecamatan === 'all' ? 'Semua' : `Kec_${selectedKecamatan}`}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-      XLSX.writeFile(wb, filename);
-      toast.success(`Berhasil mengunduh Excel (${formatNumber(outliers.length)} data).`);
+      await generateOutlierExcelReport({
+        outliers,
+        totalPelangganScoped: scopedData.length,
+        selectedKecamatan,
+        selectedWilayah,
+        distanceThreshold,
+        dbscanEpsMeters,
+        knnK,
+        auditorName: user?.name || 'Petugas GIS PDAM',
+        wilayahList: wilayah,
+      });
+      toast.success(`Laporan Excel (${formatNumber(outliers.length)} data) berhasil diunduh.`);
     } catch (e: any) {
       toast.error(e.message || 'Gagal mengekspor file Excel.');
     }
-  }, [outliers, selectedKecamatan]);
+  }, [
+    outliers,
+    scopedData.length,
+    selectedKecamatan,
+    selectedWilayah,
+    distanceThreshold,
+    dbscanEpsMeters,
+    knnK,
+    user,
+    wilayah,
+  ]);
 
   // ── Export to PDF Resmi ──
   const handleExportPdf = useCallback(() => {
@@ -569,6 +283,8 @@ export default function DataCorrection() {
             selectedKecamatan,
             selectedWilayah,
             distanceThreshold,
+            dbscanEpsMeters,
+            knnK,
             auditorName: user?.name || 'Petugas GIS PDAM',
             auditorRole: user?.role === 'admin' ? 'Administrator IT & GIS' : 'Petugas Verifikasi',
             wilayahList: wilayah,
@@ -590,6 +306,8 @@ export default function DataCorrection() {
     selectedKecamatan,
     selectedWilayah,
     distanceThreshold,
+    dbscanEpsMeters,
+    knnK,
     user,
     wilayah,
   ]);
@@ -859,7 +577,7 @@ export default function DataCorrection() {
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[12.5px] text-[#52525b] dark:text-zinc-300">
-                  Batas toleransi jarak
+                  Batas jarak titik mencar
                 </span>
                 <span className="rounded-full border border-dashed border-[#d4d4d8] dark:border-zinc-700 px-2.5 py-0.5 text-[11.5px] font-medium text-[#18181b] dark:text-zinc-100 tabular-nums">
                   {formatDistance(distanceThreshold)}
@@ -873,6 +591,62 @@ export default function DataCorrection() {
                 step={50}
                 className="py-1"
               />
+            </div>
+
+            {/* DBSCAN + kNN Spatial Parameters */}
+            <div className="space-y-3 pt-3 border-t border-[#e5e7eb] dark:border-zinc-800">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-medium text-[#18181b] dark:text-zinc-100">
+                  Metode DBSCAN + kNN
+                </span>
+                <span className="text-[11px] text-[#71717a] tabular-nums">
+                  ε {dbscanEpsMeters}m · k={knnK}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11.5px] text-[#71717a] dark:text-zinc-400 block">
+                  Radius klaster DBSCAN (ε)
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { val: 200, label: '200 m' },
+                    { val: 350, label: '350 m' },
+                    { val: 500, label: '500 m' },
+                  ].map((opt) => (
+                    <Button
+                      key={opt.val}
+                      type="button"
+                      size="sm"
+                      variant={dbscanEpsMeters === opt.val ? 'default' : 'outline'}
+                      onClick={() => setDbscanEpsMeters(opt.val)}
+                      className="h-7 px-2 text-[11.5px]"
+                    >
+                      {opt.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11.5px] text-[#71717a] dark:text-zinc-400 block">
+                  Tetangga terdekat kNN (k)
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[9, 15, 25].map((kVal) => (
+                    <Button
+                      key={kVal}
+                      type="button"
+                      size="sm"
+                      variant={knnK === kVal ? 'default' : 'outline'}
+                      onClick={() => setKnnK(kVal)}
+                      className="h-7 px-2 text-[11.5px]"
+                    >
+                      k = {kVal}
+                    </Button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {/* Search Input */}
@@ -989,7 +763,7 @@ export default function DataCorrection() {
                         </span>
                       </th>
                       <th className="py-2.5 px-3 font-medium">
-                        Dekade terdeteksi (GPS)
+                        Dekade terdeteksi (kNN)
                       </th>
                       <th
                         className="py-2.5 px-3 font-medium cursor-pointer hover:text-[#18181b] transition-colors text-center"
@@ -1004,7 +778,7 @@ export default function DataCorrection() {
                         onClick={() => toggleSort('distance')}
                       >
                         <span className="flex items-center justify-end gap-1">
-                          Jarak <SortIcon field="distance" />
+                          Jarak klaster <SortIcon field="distance" />
                         </span>
                       </th>
                       <th className="py-2.5 px-4 font-medium text-right">Tindakan</th>
@@ -1045,13 +819,20 @@ export default function DataCorrection() {
                             </td>
                             <td className="py-3 px-3">
                               {p.detectedWilayah ? (
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[12px] text-[#71717a] tabular-nums">
-                                    {p.detectedWilayah.kode}
-                                  </span>
-                                  <span className="text-[12.5px] font-medium text-[#18181b] dark:text-zinc-100">
-                                    {p.detectedWilayah.nama}
-                                  </span>
+                                <div className="flex flex-col">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[12px] text-[#71717a] tabular-nums">
+                                      {p.detectedWilayah.kode}
+                                    </span>
+                                    <span className="text-[12.5px] font-medium text-[#18181b] dark:text-zinc-100">
+                                      {p.detectedWilayah.nama}
+                                    </span>
+                                  </div>
+                                  {p.isWrongDekade && typeof p.knnConfidence === 'number' && p.knnTotalCount ? (
+                                    <span className="text-[11px] text-[#71717a] tabular-nums">
+                                      kNN {p.knnConfidence}% ({p.knnMatchCount}/{p.knnTotalCount} tetangga)
+                                    </span>
+                                  ) : null}
                                 </div>
                               ) : (
                                 <span className="text-[#71717a] text-[12px]">
@@ -1125,7 +906,7 @@ export default function DataCorrection() {
 
                                   <div className="space-y-1 p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-[#e5e7eb] dark:border-zinc-800">
                                     <p className="font-semibold text-[#18181b] dark:text-zinc-100">
-                                      Perbandingan dekade &amp; klaster
+                                      Analisis DBSCAN + kNN
                                     </p>
                                     <p className="text-[#71717a]">
                                       Terdaftar: <strong className="text-[#18181b] dark:text-zinc-100">{p.kode_wilayah} — {p.wilayahNamaAcuan}</strong>
@@ -1140,6 +921,11 @@ export default function DataCorrection() {
                                         <span>Di luar klaster ({formatDistance(p.distanceToCenter)})</span>
                                       )}
                                     </p>
+                                    {p.analysisReason && (
+                                      <p className="text-[11.5px] text-[#52525b] dark:text-zinc-400 pt-1 leading-relaxed">
+                                        {p.analysisReason}
+                                      </p>
+                                    )}
                                   </div>
 
                                   <div className="space-y-1 p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-[#e5e7eb] dark:border-zinc-800">

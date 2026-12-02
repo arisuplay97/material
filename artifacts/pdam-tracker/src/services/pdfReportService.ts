@@ -13,6 +13,18 @@ export interface PelangganOutlierItem extends Pelanggan {
   isWrongDekade: boolean;
   ownNaturalRadius?: number;
   isMencar?: boolean;
+  /** Hasil klasifikasi DBSCAN pada dekade terdaftar */
+  dbscanStatus?: 'inlier' | 'minor_cluster' | 'noise' | 'estimated';
+  /** Persentase keyakinan voting tetangga terdekat kNN (0-100) */
+  knnConfidence?: number;
+  /** Jumlah tetangga kNN yang cocok dengan dekade terdeteksi */
+  knnMatchCount?: number;
+  /** Total tetangga valid yang dievaluasi dalam kNN */
+  knnTotalCount?: number;
+  /** Jarak (meter) ke titik klaster DBSCAN terdekat dari dekade terdaftarnya sendiri */
+  distToOwnCluster?: number;
+  /** Penjelasan ringkas hasil analisis DBSCAN + kNN */
+  analysisReason?: string;
 }
 
 export interface PdfReportOptions {
@@ -21,12 +33,15 @@ export interface PdfReportOptions {
   selectedKecamatan: string;
   selectedWilayah: string;
   distanceThreshold: number;
+  dbscanEpsMeters?: number;
+  knnK?: number;
   auditorName: string;
   auditorRole: string;
   wilayahList: WilayahAcuan[];
 }
 
 function formatDistance(meters: number): string {
+  if (!Number.isFinite(meters)) return '-';
   if (meters < 1000) return `${Math.round(meters)} m`;
   return `${(meters / 1000).toFixed(2)} km`;
 }
@@ -35,6 +50,10 @@ function formatNumber(n: number): string {
   return n.toLocaleString('id-ID');
 }
 
+/**
+ * Laporan Resmi Koreksi Lokasi Pelanggan (A4 Landscape).
+ * Gaya tipografi korporat / instansi bersih tanpa ornamen warna mencolok.
+ */
 export function generateOutlierPdfReport(options: PdfReportOptions): void {
   const {
     outliers,
@@ -42,12 +61,13 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     selectedKecamatan,
     selectedWilayah,
     distanceThreshold,
+    dbscanEpsMeters = 350,
+    knnK = 15,
     auditorName,
     auditorRole,
     wilayahList,
   } = options;
 
-  // Setup A4 Landscape (297mm x 210mm)
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -56,209 +76,223 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
 
   const pageWidth = 297;
   const pageHeight = 210;
-  const marginX = 12;
-  const contentWidth = pageWidth - marginX * 2; // 273mm
+  const marginX = 14;
+  const contentWidth = pageWidth - marginX * 2; // 269 mm
+
+  // Restrained corporate palette (Swiss / official BUMD document)
+  const INK_PRIMARY: [number, number, number] = [17, 24, 39]; // #111827
+  const INK_SECONDARY: [number, number, number] = [75, 85, 99]; // #4B5563
+  const INK_MUTED: [number, number, number] = [107, 114, 128]; // #6B7280
+  const BRAND_BLUE: [number, number, number] = [15, 76, 129]; // #0F4C81
+  const ALERT_RED: [number, number, number] = [185, 28, 28]; // #B91C1C
+  const WARN_AMBER: [number, number, number] = [146, 64, 14]; // #92400E
+  const RULE_DARK: [number, number, number] = [31, 41, 55]; // #1F2937
+  const RULE_LIGHT: [number, number, number] = [209, 213, 219]; // #D1D5DB
+  const SURFACE_SUBTLE: [number, number, number] = [249, 250, 251]; // #F9FAFB
 
   const today = new Date();
-  const dateStr = today.toLocaleDateString('id-ID', {
+  const dateLong = today.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  const dateFull = today.toLocaleDateString('id-ID', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
-  const timeStr = today.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  const timeStr = today.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
-  // Find scope labels
-  const kecLabel = selectedKecamatan === 'all' ? 'Semua Kecamatan' : `Kecamatan ${kecamatanName(selectedKecamatan)} (${selectedKecamatan})`;
-  const wilLabel = selectedWilayah === 'all' ? 'Semua Wilayah / Dekade' : (() => {
-    const w = wilayahList.find((item) => item.kode === selectedWilayah);
-    return w ? `${w.kode} - ${w.nama}` : `Wilayah ${selectedWilayah}`;
-  })();
+  const kecLabel =
+    selectedKecamatan === 'all'
+      ? 'Seluruh Kecamatan (Kab. Lombok Tengah)'
+      : `Kecamatan ${kecamatanName(selectedKecamatan)} (${selectedKecamatan})`;
 
-  // Anomaly summary counts
+  const wilLabel =
+    selectedWilayah === 'all'
+      ? 'Semua Dekade'
+      : (() => {
+          const w = wilayahList.find((item) => item.kode === selectedWilayah);
+          return w ? `${w.kode} - ${w.nama}` : `Dekade ${selectedWilayah}`;
+        })();
+
   const wrongDekadeCount = outliers.filter((o) => o.isWrongDekade).length;
-  const sesuaiDekadeCount = outliers.filter((o) => !o.isWrongDekade).length;
-  const kritisCount = outliers.filter((o) => o.distanceToCenter >= 2000).length;
-  const jauhCount = outliers.filter((o) => o.distanceToCenter >= 1000 && o.distanceToCenter < 2000).length;
+  const mencarCount = outliers.filter((o) => !o.isWrongDekade).length;
+  const affectedDekadeCount = new Set(outliers.map((o) => o.kode_wilayah)).size;
+  const wrongPct =
+    totalPelangganScoped > 0
+      ? ((wrongDekadeCount / totalPelangganScoped) * 100).toFixed(1)
+      : '0.0';
 
   // ═══════════════════════════════════════════════════
-  // 1. BRAND HEADER & KOP SURAT (DENGAN LOGO RESMI)
+  // 1. KOP SURAT RESMI (Halaman 1)
   // ═══════════════════════════════════════════════════
+  // Thin authoritative top accent bar aligned to content width
+  doc.setFillColor(...BRAND_BLUE);
+  doc.rect(marginX, 10, contentWidth, 1.1, 'F');
 
-  // Top Accent Bar (Navy Blue + Cyan Stripe)
-  doc.setFillColor(15, 23, 42); // #0f172a
-  doc.rect(0, 0, pageWidth, 5, 'F');
-  doc.setFillColor(2, 132, 199); // #0284c7 cyan-blue accent
-  doc.rect(0, 5, pageWidth, 1.5, 'F');
-
-  // Title Box Background
-  doc.setFillColor(248, 250, 252); // #f8fafc
-  doc.roundedRect(marginX, 9.5, contentWidth, 26, 2, 2, 'F');
-  doc.setDrawColor(226, 232, 240); // #e2e8f0
-  doc.setLineWidth(0.3);
-  doc.roundedRect(marginX, 9.5, contentWidth, 26, 2, 2, 'S');
-
-  // Official Logo (slip.png base64) on the Left
+  // Official Logo
   try {
-    doc.addImage(PDAM_LOGO_BASE64, 'PNG', marginX + 3.5, 11, 22, 22);
+    doc.addImage(PDAM_LOGO_BASE64, 'PNG', marginX, 13.5, 17, 17);
   } catch {
-    // Fallback if image fails to load
-    doc.setFillColor(2, 132, 199);
-    doc.roundedRect(marginX + 3.5, 12, 20, 20, 2, 2, 'F');
-    doc.setTextColor(255, 255, 255);
+    doc.setDrawColor(...BRAND_BLUE);
+    doc.setLineWidth(0.4);
+    doc.rect(marginX, 13.5, 17, 17, 'S');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.text('PDAM', marginX + 13.5, 24, { align: 'center' });
+    doc.setFontSize(7.5);
+    doc.setTextColor(...BRAND_BLUE);
+    doc.text('PDAM', marginX + 8.5, 23, { align: 'center' });
   }
 
-  // Header Texts
-  doc.setTextColor(15, 23, 42);
+  // Left Kop Text
+  const kopTextX = marginX + 21;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text('PERUMDAM TIRTA ARDHIA RINJANI KABUPATEN LOMBOK TENGAH', marginX + 28, 16.5);
+  doc.setFontSize(11.5);
+  doc.setTextColor(...INK_PRIMARY);
+  doc.text('PERUMDAM TIRTA ARDHIA RINJANI', kopTextX, 18);
 
-  doc.setTextColor(100, 116, 139);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.text('Sistem Informasi Geografis & Validasi Data Spasial Pelanggan Berbasis Koordinat WGS84', marginX + 28, 21.5);
-
-  // Title without the word "AUDIT" and with "DEKADE"
-  doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text('LAPORAN HASIL KOREKSI LOKASI & ANOMALI JARAK DEKADE', marginX + 28, 29);
+  doc.setFontSize(8.5);
+  doc.setTextColor(...BRAND_BLUE);
+  doc.text('KABUPATEN LOMBOK TENGAH', kopTextX, 22.5);
 
-  // Metadata on the Right (No. Dokumen completely removed as requested)
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(`Tanggal Cetak : ${dateStr}, ${timeStr} WITA`, pageWidth - marginX - 4, 18, { align: 'right' });
-  doc.text(`Pemeriksa : ${auditorName} (${auditorRole || 'Petugas'})`, pageWidth - marginX - 4, 23, { align: 'right' });
-  doc.text(`Total Baris Dianalisis : ${formatNumber(outliers.length)} Data`, pageWidth - marginX - 4, 28, { align: 'right' });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...INK_PRIMARY);
+  doc.text('LAPORAN KOREKSI LOKASI & KESESUAIAN DEKADE PELANGGAN', kopTextX, 28.5);
+
+  // Right Structured Metadata (clean key-value alignment)
+  const metaLabelX = pageWidth - marginX - 72;
+  const metaValX = pageWidth - marginX;
+  const metaRows: [string, string][] = [
+    ['Tanggal Cetak', `${dateFull}, ${timeStr} WITA`],
+    ['Cakupan Wilayah', `${kecLabel}${selectedWilayah !== 'all' ? ` / ${wilLabel}` : ''}`],
+    ['Metode Spasial', `DBSCAN (eps ${formatDistance(dbscanEpsMeters)}) + kNN (k=${knnK}), Batas >= ${formatDistance(distanceThreshold)}`],
+    ['Pemeriksa', `${auditorName || 'Operator GIS'} (${auditorRole || 'Tim GIS'})`],
+  ];
+
+  let metaY = 16.5;
+  metaRows.forEach(([label, val]) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...INK_MUTED);
+    doc.text(label, metaLabelX, metaY);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...INK_PRIMARY);
+    const trimmedVal = val.length > 52 ? `${val.slice(0, 50)}...` : val;
+    doc.text(trimmedVal, metaValX, metaY, { align: 'right' });
+    metaY += 4;
+  });
+
+  // Official double horizontal rule under Kop Surat
+  doc.setDrawColor(...RULE_DARK);
+  doc.setLineWidth(0.55);
+  doc.line(marginX, 33, pageWidth - marginX, 33);
+  doc.setDrawColor(...RULE_LIGHT);
+  doc.setLineWidth(0.2);
+  doc.line(marginX, 34.1, pageWidth - marginX, 34.1);
 
   // ═══════════════════════════════════════════════════
-  // 2. EXECUTIVE METRIC CARDS (4 Boxes)
+  // 2. RINGKASAN EKSEKUTIF (1 Strip Terpadu, Tanpa Kartu Pastel)
   // ═══════════════════════════════════════════════════
-  const cardY = 38.5;
-  const cardHeight = 16;
-  const cardGap = 3.5;
-  const cardWidth = (contentWidth - cardGap * 3) / 4;
+  const stripY = 37.5;
+  const stripH = 14.5;
+  const colW = contentWidth / 4;
 
-  // Use ">= " instead of unicode "≥" to prevent "e encoding bug
-  const thresholdText = `>= ${formatDistance(distanceThreshold)}`;
+  doc.setFillColor(...SURFACE_SUBTLE);
+  doc.rect(marginX, stripY, contentWidth, stripH, 'F');
+  doc.setDrawColor(...RULE_LIGHT);
+  doc.setLineWidth(0.25);
+  doc.rect(marginX, stripY, contentWidth, stripH, 'S');
 
-  interface MetricCard {
+  const kpis: {
     label: string;
     value: string;
     sub: string;
-    color: [number, number, number];
-    bg: [number, number, number];
-  }
-
-  const cards: MetricCard[] = [
+    valueColor: [number, number, number];
+  }[] = [
     {
-      label: 'TOTAL BASIS DATA',
-      value: `${formatNumber(totalPelangganScoped)}`,
-      sub: 'Pelanggan aktif ber-koordinat',
-      color: [15, 23, 42],
-      bg: [241, 245, 249],
+      label: 'TOTAL PELANGGAN DIANALISIS',
+      value: formatNumber(totalPelangganScoped),
+      sub: 'Pelanggan aktif memiliki koordinat GPS',
+      valueColor: INK_PRIMARY,
     },
     {
-      label: 'BEDA DEKADE (SALAH WILAYAH)',
-      value: `${formatNumber(wrongDekadeCount)} Data`,
-      sub: `Titik GPS berada di dekade lain`,
-      color: [225, 29, 72], // Rose red
-      bg: [255, 241, 242],
+      label: 'BEDA DEKADE (PRIORITAS KOREKSI)',
+      value: `${formatNumber(wrongDekadeCount)}`,
+      sub: `${wrongPct}% dari basis data • Terkonfirmasi DBSCAN + kNN`,
+      valueColor: wrongDekadeCount > 0 ? ALERT_RED : INK_PRIMARY,
     },
     {
-      label: 'AMBANG BATAS JARAK',
-      value: thresholdText,
-      sub: 'Radius dari titik pusat dekade',
-      color: [217, 119, 6], // Amber
-      bg: [254, 243, 199],
+      label: 'TITIK MENCAR (OUTLIER / NOISE)',
+      value: `${formatNumber(mencarCount)}`,
+      sub: `Jarak ke klaster asal >= ${formatDistance(distanceThreshold)}`,
+      valueColor: mencarCount > 0 ? WARN_AMBER : INK_PRIMARY,
     },
     {
-      label: 'CAKUPAN WILAYAH',
-      value: kecLabel.length > 22 ? `${kecLabel.slice(0, 20)}...` : kecLabel,
-      sub: wilLabel.length > 30 ? `${wilLabel.slice(0, 28)}...` : wilLabel,
-      color: [2, 132, 199], // Blue
-      bg: [240, 249, 255],
+      label: 'TOTAL ANOMALI & SEBARAN',
+      value: `${formatNumber(outliers.length)} Baris`,
+      sub: `Tersebar di ${formatNumber(affectedDekadeCount)} dekade terdaftar`,
+      valueColor: BRAND_BLUE,
     },
   ];
 
-  cards.forEach((card, i) => {
-    const x = marginX + i * (cardWidth + cardGap);
-    doc.setFillColor(...card.bg);
-    doc.roundedRect(x, cardY, cardWidth, cardHeight, 1.5, 1.5, 'F');
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.2);
-    doc.roundedRect(x, cardY, cardWidth, cardHeight, 1.5, 1.5, 'S');
+  kpis.forEach((kpi, idx) => {
+    const x = marginX + idx * colW;
+    if (idx > 0) {
+      doc.setDrawColor(...RULE_LIGHT);
+      doc.setLineWidth(0.2);
+      doc.line(x, stripY + 2.5, x, stripY + stripH - 2.5);
+    }
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text(card.label, x + 3.5, cardY + 4.5);
+    doc.setTextColor(...INK_MUTED);
+    doc.text(kpi.label, x + 3.5, stripY + 4.3);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(...card.color);
-    doc.text(card.value, x + 3.5, cardY + 10.5);
+    doc.setFontSize(11);
+    doc.setTextColor(...kpi.valueColor);
+    doc.text(kpi.value, x + 3.5, stripY + 9.6);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6);
-    doc.setTextColor(100, 116, 139);
-    doc.text(card.sub, x + 3.5, cardY + 14);
+    doc.setFontSize(6.4);
+    doc.setTextColor(...INK_SECONDARY);
+    doc.text(kpi.sub, x + 3.5, stripY + 12.9);
   });
 
   // ═══════════════════════════════════════════════════
-  // 3. SUMMARY RIBBON: STATUS KESESUAIAN DEKADE
+  // 3. TABEL DETAIL ANOMALI PELANGGAN (autoTable)
+  // Total exact column width = 269 mm
   // ═══════════════════════════════════════════════════
-  const ribbonY = 57.5;
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(marginX, ribbonY, contentWidth, 7.5, 1, 1, 'F');
-  doc.setDrawColor(226, 232, 240);
-  doc.setLineWidth(0.2);
-  doc.roundedRect(marginX, ribbonY, contentWidth, 7.5, 1, 1, 'S');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.setTextColor(30, 41, 59);
-  doc.text('Klasifikasi Hasil Analisis Spasial :', marginX + 3.5, ribbonY + 5);
-
-  const ribbons = [
-    { text: `Salah Dekade (Nyasar): ${wrongDekadeCount}`, color: [185, 28, 28] },
-    { text: `Sesuai Dekade (Jarak Jauh): ${sesuaiDekadeCount}`, color: [180, 83, 9] },
-    { text: `Jarak Kritis (>2 km): ${kritisCount}`, color: [194, 65, 12] },
-    { text: `Jarak Jauh (1-2 km): ${jauhCount}`, color: [2, 132, 199] },
-  ];
-
-  let ribbonX = marginX + 50;
-  ribbons.forEach((r) => {
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(r.color[0], r.color[1], r.color[2]);
-    doc.text(`• ${r.text}`, ribbonX, ribbonY + 5);
-    ribbonX += 54;
-  });
-
-  // ═══════════════════════════════════════════════════
-  // 4. TABEL DETAIL LOKASI PELANGGAN (autoTable)
-  // ═══════════════════════════════════════════════════
-  // Rekomendasi Audit column removed as requested!
-  // Columns: NO | KODE PEL. | NAMA PELANGGAN | ALAMAT | DEKADE TERDAFTAR | DEKADE TERDETEKSI (TITIK GPS) | STATUS | JARAK DEV. | KOORDINAT GPS
   const tableData = outliers.map((p, idx) => {
     const terdaftarStr = `${p.kode_wilayah} - ${p.wilayahNamaAcuan}`;
+    const confSuffix =
+      p.isWrongDekade && typeof p.knnConfidence === 'number' && p.knnConfidence > 0
+        ? ` (${p.knnConfidence}%)`
+        : '';
     const terdeteksiStr = p.detectedWilayah
-      ? `${p.detectedWilayah.kode} - ${p.detectedWilayah.nama}`
-      : '-';
+      ? `${p.detectedWilayah.kode} - ${p.detectedWilayah.nama}${confSuffix}`
+      : 'Di luar klaster dekade';
 
-    const statusStr = p.isWrongDekade ? 'BEDA DEKADE' : 'SESUAI DEKADE';
+    const statusStr = p.isWrongDekade
+      ? 'BEDA DEKADE'
+      : p.dbscanStatus === 'estimated'
+      ? 'ESTIMASI'
+      : 'TITIK MENCAR';
+
     const gpsCoord = `${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`;
 
     return [
-      (idx + 1).toString(),
+      String(idx + 1),
       p.kode_pelanggan,
       p.nama_pelanggan || '-',
-      p.alamat ? (p.alamat.length > 28 ? `${p.alamat.slice(0, 26)}...` : p.alamat) : '-',
+      p.alamat || '-',
       terdaftarStr,
       terdeteksiStr,
       statusStr,
@@ -268,160 +302,196 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   });
 
   autoTable(doc, {
-    startY: 68,
-    margin: { left: marginX, right: marginX, bottom: 20 },
+    startY: 55.5,
+    margin: { top: 20, left: marginX, right: marginX, bottom: 16 },
     head: [[
       'NO',
       'KODE PEL.',
       'NAMA PELANGGAN',
-      'ALAMAT RUMAH',
+      'ALAMAT',
       'DEKADE TERDAFTAR',
-      'DEKADE TERDETEKSI (TITIK GPS)',
-      'KESESUAIAN',
-      'JARAK KE PUSAT',
+      'DEKADE TERDETEKSI (kNN)',
+      'STATUS',
+      'JARAK',
       'KOORDINAT GPS',
     ]],
     body: tableData,
-    theme: 'grid',
+    theme: 'plain',
     styles: {
       font: 'helvetica',
-      fontSize: 6.8,
-      cellPadding: 1.8,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-      lineWidth: 0.15,
+      fontSize: 7,
+      cellPadding: { top: 2.1, right: 2, bottom: 2.1, left: 2 },
+      textColor: INK_PRIMARY,
+      lineColor: RULE_LIGHT,
+      lineWidth: { bottom: 0.15, top: 0, left: 0, right: 0 },
       valign: 'middle',
+      overflow: 'linebreak',
     },
     headStyles: {
-      fillColor: [15, 23, 42], // Deep Navy #0f172a
+      fillColor: BRAND_BLUE,
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7,
-      halign: 'center',
+      fontSize: 6.9,
+      halign: 'left',
+      cellPadding: { top: 2.6, right: 2, bottom: 2.6, left: 2 },
+      lineWidth: 0,
     },
     alternateRowStyles: {
-      fillColor: [248, 250, 252], // #f8fafc
+      fillColor: SURFACE_SUBTLE,
     },
     columnStyles: {
-      0: { cellWidth: 8, halign: 'center' }, // No
-      1: { cellWidth: 22, fontStyle: 'bold', halign: 'center' }, // Kode
-      2: { cellWidth: 38 }, // Nama
-      3: { cellWidth: 42 }, // Alamat
-      4: { cellWidth: 36 }, // Dekade Terdaftar
-      5: { cellWidth: 40, fontStyle: 'bold' }, // Dekade Terdeteksi
-      6: { cellWidth: 26, halign: 'center', fontStyle: 'bold' }, // Kesesuaian
-      7: { cellWidth: 25, fontStyle: 'bold', halign: 'right' }, // Jarak
-      8: { cellWidth: 36, halign: 'center', font: 'courier' }, // GPS
+      0: { cellWidth: 10, halign: 'center', textColor: INK_MUTED },
+      1: { cellWidth: 24, font: 'courier', fontStyle: 'bold', halign: 'center', fontSize: 6.8 },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 42, textColor: INK_SECONDARY },
+      4: { cellWidth: 36 },
+      5: { cellWidth: 40, fontStyle: 'bold' },
+      6: { cellWidth: 24, halign: 'center', fontStyle: 'bold', fontSize: 6.6 },
+      7: { cellWidth: 21, halign: 'right', fontStyle: 'bold' },
+      8: { cellWidth: 34, font: 'courier', halign: 'center', fontSize: 6.6, textColor: INK_SECONDARY },
     },
     didParseCell: (data) => {
+      if (data.section === 'head') {
+        if (data.column.index === 0 || data.column.index === 1 || data.column.index === 6 || data.column.index === 8) {
+          data.cell.styles.halign = 'center';
+        } else if (data.column.index === 7) {
+          data.cell.styles.halign = 'right';
+        }
+      }
+
       if (data.section === 'body') {
-        const rowIdx = data.row.index;
-        const item = outliers[rowIdx];
-        if (item) {
-          // Highlight "KESESUAIAN" (col 6) and "DEKADE TERDETEKSI" (col 5) if wrong dekade
+        const item = outliers[data.row.index];
+        if (!item) return;
+
+        if (data.column.index === 6) {
           if (item.isWrongDekade) {
-            if (data.column.index === 5 || data.column.index === 6) {
-              data.cell.styles.fillColor = [254, 242, 242]; // Light red
-              data.cell.styles.textColor = [185, 28, 28]; // Dark red
-            }
+            data.cell.styles.textColor = ALERT_RED;
           } else {
-            if (data.column.index === 6) {
-              data.cell.styles.fillColor = [236, 253, 245]; // Light green
-              data.cell.styles.textColor = [5, 150, 105]; // Green
-            }
+            data.cell.styles.textColor = WARN_AMBER;
           }
-          // Highlight distance column
-          if (data.column.index === 7) {
-            if (item.distanceToCenter >= 2000) {
-              data.cell.styles.textColor = [185, 28, 28];
-            } else if (item.distanceToCenter >= 1000) {
-              data.cell.styles.textColor = [194, 65, 12];
-            }
-          }
+        }
+
+        if (data.column.index === 5 && item.isWrongDekade) {
+          data.cell.styles.textColor = ALERT_RED;
+        }
+
+        if (data.column.index === 7 && item.distanceToCenter >= 2000) {
+          data.cell.styles.textColor = ALERT_RED;
         }
       }
     },
-    didDrawPage: () => {
-      // Footer on every page
-      const pageNumber = doc.getNumberOfPages();
-      doc.setFillColor(241, 245, 249);
-      doc.rect(marginX, pageHeight - 11, contentWidth, 0.2, 'F');
+    didDrawPage: (hookData) => {
+      // Compact running header for continuation pages (Page 2+)
+      if (hookData.pageNumber > 1) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...INK_PRIMARY);
+        doc.text('PERUMDAM TIRTA ARDHIA RINJANI — Laporan Koreksi Lokasi & Kesesuaian Dekade', marginX, 12.5);
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text(
-        'Sistem Validasi Spasial PDAM Tirta Ardhia Rinjani Lombok Tengah — Data bersifat rahasia untuk keperluan validasi internal.',
-        marginX,
-        pageHeight - 6
-      );
-      doc.text(
-        `Halaman ${pageNumber} | Dicetak pada ${dateStr} ${timeStr}`,
-        pageWidth - marginX,
-        pageHeight - 6,
-        { align: 'right' }
-      );
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(...INK_MUTED);
+        doc.text(`${kecLabel} (${dateLong})`, pageWidth - marginX, 12.5, { align: 'right' });
+
+        doc.setDrawColor(...RULE_LIGHT);
+        doc.setLineWidth(0.25);
+        doc.line(marginX, 14.8, pageWidth - marginX, 14.8);
+      }
     },
   });
 
   // ═══════════════════════════════════════════════════
-  // 5. SIGNATURE & LEMBAR PENGESAHAN (Halaman Terakhir)
+  // 4. LEMBAR PENGESAHAN (Halaman Terakhir)
   // ═══════════════════════════════════════════════════
   const finalY = (doc as any).lastAutoTable?.finalY || 140;
-  let signY = finalY + 10;
+  let signY = finalY + 12;
 
-  if (signY + 35 > pageHeight - 14) {
+  if (signY + 36 > pageHeight - 16) {
     doc.addPage();
-    signY = 25;
+    // Draw running header on dedicated signature page
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...INK_PRIMARY);
+    doc.text('PERUMDAM TIRTA ARDHIA RINJANI — Laporan Koreksi Lokasi & Kesesuaian Dekade', marginX, 12.5);
+    doc.setDrawColor(...RULE_LIGHT);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, 14.8, pageWidth - marginX, 14.8);
+    signY = 26;
   }
 
-  const signBoxWidth = 85;
-  const leftSignX = marginX + 15;
-  const rightSignX = pageWidth - marginX - signBoxWidth - 15;
+  const signBoxWidth = 76;
+  const leftSignX = marginX + 18;
+  const rightSignX = pageWidth - marginX - signBoxWidth - 18;
 
-  // Left Signature: Pemeriksa / Petugas GIS
+  // Left: Dibuat / Diverifikasi
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text('Dibuat & Diverifikasi oleh :', leftSignX, signY);
+  doc.setTextColor(...INK_SECONDARY);
+  doc.text('Dibuat & Diverifikasi oleh,', leftSignX, signY + 4);
   doc.setFont('helvetica', 'bold');
-  doc.text('Petugas / Analis GIS Lapangan', leftSignX, signY + 4.5);
+  doc.setTextColor(...INK_PRIMARY);
+  doc.text('Petugas / Analis GIS', leftSignX, signY + 8.5);
 
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
-  doc.line(leftSignX, signY + 22, leftSignX + signBoxWidth, signY + 22);
+  doc.setDrawColor(...RULE_DARK);
+  doc.setLineWidth(0.25);
+  doc.line(leftSignX, signY + 26, leftSignX + signBoxWidth, signY + 26);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.setTextColor(15, 23, 42);
-  doc.text(auditorName || 'Operator GIS PDAM', leftSignX, signY + 26);
+  doc.setTextColor(...INK_PRIMARY);
+  doc.text(auditorName || 'Operator GIS PDAM', leftSignX, signY + 30.2);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
-  doc.setTextColor(100, 116, 139);
-  doc.text(`Jabatan: ${auditorRole || 'Tim Verifikasi Data Master'}`, leftSignX, signY + 30);
+  doc.setTextColor(...INK_MUTED);
+  doc.text(auditorRole || 'Bidang IT & GIS', leftSignX, signY + 34);
 
-  // Right Signature: Mengetahui / Pejabat PDAM
+  // Right: Mengetahui / Menyetujui
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text('Mengetahui & Menyetujui :', rightSignX, signY);
+  doc.setTextColor(...INK_SECONDARY);
+  doc.text(`Praya, ${dateLong}`, rightSignX, signY);
+  doc.text('Mengetahui,', rightSignX, signY + 4);
   doc.setFont('helvetica', 'bold');
-  doc.text('Kepala Bagian Trandis / Hublang', rightSignX, signY + 4.5);
+  doc.setTextColor(...INK_PRIMARY);
+  doc.text('Kepala Bagian Trandis / Hublang', rightSignX, signY + 8.5);
 
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
-  doc.line(rightSignX, signY + 22, rightSignX + signBoxWidth, signY + 22);
+  doc.setDrawColor(...RULE_DARK);
+  doc.setLineWidth(0.25);
+  doc.line(rightSignX, signY + 26, rightSignX + signBoxWidth, signY + 26);
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(15, 23, 42);
-  doc.text('(......................................................)', rightSignX, signY + 26);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
-  doc.setTextColor(100, 116, 139);
-  doc.text('NIP. .................................................', rightSignX, signY + 30);
+  doc.setTextColor(...INK_MUTED);
+  doc.text('NIP / NIK.', rightSignX, signY + 30.2);
 
-  // Save the PDF
-  const filename = `Laporan_Koreksi_Lokasi_PDAM_${selectedKecamatan === 'all' ? 'Semua' : `Kec_${selectedKecamatan}`}_${today.toISOString().slice(0, 10)}.pdf`;
+  // ═══════════════════════════════════════════════════
+  // 5. FOOTER NOMOR HALAMAN ("Halaman X dari Y") DI SEMUA HALAMAN
+  // ═══════════════════════════════════════════════════
+  const totalPages = doc.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page++) {
+    doc.setPage(page);
+    doc.setDrawColor(...RULE_LIGHT);
+    doc.setLineWidth(0.2);
+    doc.line(marginX, pageHeight - 11.5, pageWidth - marginX, pageHeight - 11.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(...INK_MUTED);
+    doc.text(
+      'PERUMDAM Tirta Ardhia Rinjani Kab. Lombok Tengah — Dokumen Internal Validasi Data Spasial',
+      marginX,
+      pageHeight - 7
+    );
+    doc.text(
+      `Halaman ${page} dari ${totalPages}`,
+      pageWidth - marginX,
+      pageHeight - 7,
+      { align: 'right' }
+    );
+  }
+
+  const filename = `Laporan_Koreksi_Lokasi_PDAM_${
+    selectedKecamatan === 'all' ? 'Semua' : `Kec_${selectedKecamatan}`
+  }_${today.toISOString().slice(0, 10)}.pdf`;
   doc.save(filename);
 }
