@@ -828,7 +828,7 @@ export default function DataCorrection() {
                                       {p.detectedWilayah.nama}
                                     </span>
                                   </div>
-                                  {p.isWrongDekade && typeof p.knnConfidence === 'number' && p.knnTotalCount ? (
+                                  {typeof p.knnConfidence === 'number' && p.knnTotalCount ? (
                                     <span className="text-[11px] text-[#71717a] tabular-nums">
                                       kNN {p.knnConfidence}% ({p.knnMatchCount}/{p.knnTotalCount} tetangga)
                                     </span>

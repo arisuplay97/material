@@ -101,7 +101,7 @@ function buildDetailSheet(
       p.detectedWilayah?.kode ?? '-',
       p.detectedWilayah?.nama ?? 'Di luar klaster dekade',
       statusLabel,
-      p.isWrongDekade && typeof p.knnConfidence === 'number' ? p.knnConfidence : '',
+      p.detectedWilayah && typeof p.knnConfidence === 'number' && p.knnTotalCount ? p.knnConfidence : '',
       knnRatioStr,
       distMeters,
       distKm,

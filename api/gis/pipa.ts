@@ -1,10 +1,11 @@
 import { neon } from '@neondatabase/serverless';
 
 export default async function handler(req: any, res: any) {
-  // Setup CORS
+  // Setup CORS & no-cache
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   const databaseUrl = process.env.DATABASE_URL;
@@ -52,6 +53,13 @@ export default async function handler(req: any, res: any) {
       // 1. Batch insert garis pipa (LineString / MultiLineString)
       if (lines.length > 0) {
         if (existingTables.has('gis_pipa')) {
+          try {
+            await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS tekanan_bar DOUBLE PRECISION DEFAULT 0`);
+            await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'Aktif'`);
+            await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS tahun_pasang INT DEFAULT 2020`);
+            await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS zona_dma VARCHAR(100) DEFAULT '-'`);
+            await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS sumber_air VARCHAR(100) DEFAULT '-'`);
+          } catch {}
           try { await sql.query('TRUNCATE TABLE gis_pipa'); } catch {}
           for (let i = 0; i < lines.length; i += 50) {
             const chunk = lines.slice(i, i + 50);
@@ -69,15 +77,25 @@ export default async function handler(req: any, res: any) {
               const rawDiam = String(props.diameter_mm || props.diameter || props.dia || '100').replace(/[^\d.]/g, '');
               const diameter = Math.round(Number(rawDiam)) || 100;
               const panjang = Number(props.panjang_m || props.panjang) || 0;
+              const tekananBar = Number(props.tekanan_bar) || 0;
+              const status = String(props.status || props.kondisi || 'Aktif').slice(0, 50);
+              const tahunPasang = Math.round(Number(props.tahun_pasang || props.thn_pasang)) || 2020;
+              const zonaDma = String(props.zona_dma || props.zona || '-').slice(0, 100);
+              const sumberAir = String(props.sumber_air || props.sumber || '-').slice(0, 100);
 
-              valueClauses.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, ST_SetSRID(ST_GeomFromGeoJSON($${pIdx++}), 4326))`);
-              params.push(kode, nama, kategori, material, diameter, panjang, geomStr);
+              valueClauses.push(
+                `($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, ST_SetSRID(ST_GeomFromGeoJSON($${pIdx++}), 4326))`
+              );
+              params.push(
+                kode, nama, kategori, material, diameter, panjang,
+                tekananBar, status, tahunPasang, zonaDma, sumberAir, geomStr
+              );
               savedPipes++;
             }
 
             if (valueClauses.length > 0) {
               await sql.query(
-                `INSERT INTO gis_pipa (kode_pipa, nama_jalur, kategori, material, diameter_mm, panjang_m, geom) VALUES ${valueClauses.join(', ')}`,
+                `INSERT INTO gis_pipa (kode_pipa, nama_jalur, kategori, material, diameter_mm, panjang_m, tekanan_bar, status, tahun_pasang, zona_dma, sumber_air, geom) VALUES ${valueClauses.join(', ')}`,
                 params
               );
             }
@@ -441,7 +459,7 @@ export default async function handler(req: any, res: any) {
           kategori,
           tipe,
           kondisi,
-          NULL::numeric as diameter_mm,
+          diameter_mm::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry
         FROM gis_aksesoris WHERE geom IS NOT NULL
       `);

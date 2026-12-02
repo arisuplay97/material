@@ -50,6 +50,17 @@ function formatNumber(n: number): string {
   return n.toLocaleString('id-ID');
 }
 
+/** Memotong teks secara presisi berdasarkan lebar aktual font (mm) di jsPDF agar tidak pernah bertabrakan. */
+function fitTextToWidth(doc: jsPDF, text: string, maxWidthMm: number): string {
+  if (doc.getTextWidth(text) <= maxWidthMm) return text;
+  const ellipsis = '...';
+  let trimmed = text;
+  while (trimmed.length > 1 && doc.getTextWidth(trimmed + ellipsis) > maxWidthMm) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed.trimEnd() + ellipsis;
+}
+
 /**
  * Laporan Resmi Koreksi Lokasi Pelanggan (A4 Landscape).
  * Gaya tipografi korporat / instansi bersih tanpa ornamen warna mencolok.
@@ -165,13 +176,21 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   doc.setTextColor(...INK_PRIMARY);
   doc.text('LAPORAN KOREKSI LOKASI & KESESUAIAN DEKADE PELANGGAN', kopTextX, 28.5);
 
-  // Right Structured Metadata (clean key-value alignment)
-  const metaLabelX = pageWidth - marginX - 72;
-  const metaValX = pageWidth - marginX;
+  // Right Structured Metadata (clean two-column left-aligned grid with vertical hairline divider)
+  const dividerX = 166;
+  const metaLabelX = 170;
+  const metaColonX = 193;
+  const metaValX = 196;
+  const metaValMaxW = pageWidth - marginX - metaValX; // 87 mm — lapang, anti-tabrakan
+
+  doc.setDrawColor(...RULE_LIGHT);
+  doc.setLineWidth(0.25);
+  doc.line(dividerX, 14, dividerX, 30.2);
+
   const metaRows: [string, string][] = [
     ['Tanggal Cetak', `${dateFull}, ${timeStr} WITA`],
     ['Cakupan Wilayah', `${kecLabel}${selectedWilayah !== 'all' ? ` / ${wilLabel}` : ''}`],
-    ['Metode Spasial', `DBSCAN (eps ${formatDistance(dbscanEpsMeters)}) + kNN (k=${knnK}), Batas >= ${formatDistance(distanceThreshold)}`],
+    ['Metode Spasial', `DBSCAN (${formatDistance(dbscanEpsMeters)}) + kNN (k=${knnK}) | Batas >= ${formatDistance(distanceThreshold)}`],
     ['Pemeriksa', `${auditorName || 'Operator GIS'} (${auditorRole || 'Tim GIS'})`],
   ];
 
@@ -181,11 +200,11 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     doc.setFontSize(7);
     doc.setTextColor(...INK_MUTED);
     doc.text(label, metaLabelX, metaY);
+    doc.text(':', metaColonX, metaY);
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(...INK_PRIMARY);
-    const trimmedVal = val.length > 52 ? `${val.slice(0, 50)}...` : val;
-    doc.text(trimmedVal, metaValX, metaY, { align: 'right' });
+    doc.text(fitTextToWidth(doc, val, metaValMaxW), metaValX, metaY);
     metaY += 4;
   });
 
@@ -272,8 +291,9 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   // ═══════════════════════════════════════════════════
   const tableData = outliers.map((p, idx) => {
     const terdaftarStr = `${p.kode_wilayah} - ${p.wilayahNamaAcuan}`;
+    const hasKnnSample = typeof p.knnTotalCount === 'number' && p.knnTotalCount > 0;
     const confSuffix =
-      p.isWrongDekade && typeof p.knnConfidence === 'number' && p.knnConfidence > 0
+      p.detectedWilayah && hasKnnSample && typeof p.knnConfidence === 'number'
         ? ` (${p.knnConfidence}%)`
         : '';
     const terdeteksiStr = p.detectedWilayah

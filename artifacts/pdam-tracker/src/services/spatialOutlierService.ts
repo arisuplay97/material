@@ -746,9 +746,19 @@ export function analyzeSpatialOutliersDbscanKnn(
     // This completely eliminates false positives on elongated roads and multi-hamlet dekades!
     const effectiveDistance = isMajorInlier && !isWrongDekade ? 0 : distToOwnCluster;
 
-    const knnConfidence = isWrongDekade
+    // Hitung keyakinan kNN konsisten terhadap dekade yang ditampilkan pada `detectedWilayah`
+    // agar baik baris "Beda Dekade" maupun "Titik Mencar" selalu menampilkan persentase yang selaras.
+    const detectedIsTopForeign = Boolean(detectedWilayah && topDekade && detectedWilayah.kode === topDekade && topDekade !== p.kode_wilayah);
+    const knnConfidence = !detectedWilayah || effectiveK === 0
+      ? 0
+      : detectedIsTopForeign
       ? Math.round(topWeightRatio * 100)
       : Math.round(ownWeightRatio * 100);
+    const knnMatchCount = !detectedWilayah || effectiveK === 0
+      ? 0
+      : detectedIsTopForeign
+      ? topCount
+      : ownCount;
 
     let analysisReason = 'Berada di dalam klaster DBSCAN dekade terdaftar.';
     if (isWrongDekade && detectedWilayah) {
@@ -760,7 +770,9 @@ export function analyzeSpatialOutliersDbscanKnn(
     } else if (!isMajorInlier && !isSmallDekade) {
       analysisReason = `DBSCAN: Noise/mencar (${Math.round(distToOwnCluster)} m dari klaster terdekat ${ownObj.nama})${
         effectiveK > 0
-          ? ` • kNN: ${ownCount}/${effectiveK} tetangga se-dekade`
+          ? detectedIsTopForeign && detectedWilayah
+            ? ` • kNN: ${topCount}/${effectiveK} (${Math.round(topWeightRatio * 100)}%) mengarah ke ${detectedWilayah.kode} ${detectedWilayah.nama} (di bawah ambang beda dekade 65%)`
+            : ` • kNN: ${ownCount}/${effectiveK} (${Math.round(ownWeightRatio * 100)}%) tetangga se-dekade`
           : ' • Tidak ada tetangga dalam radius 1,2 km'
       }.`;
     }
@@ -776,7 +788,7 @@ export function analyzeSpatialOutliersDbscanKnn(
       ownNaturalRadius: dbscanEps,
       dbscanStatus,
       knnConfidence,
-      knnMatchCount: isWrongDekade ? topCount : ownCount,
+      knnMatchCount,
       knnTotalCount: effectiveK,
       distToOwnCluster,
       analysisReason,
