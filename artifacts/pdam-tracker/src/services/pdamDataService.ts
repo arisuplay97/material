@@ -1,6 +1,6 @@
 import { Pelanggan, WilayahAcuan, UploadSnapshot, GolonganTarif, StatusSambungan } from '@/types/pdam';
 import { sanitizeSpreadsheetCell } from '@/lib/escape';
-import { idbGet, idbSet } from './indexedDbStorage';
+import { idbGet, idbSet, idbDel } from './indexedDbStorage';
 
 type Bounds = { minLat: number; maxLat: number; minLng: number; maxLng: number };
 
@@ -410,6 +410,7 @@ const STORAGE_KEYS = {
   ACTIVE_SNAPSHOT_ID: 'pdam_tiara_active_snapshot_id_v1',
   ARCHIVE_PREFIX: 'pdam_tiara_snapshot_data_v1:',
   CLOUD_SIGNATURE: 'pdam_tiara_cloud_sig_v1',
+  PENDING_CLOUD_PUSH: 'pdam_tiara_pending_cloud_push_v1',
 };
 
 export interface CloudStatus {
@@ -417,6 +418,12 @@ export interface CloudStatus {
   lastSyncedAt?: string;
   cloudCount?: number;
   message?: string;
+}
+
+export interface CloudSyncProgress {
+  mode: 'push' | 'pull';
+  completed: number;
+  total: number;
 }
 
 /** Jumlah maksimum arsip data snapshot yang disimpan untuk rollback. */
@@ -703,8 +710,10 @@ class PdamDataService {
   private listeners = new Set<() => void>();
   private version = 0;
   private cloudStatus: CloudStatus = { state: 'unknown' };
+  private cloudSyncProgress: CloudSyncProgress | null = null;
   private isPushingToCloud = false;
   private isSyncingFromCloud = false;
+  private beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null;
 
   constructor() {
     this.init();
@@ -743,44 +752,65 @@ class PdamDataService {
         this.wilayah = [...DEFAULT_WILAYAH_LIST];
       }
 
+      // Muat metadata snapshot terlebih dahulu agar kita tahu apakah dataset aktif
+      // adalah dataset besar (>5MB) yang disimpan di IndexedDB.
+      const storedSnapshots = localStorage.getItem(STORAGE_KEYS.SNAPSHOTS);
+      if (storedSnapshots) {
+        this.snapshots = JSON.parse(storedSnapshots);
+        this.snapshots = this.snapshots.map((s) => (LEGACY_DEMO_IDS.has(s.id) ? { ...s, is_demo: true } : s));
+        const activeId = localStorage.getItem(STORAGE_KEYS.ACTIVE_SNAPSHOT_ID);
+        this.activeSnapshotId =
+          (activeId && this.snapshots.some((s) => s.id === activeId) ? activeId : '') ||
+          this.snapshots.find((s) => s.is_active)?.id ||
+          this.snapshots[0]?.id ||
+          '';
+      }
+
+      const activeSnapMeta = this.snapshots.find((s) => s.id === this.activeSnapshotId);
+      const hasRealSnapshotMeta = Boolean(activeSnapMeta && !activeSnapMeta.is_demo && activeSnapMeta.total_rows > 0);
+
       let migrated = false;
+      let isStaleLocalCache = false;
       const storedPelanggan = localStorage.getItem(STORAGE_KEYS.PELANGGAN);
       if (storedPelanggan) {
-        this.pelanggan = JSON.parse(storedPelanggan);
-        // Schema migration only — never touch coordinates or other real data.
-        for (const p of this.pelanggan) {
-          if (!p.kode_kecamatan) {
-            p.kode_kecamatan = p.kode_pelanggan?.slice(0, 2) || '07';
-            migrated = true;
+        const parsedPelanggan: Pelanggan[] = JSON.parse(storedPelanggan);
+        // Jika snapshot aktif punya baris lebih banyak daripada localStorage (mis. 53.689 vs 3.000),
+        // berarti localStorage menyimpan sisa cache lama <5MB sedangkan data penuh ada di IndexedDB.
+        isStaleLocalCache = hasRealSnapshotMeta && parsedPelanggan.length < (activeSnapMeta?.total_rows || 0);
+        this.pelanggan = parsedPelanggan;
+        if (!isStaleLocalCache) {
+          // Schema migration only — never touch coordinates or other real data.
+          for (const p of this.pelanggan) {
+            if (!p.kode_kecamatan) {
+              p.kode_kecamatan = p.kode_pelanggan?.slice(0, 2) || '07';
+              migrated = true;
+            }
+            if (!Array.isArray(p.flag_reasons)) {
+              p.flag_reasons = [];
+              migrated = true;
+            }
+            if (refreshAnomaly(p)) migrated = true;
           }
-          if (!Array.isArray(p.flag_reasons)) {
-            p.flag_reasons = [];
-            migrated = true;
-          }
-          if (refreshAnomaly(p)) migrated = true;
+          if (detectColocationAnomalies(this.pelanggan)) migrated = true;
         }
-        if (detectColocationAnomalies(this.pelanggan)) migrated = true;
+      } else if (hasRealSnapshotMeta) {
+        // Dataset penuh berada di IndexedDB (>5MB); tunggu idbGet selesai tanpa menimpa dengan seed demo.
+        this.pelanggan = [];
       } else {
         this.pelanggan = generateSeedPelanggan();
       }
 
-      const storedSnapshots = localStorage.getItem(STORAGE_KEYS.SNAPSHOTS);
-      this.snapshots = storedSnapshots ? JSON.parse(storedSnapshots) : buildInitialSnapshots(this.pelanggan);
-      this.snapshots = this.snapshots.map((s) => (LEGACY_DEMO_IDS.has(s.id) ? { ...s, is_demo: true } : s));
-
-      const activeId = localStorage.getItem(STORAGE_KEYS.ACTIVE_SNAPSHOT_ID);
-      this.activeSnapshotId =
-        (activeId && this.snapshots.some((s) => s.id === activeId) ? activeId : '') ||
-        this.snapshots.find((s) => s.is_active)?.id ||
-        this.snapshots[0]?.id ||
-        '';
+      if (!storedSnapshots) {
+        this.snapshots = buildInitialSnapshots(this.pelanggan);
+        this.activeSnapshotId = this.snapshots[0]?.id || '';
+      }
 
       this.scanArchives();
 
-      if (migrated) {
+      if (migrated && !isStaleLocalCache) {
         this.safePersist(STORAGE_KEYS.PELANGGAN, this.pelanggan);
         const activeSnap = this.snapshots.find((s) => s.id === this.activeSnapshotId);
-        if (activeSnap) {
+        if (activeSnap && activeSnap.total_rows === this.pelanggan.length) {
           const flagged = this.pelanggan.filter((p) => p.is_flagged).length;
           activeSnap.flagged_rows = flagged;
           activeSnap.valid_rows = this.pelanggan.length - flagged;
@@ -789,11 +819,11 @@ class PdamDataService {
       }
 
       if (!storedWilayah) this.safePersist(STORAGE_KEYS.WILAYAH, this.wilayah);
-      if (!storedPelanggan) this.safePersist(STORAGE_KEYS.PELANGGAN, this.pelanggan);
+      if (!storedPelanggan && !hasRealSnapshotMeta) this.safePersist(STORAGE_KEYS.PELANGGAN, this.pelanggan);
       if (!storedSnapshots) this.persistSnapshotMeta();
 
       // Make sure the active dataset is archived so it can be restored later.
-      if (this.activeSnapshotId && !this.archivedIds.has(this.activeSnapshotId)) {
+      if (this.activeSnapshotId && !this.archivedIds.has(this.activeSnapshotId) && this.pelanggan.length > 0 && !isStaleLocalCache) {
         this.tryArchive(this.activeSnapshotId, this.pelanggan);
       }
 
@@ -802,14 +832,36 @@ class PdamDataService {
       idbGet<Pelanggan[]>('current_pelanggan_dataset')
         .then((saved) => {
           if (saved && Array.isArray(saved) && saved.length > 0) {
-            const isDemo = this.snapshots.some((s) => s.id === this.activeSnapshotId && s.is_demo);
-            if (saved.length > this.pelanggan.length || isDemo) {
+            const activeSnap = this.snapshots.find((s) => s.id === this.activeSnapshotId);
+            const isDemo = Boolean(activeSnap?.is_demo);
+            const matchesActiveSnap = Boolean(activeSnap && !isDemo && saved.length === activeSnap.total_rows);
+            if (this.pelanggan.length === 0 || saved.length > this.pelanggan.length || isDemo || matchesActiveSnap) {
               this.pelanggan = saved;
+              // Pulihkan otomatis statistik lolos/flag jika sebelumnya tertimpa cache lokal parsial
+              if (
+                activeSnap &&
+                activeSnap.total_rows === saved.length &&
+                activeSnap.valid_rows + activeSnap.flagged_rows !== saved.length
+              ) {
+                const flagged = saved.filter((p) => p.is_flagged).length;
+                activeSnap.flagged_rows = flagged;
+                activeSnap.valid_rows = saved.length - flagged;
+                this.persistSnapshotMeta();
+              }
               this.notify();
             }
+          } else if (this.pelanggan.length === 0) {
+            // Fallback bila IndexedDB kosong (mis. cache browser dibersihkan sebagian)
+            this.pelanggan = generateSeedPelanggan();
+            this.notify();
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          if (this.pelanggan.length === 0) {
+            this.pelanggan = generateSeedPelanggan();
+            this.notify();
+          }
+        })
         .finally(() => {
           this.syncFromCloud().catch(() => {});
         });
@@ -834,9 +886,52 @@ class PdamDataService {
 
   public getCloudStatus = (): CloudStatus => this.cloudStatus;
 
+  public getCloudSyncProgress = (): CloudSyncProgress | null => this.cloudSyncProgress;
+
   private setCloudStatus(next: CloudStatus) {
     this.cloudStatus = next;
     this.notify();
+  }
+
+  private setCloudSyncProgress(next: CloudSyncProgress | null) {
+    this.cloudSyncProgress = next;
+    this.notify();
+  }
+
+  private setUnloadGuard(active: boolean) {
+    if (typeof window === 'undefined') return;
+    if (active) {
+      if (!this.beforeUnloadHandler) {
+        this.beforeUnloadHandler = (e: BeforeUnloadEvent) => {
+          e.preventDefault();
+          e.returnValue = 'Pengiriman data pelanggan ke Neon Cloud masih berjalan. Menutup halaman akan menghentikan sinkronisasi.';
+        };
+        window.addEventListener('beforeunload', this.beforeUnloadHandler);
+      }
+    } else if (this.beforeUnloadHandler) {
+      window.removeEventListener('beforeunload', this.beforeUnloadHandler);
+      this.beforeUnloadHandler = null;
+    }
+  }
+
+  /**
+   * Menyimpan dataset pelanggan secara aman:
+   * - Coba localStorage jika muat (<5MB); jika gagal kuota, HAPUS key lama di localStorage
+   *   agar tidak menyisakan cache usang (mis. 3.000 baris lama) yang menimpa IndexedDB saat reload.
+   * - Selalu simpan salinan penuh di IndexedDB.
+   */
+  private async persistPelangganLocally(records: Pelanggan[]): Promise<void> {
+    try {
+      this.writeWithPruning(STORAGE_KEYS.PELANGGAN, records);
+    } catch (e) {
+      console.warn('localStorage quota reached, menghapus cache lokal lama & menyimpan penuh di IndexedDB:', e);
+      try {
+        localStorage.removeItem(STORAGE_KEYS.PELANGGAN);
+      } catch {}
+    }
+    await idbSet('current_pelanggan_dataset', records).catch((err) => {
+      console.warn('Gagal simpan dataset ke IndexedDB:', err);
+    });
   }
 
   private async fetchWith404Fallback(
@@ -935,6 +1030,7 @@ class PdamDataService {
   public resetAllData() {
     Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
     Array.from(this.archivedIds).forEach((id) => this.removeArchive(id));
+    idbDel('current_pelanggan_dataset').catch(() => {});
     this.wilayah = [...DEFAULT_WILAYAH_LIST];
     this.pelanggan = generateSeedPelanggan();
     this.snapshots = buildInitialSnapshots(this.pelanggan);
@@ -985,7 +1081,7 @@ class PdamDataService {
     // Also update nama_wilayah in loaded pelanggan
     this.pelanggan = this.pelanggan.map((p) => (p.kode_wilayah === kode ? { ...p, nama_wilayah: nama } : p));
     this.safePersist(STORAGE_KEYS.WILAYAH, this.wilayah);
-    this.safePersist(STORAGE_KEYS.PELANGGAN, this.pelanggan);
+    this.persistPelangganLocally(this.pelanggan).catch(() => {});
     const updated = this.wilayah.find((w) => w.kode === kode);
     if (updated) this.pushWilayahToCloud([updated]).catch(() => {});
     this.notify();
@@ -1044,28 +1140,52 @@ class PdamDataService {
     return this.archivedIds.has(snapshotId);
   }
 
-  public restoreSnapshot(snapshotId: string): RestoreResult {
+  public async restoreSnapshot(snapshotId: string): Promise<RestoreResult> {
     const target = this.snapshots.find((s) => s.id === snapshotId);
     if (!target) return { ok: false, reason: 'Snapshot tidak ditemukan.' };
 
+    let data: Pelanggan[] | null = null;
     const raw = localStorage.getItem(this.archiveKey(snapshotId));
-    if (!raw) return { ok: false, reason: 'Arsip data untuk snapshot ini sudah tidak tersedia.' };
-
-    let data: Pelanggan[];
-    try {
-      data = JSON.parse(raw);
-    } catch {
-      return { ok: false, reason: 'Arsip data rusak dan tidak dapat dipulihkan.' };
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) data = parsed;
+      } catch {
+        data = null;
+      }
     }
 
-    try {
-      this.writeWithPruning(STORAGE_KEYS.PELANGGAN, data);
-    } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : 'Gagal menyimpan data.' };
+    // Fallback ke IndexedDB untuk dataset besar (>5MB) yang melebihi kapasitas localStorage
+    if (!data) {
+      const idbData = await idbGet<Pelanggan[]>(`archive_${snapshotId}`).catch(() => null);
+      if (Array.isArray(idbData) && idbData.length > 0) {
+        data = idbData;
+      }
     }
 
+    if (!data) {
+      return { ok: false, reason: 'Arsip data untuk snapshot ini sudah tidak tersedia di penyimpanan perangkat.' };
+    }
+
+    await this.persistPelangganLocally(data);
+    try {
+      localStorage.removeItem(STORAGE_KEYS.CLOUD_SIGNATURE);
+      localStorage.setItem(STORAGE_KEYS.PENDING_CLOUD_PUSH, String(data.length));
+    } catch {}
+
+    const flaggedCount = data.filter((p) => p.is_flagged).length;
     this.pelanggan = data;
-    this.snapshots = this.snapshots.map((s) => ({ ...s, is_active: s.id === snapshotId }));
+    this.snapshots = this.snapshots.map((s) =>
+      s.id === snapshotId
+        ? {
+            ...s,
+            is_active: true,
+            total_rows: data!.length,
+            valid_rows: data!.length - flaggedCount,
+            flagged_rows: flaggedCount,
+          }
+        : { ...s, is_active: false }
+    );
     this.activeSnapshotId = snapshotId;
     this.persistSnapshotMeta();
     this.notify();
@@ -1073,8 +1193,8 @@ class PdamDataService {
   }
 
   /**
-   * Applies validated records. Throws StorageQuotaError if the dataset cannot
-   * be persisted — in that case the previous active data stays untouched (PRD S-3).
+   * Applies validated records. Persists to localStorage if under 5MB and always
+   * persists full dataset to IndexedDB (clears stale localStorage cache when >5MB).
    */
   public applyUploadedData(
     newRecords: Pelanggan[],
@@ -1099,15 +1219,12 @@ class PdamDataService {
     }
     detectColocationAnomalies(next);
 
-    // Persist first; try localStorage with pruning, always persist full set to IndexedDB
-    try {
-      this.writeWithPruning(STORAGE_KEYS.PELANGGAN, next);
-    } catch (e) {
-      console.warn('localStorage quota reached, dataset preserved in IndexedDB:', e);
-    }
-    idbSet('current_pelanggan_dataset', next).catch(() => {});
+    // Simpan ke localStorage bila muat (<5MB), HAPUS sisa cache lama bila penuh,
+    // dan wajib simpan dataset penuh ke IndexedDB.
+    this.persistPelangganLocally(next).catch(() => {});
     try {
       localStorage.removeItem(STORAGE_KEYS.CLOUD_SIGNATURE);
+      localStorage.setItem(STORAGE_KEYS.PENDING_CLOUD_PUSH, String(next.length));
     } catch {}
 
     const now = new Date();
@@ -1154,17 +1271,13 @@ class PdamDataService {
 
   private applyCloudDataset(cloudPelanggan: Pelanggan[], cloudSignature?: string) {
     this.pelanggan = cloudPelanggan;
+    this.persistPelangganLocally(this.pelanggan).catch(() => {});
     try {
-      this.writeWithPruning(STORAGE_KEYS.PELANGGAN, this.pelanggan);
-    } catch (e) {
-      console.warn('localStorage quota reached on cloud sync, preserved in IndexedDB:', e);
-    }
-    idbSet('current_pelanggan_dataset', this.pelanggan).catch(() => {});
-    if (cloudSignature) {
-      try {
+      localStorage.removeItem(STORAGE_KEYS.PENDING_CLOUD_PUSH);
+      if (cloudSignature) {
         localStorage.setItem(STORAGE_KEYS.CLOUD_SIGNATURE, cloudSignature);
-      } catch {}
-    }
+      }
+    } catch {}
 
     const now = new Date();
     const cloudSnapId = 'cloud-sync-' + now.toISOString().slice(0, 10);
@@ -1296,9 +1409,27 @@ class PdamDataService {
         }
 
         let storedSig = '';
+        let hasPendingPush = false;
         try {
           storedSig = localStorage.getItem(STORAGE_KEYS.CLOUD_SIGNATURE) || '';
+          hasPendingPush = Boolean(localStorage.getItem(STORAGE_KEYS.PENDING_CLOUD_PUSH));
         } catch {}
+
+        // Lindungi dataset lokal yang lebih besar & belum selesai tersinkron ke Cloud
+        // agar auto-sync tidak menimpa data lokal (mis. 53.689 baris) dengan data parsial Cloud (mis. 18.000 baris).
+        if (!force && !isCurrentDemo && (hasPendingPush || !storedSig) && this.pelanggan.length > cloudCount) {
+          this.setCloudStatus({
+            state: 'online',
+            cloudCount,
+            lastSyncedAt: new Date().toISOString(),
+            message: `Data lokal (${this.pelanggan.length.toLocaleString('id-ID')}) lebih lengkap dari Cloud (${cloudCount.toLocaleString('id-ID')}).`,
+          });
+          return {
+            ok: true,
+            count: this.pelanggan.length,
+            message: 'Data lokal lebih lengkap dari cloud dan tetap dipertahankan.',
+          };
+        }
 
         if (!force && !isCurrentDemo && storedSig && storedSig === cloudSignature && this.pelanggan.length === cloudCount) {
           this.setCloudStatus({
@@ -1309,50 +1440,155 @@ class PdamDataService {
           return { ok: true, count: cloudCount, message: 'Data pelanggan sudah sinkron dengan server Neon Cloud.' };
         }
 
-        // Tarik data pelanggan secara bertahap (3.000 baris/halaman) agar aman dari limit 4.5MB Vercel
+        // Tarik data pelanggan secara terpaginasi (3.000 baris/halaman) dengan paralelisme 3 halaman
+        // + retry otomatis agar aman dari limit 4.5MB Vercel dan ~3x lebih cepat untuk 50rb+ baris.
         const PAGE_SIZE = 3000;
-        const allCloudPelanggan: Pelanggan[] = [];
-        let offset = 0;
-        let hasMore = true;
+        const PULL_CONCURRENCY = 3;
+        const maxRowsCap = 250000;
+        const plannedPages = Math.min(Math.max(1, Math.ceil(cloudCount / PAGE_SIZE)), Math.ceil(maxRowsCap / PAGE_SIZE));
+        const pageBuckets: Pelanggan[][] = new Array(plannedPages);
+        const pageHasMore: boolean[] = new Array(plannedPages).fill(false);
+        let loadedCount = 0;
+        let fatalPullError: { isQuota: boolean; message: string } | null = null;
 
-        while (hasMore && offset < 250000) {
-          const pageRes = await this.fetchWith404Fallback(
-            `/api/gis/pelanggan?limit=${PAGE_SIZE}&offset=${offset}&t=${Date.now()}`,
-            `/api/pelanggan?limit=${PAGE_SIZE}&offset=${offset}&t=${Date.now()}`
-          );
-          if (!pageRes.ok) {
-            const errBody = await pageRes.json().catch(() => null);
-            const rawErr = errBody?.error || `HTTP ${pageRes.status}`;
-            const isQuota = pageRes.status === 402 || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
-            const msg = isQuota
-              ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded).'
-              : `Gagal menarik data halaman ${Math.floor(offset / PAGE_SIZE) + 1}: ${rawErr}`;
-            this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
-            return { ok: false, count: this.pelanggan.length, message: msg };
-          }
+        this.setCloudSyncProgress({ mode: 'pull', completed: 0, total: cloudCount });
+        if (onProgress) onProgress(0, cloudCount);
 
-          const pageData = await pageRes.json();
-          if (!pageData || pageData.ok === false || !Array.isArray(pageData.pelanggan)) {
-            const rawErr = pageData?.error || 'Respons server tidak valid saat menarik data.';
-            const isQuota = pageData?.errorCode === 'QUOTA_EXCEEDED' || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
-            this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: rawErr });
-            return { ok: false, count: this.pelanggan.length, message: rawErr };
+        const fetchPageWithRetry = async (
+          offset: number,
+          pageNum: number
+        ): Promise<{ ok: true; pelanggan: Pelanggan[]; hasMore: boolean } | { ok: false; isQuota: boolean; message: string }> => {
+          const maxAttempts = 3;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+              const pageRes = await this.fetchWith404Fallback(
+                `/api/gis/pelanggan?limit=${PAGE_SIZE}&offset=${offset}&t=${Date.now()}`,
+                `/api/pelanggan?limit=${PAGE_SIZE}&offset=${offset}&t=${Date.now()}`
+              );
+              const pageData = await pageRes.json().catch(() => null);
+              if (!pageRes.ok || !pageData || pageData.ok === false || !Array.isArray(pageData.pelanggan)) {
+                const rawErr = pageData?.error || `HTTP ${pageRes.status}`;
+                const isQuota =
+                  pageRes.status === 402 ||
+                  pageData?.errorCode === 'QUOTA_EXCEEDED' ||
+                  rawErr.includes('402') ||
+                  rawErr.toLowerCase().includes('quota');
+                const msg = isQuota
+                  ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded).'
+                  : `Gagal menarik data halaman ${pageNum}: ${rawErr}`;
+                if (isQuota || pageRes.status === 400 || attempt === maxAttempts) {
+                  return { ok: false, isQuota, message: msg };
+                }
+                await new Promise((r) => setTimeout(r, attempt * 900));
+                continue;
+              }
+              return {
+                ok: true,
+                pelanggan: pageData.pelanggan,
+                hasMore: Boolean(pageData.hasMore) && pageData.pelanggan.length > 0,
+              };
+            } catch (err: any) {
+              const rawErr = String(err?.message || 'Koneksi gagal.');
+              const isQuota = rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+              if (isQuota || attempt === maxAttempts) {
+                return { ok: false, isQuota, message: `Gagal menarik data halaman ${pageNum}: ${rawErr}` };
+              }
+              await new Promise((r) => setTimeout(r, attempt * 900));
+            }
           }
+          return { ok: false, isQuota: false, message: `Gagal menarik data halaman ${pageNum}.` };
+        };
 
-          allCloudPelanggan.push(...pageData.pelanggan);
-          offset += pageData.pelanggan.length;
-          hasMore = Boolean(pageData.hasMore) && pageData.pelanggan.length > 0;
-          if (onProgress) {
-            onProgress(allCloudPelanggan.length, cloudCount);
+        let nextPageIdx = 0;
+        const pullWorker = async () => {
+          while (!fatalPullError) {
+            const idx = nextPageIdx++;
+            if (idx >= plannedPages) break;
+            const offset = idx * PAGE_SIZE;
+            const res = await fetchPageWithRetry(offset, idx + 1);
+            if (!res.ok) {
+              if (!fatalPullError) fatalPullError = { isQuota: res.isQuota, message: res.message };
+              break;
+            }
+            pageBuckets[idx] = res.pelanggan;
+            pageHasMore[idx] = res.hasMore;
+            loadedCount += res.pelanggan.length;
+            const displayTotal = Math.max(cloudCount, loadedCount);
+            this.setCloudSyncProgress({ mode: 'pull', completed: loadedCount, total: displayTotal });
+            if (onProgress) onProgress(loadedCount, displayTotal);
           }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(PULL_CONCURRENCY, plannedPages) }, () => pullWorker())
+        );
+
+        if (fatalPullError) {
+          const errInfo: { isQuota: boolean; message: string } = fatalPullError;
+          this.setCloudStatus({
+            state: errInfo.isQuota ? 'quota_exceeded' : 'error',
+            message: errInfo.message,
+          });
+          return { ok: false, count: this.pelanggan.length, message: errInfo.message };
         }
 
-        if (allCloudPelanggan.length > 0) {
-          this.applyCloudDataset(allCloudPelanggan, cloudSignature);
+        const allCloudPelanggan: Pelanggan[] = [];
+        for (const bucket of pageBuckets) {
+          if (bucket && bucket.length > 0) allCloudPelanggan.push(...bucket);
+        }
+
+        // Jika jumlah baris bertambah saat proses tarik berlangsung, tarik sisa halaman terakhir secara berurutan
+        let tailOffset = plannedPages * PAGE_SIZE;
+        let tailHasMore = pageHasMore[plannedPages - 1];
+        let pulledTail = false;
+        while (tailHasMore && tailOffset < maxRowsCap) {
+          const tailRes = await fetchPageWithRetry(tailOffset, Math.floor(tailOffset / PAGE_SIZE) + 1);
+          if (!tailRes.ok) {
+            this.setCloudStatus({
+              state: tailRes.isQuota ? 'quota_exceeded' : 'error',
+              message: tailRes.message,
+            });
+            return { ok: false, count: this.pelanggan.length, message: tailRes.message };
+          }
+          if (tailRes.pelanggan.length === 0) break;
+          allCloudPelanggan.push(...tailRes.pelanggan);
+          tailOffset += tailRes.pelanggan.length;
+          tailHasMore = tailRes.hasMore;
+          pulledTail = true;
+          const displayTotal = Math.max(cloudCount, allCloudPelanggan.length);
+          this.setCloudSyncProgress({ mode: 'pull', completed: allCloudPelanggan.length, total: displayTotal });
+          if (onProgress) onProgress(allCloudPelanggan.length, displayTotal);
+        }
+
+        // Deduplikasi ringan berdasar kode_pelanggan agar selalu bersih
+        const dedupedCloudMap = new Map<string, Pelanggan>();
+        for (const row of allCloudPelanggan) {
+          if (row?.kode_pelanggan) dedupedCloudMap.set(row.kode_pelanggan, row);
+        }
+        const finalCloudPelanggan = Array.from(dedupedCloudMap.values());
+
+        let finalSignature = cloudSignature;
+        if (pulledTail || finalCloudPelanggan.length !== cloudCount) {
+          try {
+            const latestMetaRes = await this.fetchWith404Fallback(
+              `/api/gis/pelanggan?meta=1&t=${Date.now()}`,
+              `/api/pelanggan?meta=1&t=${Date.now()}`
+            );
+            if (latestMetaRes.ok) {
+              const latestMeta = await latestMetaRes.json().catch(() => null);
+              if (latestMeta?.ok && latestMeta.signature) {
+                finalSignature = String(latestMeta.signature);
+              }
+            }
+          } catch {}
+        }
+
+        if (finalCloudPelanggan.length > 0) {
+          this.applyCloudDataset(finalCloudPelanggan, finalSignature);
           return {
             ok: true,
-            count: allCloudPelanggan.length,
-            message: `Berhasil memuat ${allCloudPelanggan.length.toLocaleString('id-ID')} data pelanggan dari database Neon Cloud!`,
+            count: finalCloudPelanggan.length,
+            message: `Berhasil memuat ${finalCloudPelanggan.length.toLocaleString('id-ID')} data pelanggan dari database Neon Cloud!`,
           };
         }
         return { ok: true, count: this.pelanggan.length };
@@ -1388,12 +1624,14 @@ class PdamDataService {
       return { ok: false, count: this.pelanggan.length, message: rawErr };
     } finally {
       this.isSyncingFromCloud = false;
+      this.setCloudSyncProgress(null);
     }
   }
 
   /**
-   * Mengirim data pelanggan ke database Neon Cloud server secara bertahap (chunked)
-   * dengan lock anti race-condition agar aman dari batas 4.5MB dan timeout serverless Vercel.
+   * Mengirim data pelanggan ke database Neon Cloud server secara bertahap (chunked 1.000 baris)
+   * dengan paralelisme 3 worker setelah batch pertama (TRUNCATE), adaptive split pada 504/413,
+   * retry otomatis, dan pelindung beforeunload agar cepat & tahan banting untuk 50rb+ baris.
    */
   public async pushToCloud(
     customers: Pelanggan[],
@@ -1407,46 +1645,149 @@ class PdamDataService {
       return { ok: false, error: 'Sinkronisasi ke Neon Cloud sedang berjalan. Tunggu hingga proses sebelumnya selesai.' };
     }
 
+    // Deduplikasi sebelum dibagi batch agar dua worker paralel tidak pernah menulis kode_pelanggan yang sama
+    const dedupMap = new Map<string, Pelanggan>();
+    for (const c of customers) {
+      if (c?.kode_pelanggan) dedupMap.set(String(c.kode_pelanggan).trim(), c);
+    }
+    const uniqueCustomers = Array.from(dedupMap.values());
+    if (uniqueCustomers.length === 0) {
+      return { ok: true, count: 0, message: 'Tidak ada data pelanggan valid yang dikirim.' };
+    }
+
     this.isPushingToCloud = true;
+    this.setUnloadGuard(true);
+    const total = uniqueCustomers.length;
+    this.setCloudSyncProgress({ mode: 'push', completed: 0, total });
+    if (onProgress) onProgress(0, total);
+
     try {
-      const BATCH_SIZE = 500;
-      let totalSaved = 0;
-      const total = customers.length;
-
+      const BATCH_SIZE = 1000;
+      const PUSH_CONCURRENCY = 3;
+      const batches: { start: number; chunk: Pelanggan[] }[] = [];
       for (let i = 0; i < total; i += BATCH_SIZE) {
-        const chunk = customers.slice(i, i + BATCH_SIZE);
-        // Mode 'replace' hanya dijalankan pada batch pertama (i === 0) jika dipilih.
-        // Batch berikutnya (i > 0) harus selalu 'update' (upsert) agar tidak menghapus batch sebelumnya!
-        const currentMode = i === 0 && mode === 'replace' ? 'replace' : 'update';
-
-        const res = await this.fetchWith404Fallback('/api/gis/pelanggan', '/api/pelanggan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ customers: chunk, mode: currentMode }),
-        });
-
-        const data = await res.json().catch(() => null);
-        if (!res.ok || (data && data.ok === false)) {
-          let msg = data?.error || `HTTP ${res.status}`;
-          const isQuota =
-            res.status === 402 ||
-            data?.errorCode === 'QUOTA_EXCEEDED' ||
-            msg.includes('402') ||
-            msg.toLowerCase().includes('quota');
-          if (isQuota) {
-            msg = 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON.';
-          }
-          this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
-          return { ok: false, error: `Gagal pada baris ${i + 1}-${i + chunk.length}: ${msg}` };
-        }
-
-        totalSaved += data?.savedCount || chunk.length;
-        if (onProgress) {
-          onProgress(Math.min(i + chunk.length, total), total);
-        }
+        batches.push({ start: i, chunk: uniqueCustomers.slice(i, i + BATCH_SIZE) });
       }
 
-      // Ambil signature terbaru dari Neon agar refresh berikutnya tidak perlu unduh ulang
+      let totalSaved = 0;
+      let completedRows = 0;
+
+      const sendChunkWithRetry = async (
+        chunk: Pelanggan[],
+        chunkMode: 'replace' | 'update',
+        rangeStart: number
+      ): Promise<{ ok: true; saved: number } | { ok: false; isQuota: boolean; error: string }> => {
+        const maxAttempts = 3;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          try {
+            const res = await this.fetchWith404Fallback('/api/gis/pelanggan', '/api/pelanggan', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ customers: chunk, mode: chunkMode }),
+            });
+
+            // Jika terkena timeout serverless (504) atau payload terlalu besar (413), belah batch jadi dua secara adaptif
+            if ((res.status === 504 || res.status === 413) && chunk.length > 250) {
+              const mid = Math.ceil(chunk.length / 2);
+              const leftRes = await sendChunkWithRetry(chunk.slice(0, mid), chunkMode, rangeStart);
+              if (!leftRes.ok) return leftRes;
+              const rightRes = await sendChunkWithRetry(chunk.slice(mid), 'update', rangeStart + mid);
+              if (!rightRes.ok) return rightRes;
+              return { ok: true, saved: leftRes.saved + rightRes.saved };
+            }
+
+            const data = await res.json().catch(() => null);
+            if (!res.ok || (data && data.ok === false)) {
+              let msg = data?.error || `HTTP ${res.status}`;
+              const isQuota =
+                res.status === 402 ||
+                data?.errorCode === 'QUOTA_EXCEEDED' ||
+                msg.includes('402') ||
+                msg.toLowerCase().includes('quota');
+              if (isQuota) {
+                msg =
+                  'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON.';
+                return { ok: false, isQuota: true, error: msg };
+              }
+              if (res.status === 400 || attempt === maxAttempts) {
+                return {
+                  ok: false,
+                  isQuota: false,
+                  error: `Gagal pada baris ${rangeStart + 1}-${rangeStart + chunk.length}: ${msg}`,
+                };
+              }
+              await new Promise((r) => setTimeout(r, attempt * 900));
+              continue;
+            }
+
+            return { ok: true, saved: data?.savedCount || chunk.length };
+          } catch (err: any) {
+            const rawErr = String(err?.message || 'Koneksi gagal.');
+            const isQuota = rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+            if (isQuota || attempt === maxAttempts) {
+              return {
+                ok: false,
+                isQuota,
+                error: `Gagal pada baris ${rangeStart + 1}-${rangeStart + chunk.length}: ${rawErr}`,
+              };
+            }
+            await new Promise((r) => setTimeout(r, attempt * 900));
+          }
+        }
+        return {
+          ok: false,
+          isQuota: false,
+          error: `Gagal pada baris ${rangeStart + 1}-${rangeStart + chunk.length}.`,
+        };
+      };
+
+      // 1. Kirim batch pertama secara berurutan agar TRUNCATE (mode 'replace') tuntas sebelum worker paralel berjalan
+      const firstBatch = batches[0];
+      const firstRes = await sendChunkWithRetry(firstBatch.chunk, mode, firstBatch.start);
+      if (!firstRes.ok) {
+        this.setCloudStatus({ state: firstRes.isQuota ? 'quota_exceeded' : 'error', message: firstRes.error });
+        return { ok: false, error: firstRes.error };
+      }
+      totalSaved += firstRes.saved;
+      completedRows = Math.min(completedRows + firstBatch.chunk.length, total);
+      this.setCloudSyncProgress({ mode: 'push', completed: completedRows, total });
+      if (onProgress) onProgress(completedRows, total);
+
+      // 2. Kirim sisa batch dengan 3 koneksi paralel (semua mode 'update' / upsert)
+      let fatalPushError: { isQuota: boolean; error: string } | null = null;
+      let nextBatchIdx = 1;
+
+      const pushWorker = async () => {
+        while (!fatalPushError) {
+          const idx = nextBatchIdx++;
+          if (idx >= batches.length) break;
+          const b = batches[idx];
+          const res = await sendChunkWithRetry(b.chunk, 'update', b.start);
+          if (!res.ok) {
+            if (!fatalPushError) fatalPushError = { isQuota: res.isQuota, error: res.error };
+            break;
+          }
+          totalSaved += res.saved;
+          completedRows = Math.min(completedRows + b.chunk.length, total);
+          this.setCloudSyncProgress({ mode: 'push', completed: completedRows, total });
+          if (onProgress) onProgress(completedRows, total);
+        }
+      };
+
+      if (batches.length > 1) {
+        await Promise.all(
+          Array.from({ length: Math.min(PUSH_CONCURRENCY, batches.length - 1) }, () => pushWorker())
+        );
+      }
+
+      if (fatalPushError) {
+        const errInfo: { isQuota: boolean; error: string } = fatalPushError;
+        this.setCloudStatus({ state: errInfo.isQuota ? 'quota_exceeded' : 'error', message: errInfo.error });
+        return { ok: false, error: errInfo.error };
+      }
+
+      // 3. Ambil signature & jumlah aktual dari Neon agar refresh berikutnya tidak perlu unduh ulang
+      let confirmedCloudCount = totalSaved;
       try {
         const metaRes = await this.fetchWith404Fallback(
           `/api/gis/pelanggan?meta=1&t=${Date.now()}`,
@@ -1454,22 +1795,30 @@ class PdamDataService {
         );
         if (metaRes.ok) {
           const metaData = await metaRes.json().catch(() => null);
-          if (metaData?.ok && metaData.signature) {
-            localStorage.setItem(STORAGE_KEYS.CLOUD_SIGNATURE, String(metaData.signature));
+          if (metaData?.ok) {
+            if (metaData.signature) {
+              localStorage.setItem(STORAGE_KEYS.CLOUD_SIGNATURE, String(metaData.signature));
+            }
+            if (typeof metaData.count === 'number' && metaData.count > 0) {
+              confirmedCloudCount = metaData.count;
+            }
           }
         }
+      } catch {}
+      try {
+        localStorage.removeItem(STORAGE_KEYS.PENDING_CLOUD_PUSH);
       } catch {}
 
       this.setCloudStatus({
         state: 'online',
-        cloudCount: totalSaved,
+        cloudCount: confirmedCloudCount,
         lastSyncedAt: new Date().toISOString(),
       });
 
       return {
         ok: true,
-        count: totalSaved,
-        message: `Berhasil menyimpan ${totalSaved.toLocaleString('id-ID')} titik pelanggan ke database Neon Cloud! Semua perangkat langsung tersinkronkan.`,
+        count: confirmedCloudCount,
+        message: `Berhasil menyimpan ${confirmedCloudCount.toLocaleString('id-ID')} titik pelanggan ke database Neon Cloud! Semua perangkat langsung tersinkronkan.`,
       };
     } catch (err: any) {
       console.error('Gagal mengirim pelanggan ke Neon Cloud:', err);
@@ -1479,6 +1828,8 @@ class PdamDataService {
       return { ok: false, error: rawErr };
     } finally {
       this.isPushingToCloud = false;
+      this.setCloudSyncProgress(null);
+      this.setUnloadGuard(false);
     }
   }
 
@@ -1802,20 +2153,14 @@ class PdamDataService {
 
       this.persistSnapshotMeta();
 
-      // Simpan ke localStorage bila muat (<5MB), dan WAJIB simpan penuh ke IndexedDB agar tidak gagal StorageQuotaError!
-      try {
-        this.writeWithPruning(STORAGE_KEYS.PELANGGAN, this.pelanggan);
-      } catch (e) {
-        console.warn('localStorage penuh saat restore JSON, data penuh disimpan di IndexedDB:', e);
-      }
-      await idbSet('current_pelanggan_dataset', this.pelanggan).catch((err) => {
-        console.warn('Gagal simpan IndexedDB saat restore:', err);
-      });
+      // Simpan ke localStorage bila muat (<5MB), hapus cache lama jika penuh, dan WAJIB simpan penuh ke IndexedDB!
+      await this.persistPelangganLocally(this.pelanggan);
       if (this.activeSnapshotId) {
         idbSet(`archive_${this.activeSnapshotId}`, this.pelanggan).catch(() => {});
       }
       try {
         localStorage.removeItem(STORAGE_KEYS.CLOUD_SIGNATURE);
+        localStorage.setItem(STORAGE_KEYS.PENDING_CLOUD_PUSH, String(this.pelanggan.length));
       } catch {}
 
       this.notify();

@@ -2,15 +2,23 @@ import React from 'react';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePdamData } from '@/hooks/usePdamData';
 import { Redirect } from 'wouter';
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
+import { RefreshCw } from 'lucide-react';
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
+  const { cloudSyncProgress } = usePdamData();
 
   if (!user) {
     return <Redirect to="/login" />;
   }
+
+  const syncPct =
+    cloudSyncProgress && cloudSyncProgress.total > 0
+      ? Math.min(100, Math.round((cloudSyncProgress.completed / cloudSyncProgress.total) * 100))
+      : 0;
 
   return (
     <SidebarProvider defaultOpen={true}>
@@ -21,6 +29,29 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         {/* Main Content Area — isolated stacking context so internal GIS z-index never leaks above mobile sidebar */}
         <SidebarInset className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-background">
           <Navbar />
+          {cloudSyncProgress && (
+            <div className="shrink-0 border-b border-[#bfdbfe] dark:border-blue-900/60 bg-[#eff6ff] dark:bg-blue-950/40 px-4 sm:px-6 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#1e3a8a] dark:text-blue-200">
+                <div className="flex items-center gap-2 font-medium">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#1368f6] shrink-0" />
+                  <span>
+                    {cloudSyncProgress.mode === 'push'
+                      ? 'Mengunggah data pelanggan ke Neon Cloud — jangan tutup atau refresh halaman'
+                      : 'Menarik data pelanggan terbaru dari Neon Cloud...'}
+                  </span>
+                </div>
+                <span className="tabular-nums font-semibold">
+                  {cloudSyncProgress.completed.toLocaleString('id-ID')} / {cloudSyncProgress.total.toLocaleString('id-ID')} ({syncPct}%)
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#dbeafe] dark:bg-blue-900/60 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#1368f6] transition-all duration-300"
+                  style={{ width: `${Math.max(syncPct, 2)}%` }}
+                />
+              </div>
+            </div>
+          )}
           <main className="flex-1 overflow-y-auto relative bg-background">
             {children}
           </main>

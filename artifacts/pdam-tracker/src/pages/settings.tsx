@@ -45,7 +45,14 @@ import { Label } from '@/components/ui/label';
 
 export default function Settings() {
   const { user, logout } = useAuth();
-  const { wilayah: wilayahList, snapshots, activeSnapshot, pelanggan: pelangganList, cloudStatus } = usePdamData();
+  const {
+    wilayah: wilayahList,
+    snapshots,
+    activeSnapshot,
+    pelanggan: pelangganList,
+    cloudStatus,
+    cloudSyncProgress,
+  } = usePdamData();
 
   // Upload States
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +79,11 @@ export default function Settings() {
   const [confirmRollbackId, setConfirmRollbackId] = useState<string | null>(null);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [cloudProgress, setCloudProgress] = useState<{ mode: 'pull' | 'push'; sent: number; total: number } | null>(null);
+
+  const activeProgress = cloudSyncProgress
+    ? { mode: cloudSyncProgress.mode, sent: cloudSyncProgress.completed, total: cloudSyncProgress.total }
+    : cloudProgress;
+  const isCloudBusy = isSyncingCloud || Boolean(cloudSyncProgress);
 
   const isAdmin = user?.role === 'admin';
 
@@ -253,14 +265,47 @@ export default function Settings() {
     }
   };
 
-  // Execute Rollback snapshot
-  const handleRollback = (snapshotId: string) => {
-    const success = pdamService.restoreSnapshot(snapshotId);
-    if (success) {
-      toast.success('Snapshot berhasil dipulihkan ke versi tanggal terpilih!');
+  // Execute Rollback snapshot (mendukung dataset besar >5MB di IndexedDB + auto-sync ke Neon Cloud)
+  const handleRollback = async (snapshotId: string) => {
+    const toastId = toast.loading('Memulihkan snapshot dataset...');
+    try {
+      const result = await pdamService.restoreSnapshot(snapshotId);
+      if (!result.ok) {
+        toast.error(result.reason || 'Gagal memulihkan snapshot.', { id: toastId, duration: 7000 });
+        return;
+      }
+
       setConfirmRollbackId(null);
-    } else {
-      toast.error('Gagal memulihkan snapshot.');
+      const restoredRecords = pdamService.getPelangganList();
+      toast.success(
+        `Snapshot berhasil dipulihkan (${restoredRecords.length.toLocaleString('id-ID')} pelanggan)! Menyimpan ke Neon Cloud...`,
+        { id: toastId }
+      );
+
+      if (restoredRecords.length > 0) {
+        setIsSyncingCloud(true);
+        setCloudProgress({ mode: 'push', sent: 0, total: restoredRecords.length });
+        try {
+          const cloudRes = await pdamService.pushToCloud(restoredRecords, 'replace', (sent, total) => {
+            setCloudProgress({ mode: 'push', sent, total });
+          });
+          if (cloudRes.ok) {
+            toast.success(
+              `Sinkronisasi selesai! ${restoredRecords.length.toLocaleString('id-ID')} data snapshot kini aktif di Neon Cloud.`
+            );
+          } else {
+            toast.error(
+              `Snapshot dipulihkan secara lokal, namun gagal sinkron ke Neon Cloud: ${cloudRes.error}`,
+              { duration: 8000 }
+            );
+          }
+        } finally {
+          setIsSyncingCloud(false);
+          setCloudProgress(null);
+        }
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal memulihkan snapshot.', { id: toastId });
     }
   };
 
@@ -530,10 +575,16 @@ export default function Settings() {
             <Button
               size="sm"
               onClick={handleSyncCloud}
-              disabled={isSyncingCloud}
+              disabled={isCloudBusy}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-              <span>Sinkron Neon Cloud</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isCloudBusy ? 'animate-spin' : ''}`} />
+              <span>
+                {activeProgress
+                  ? activeProgress.mode === 'push'
+                    ? `Mengunggah ${Math.round((activeProgress.sent / Math.max(activeProgress.total, 1)) * 100)}%`
+                    : `Menarik ${Math.round((activeProgress.sent / Math.max(activeProgress.total, 1)) * 100)}%`
+                  : 'Sinkron Neon Cloud'}
+              </span>
             </Button>
           </div>
         </div>
@@ -737,12 +788,16 @@ export default function Settings() {
                   <Button
                     size="sm"
                     onClick={handleApplyUpload}
-                    disabled={!validationResult.summary.canProceed || isSyncingCloud}
+                    disabled={!validationResult.summary.canProceed || isCloudBusy}
                   >
-                    {isSyncingCloud ? (
+                    {isCloudBusy ? (
                       <>
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        <span>{cloudProgress ? `Sinkron (${cloudProgress.sent}/${cloudProgress.total})...` : 'Menyimpan...'}</span>
+                        <span>
+                          {activeProgress
+                            ? `Sinkron (${activeProgress.sent.toLocaleString('id-ID')}/${activeProgress.total.toLocaleString('id-ID')})...`
+                            : 'Menyimpan...'}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -763,6 +818,37 @@ export default function Settings() {
                         ? `Sedang membaca & memvalidasi file ${parsingProgress.current} dari ${parsingProgress.total} (${parsingProgress.fileName})...`
                         : 'Sedang memvalidasi integritas data...'}
                     </span>
+                  </div>
+                ) : !validationResult && activeProgress ? (
+                  <div className="py-12 px-4 text-center space-y-3 max-w-md mx-auto">
+                    <RefreshCw className="w-6 h-6 animate-spin mx-auto text-[#1368f6]" />
+                    <div className="space-y-1">
+                      <p className="text-[14px] font-semibold text-[#18181b] dark:text-zinc-100">
+                        {activeProgress.mode === 'push'
+                          ? 'Sedang mengunggah data ke Neon Cloud...'
+                          : 'Sedang menarik data dari Neon Cloud...'}
+                      </p>
+                      <p className="text-[12.5px] text-[#52525b] dark:text-zinc-400 tabular-nums">
+                        {activeProgress.sent.toLocaleString('id-ID')} / {activeProgress.total.toLocaleString('id-ID')} titik pelanggan (
+                        {Math.min(100, Math.round((activeProgress.sent / Math.max(activeProgress.total, 1)) * 100))}%)
+                      </p>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-[#e5e7eb] dark:bg-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#1368f6] transition-all duration-300"
+                        style={{
+                          width: `${Math.max(
+                            3,
+                            Math.min(100, Math.round((activeProgress.sent / Math.max(activeProgress.total, 1)) * 100))
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    {activeProgress.mode === 'push' && (
+                      <p className="text-[11.5px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded-lg px-3 py-2">
+                        Mohon jangan tutup atau refresh tab ini sampai progres mencapai 100% agar seluruh data tersimpan utuh di perangkat lain.
+                      </p>
+                    )}
                   </div>
                 ) : !validationResult ? (
                   <div className="py-16 text-center space-y-1.5 text-[#71717a] text-[13px]">
@@ -1382,17 +1468,27 @@ export default function Settings() {
                   </span>
                 </div>
                 <p className="text-[#52525b] dark:text-zinc-400 leading-relaxed text-[12.5px]">
-                  Setiap kali Anda mengunggah file Excel pelanggan atau file QGIS, sistem menyimpannya ke Neon Cloud secara terpaginasi agar aman untuk 13 kecamatan dan hemat kuota.
+                  Setiap kali Anda mengunggah file Excel pelanggan atau file QGIS, sistem menyimpannya ke Neon Cloud secara paralel &amp; terpaginasi agar aman dan cepat untuk 13 kecamatan.
                 </p>
+                {cloudStatus.state === 'online' &&
+                  typeof cloudStatus.cloudCount === 'number' &&
+                  !activeProgress &&
+                  pelangganList.length !== cloudStatus.cloudCount && (
+                    <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-[12px] text-amber-800 dark:text-amber-200">
+                      {pelangganList.length > cloudStatus.cloudCount
+                        ? `Data di perangkat ini (${pelangganList.length.toLocaleString('id-ID')}) lebih lengkap dari Neon Cloud (${cloudStatus.cloudCount.toLocaleString('id-ID')}). Klik "Kirim data perangkat ini ke Cloud" untuk menyinkronkan semuanya.`
+                        : `Neon Cloud memiliki data lebih baru/lengkap (${cloudStatus.cloudCount.toLocaleString('id-ID')} titik) dibanding perangkat ini (${pelangganList.length.toLocaleString('id-ID')} titik). Klik "Tarik data terbaru dari Cloud" untuk memperbarui.`}
+                    </div>
+                  )}
                 <div className="pt-1 flex items-center gap-2 flex-wrap">
                   <Button
                     onClick={handleSyncCloud}
-                    disabled={isSyncingCloud}
+                    disabled={isCloudBusy}
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud && cloudProgress?.mode !== 'push' ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-3.5 h-3.5 ${isCloudBusy && activeProgress?.mode !== 'push' ? 'animate-spin' : ''}`} />
                     <span>
-                      {isSyncingCloud && cloudProgress?.mode === 'pull'
-                        ? `Menarik ${cloudProgress.sent.toLocaleString('id-ID')} / ${cloudProgress.total.toLocaleString('id-ID')}...`
+                      {isCloudBusy && activeProgress?.mode === 'pull'
+                        ? `Menarik ${activeProgress.sent.toLocaleString('id-ID')} / ${activeProgress.total.toLocaleString('id-ID')}...`
                         : 'Tarik data terbaru dari Cloud'}
                     </span>
                   </Button>
@@ -1400,12 +1496,12 @@ export default function Settings() {
                   <Button
                     variant="outline"
                     onClick={handlePushCloud}
-                    disabled={isSyncingCloud || pelangganList.length === 0}
+                    disabled={isCloudBusy || pelangganList.length === 0}
                   >
-                    {isSyncingCloud && cloudProgress?.mode === 'push' ? (
+                    {isCloudBusy && activeProgress?.mode === 'push' ? (
                       <>
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        <span>Mengunggah {cloudProgress.sent.toLocaleString('id-ID')} / {cloudProgress.total.toLocaleString('id-ID')}...</span>
+                        <span>Mengunggah {activeProgress.sent.toLocaleString('id-ID')} / {activeProgress.total.toLocaleString('id-ID')}...</span>
                       </>
                     ) : (
                       <>
@@ -1461,7 +1557,7 @@ export default function Settings() {
                     />
                     <Button
                       variant="outline"
-                      disabled={isRestoringBackup || isSyncingCloud}
+                      disabled={isRestoringBackup || isCloudBusy}
                       onClick={() => restoreInputRef.current?.click()}
                       className="w-full"
                     >

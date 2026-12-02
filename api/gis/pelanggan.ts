@@ -96,11 +96,20 @@ export default async function handler(req: any, res: any) {
         await sql.query('TRUNCATE TABLE gis_pelanggan RESTART IDENTITY');
       }
 
-      let savedCount = 0;
-      const chunkSize = 500;
+      // Deduplikasi kode_pelanggan dalam 1 payload (last-write-wins) agar
+      // PostgreSQL ON CONFLICT DO UPDATE tidak pernah gagal karena kunci ganda dalam 1 batch.
+      const dedupedMap = new Map<string, any>();
+      for (const item of customers) {
+        const kode = String(item?.kode_pelanggan || '').trim().slice(0, 50);
+        if (kode) dedupedMap.set(kode, item);
+      }
+      const uniqueCustomers = Array.from(dedupedMap.values());
 
-      for (let i = 0; i < customers.length; i += chunkSize) {
-        const chunk = customers.slice(i, i + chunkSize);
+      let savedCount = 0;
+      const chunkSize = 1000;
+
+      for (let i = 0; i < uniqueCustomers.length; i += chunkSize) {
+        const chunk = uniqueCustomers.slice(i, i + chunkSize);
         const valueClauses: string[] = [];
         const params: any[] = [];
         let pIdx = 1;
