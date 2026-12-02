@@ -409,7 +409,15 @@ const STORAGE_KEYS = {
   SNAPSHOTS: 'pdam_tiara_snapshots_v1',
   ACTIVE_SNAPSHOT_ID: 'pdam_tiara_active_snapshot_id_v1',
   ARCHIVE_PREFIX: 'pdam_tiara_snapshot_data_v1:',
+  CLOUD_SIGNATURE: 'pdam_tiara_cloud_sig_v1',
 };
+
+export interface CloudStatus {
+  state: 'unknown' | 'online' | 'quota_exceeded' | 'error';
+  lastSyncedAt?: string;
+  cloudCount?: number;
+  message?: string;
+}
 
 /** Jumlah maksimum arsip data snapshot yang disimpan untuk rollback. */
 const MAX_ARCHIVES = 5;
@@ -694,6 +702,9 @@ class PdamDataService {
   private archivedIds = new Set<string>();
   private listeners = new Set<() => void>();
   private version = 0;
+  private cloudStatus: CloudStatus = { state: 'unknown' };
+  private isPushingToCloud = false;
+  private isSyncingFromCloud = false;
 
   constructor() {
     this.init();
@@ -786,21 +797,22 @@ class PdamDataService {
         this.tryArchive(this.activeSnapshotId, this.pelanggan);
       }
 
-      // Muat dataset dari IndexedDB jika ada (mengatasi limit kuota 5MB localStorage)
-      idbGet<Pelanggan[]>('current_pelanggan_dataset').then((saved) => {
-        if (saved && Array.isArray(saved) && saved.length > 0) {
-          const isDemo = this.snapshots.some((s) => s.id === this.activeSnapshotId && s.is_demo);
-          if (saved.length > this.pelanggan.length || isDemo) {
-            this.pelanggan = saved;
-            this.notify();
+      // Muat dataset dari IndexedDB terlebih dahulu (mengatasi limit kuota 5MB localStorage),
+      // lalu jalankan cek metadata ringan ke Neon Cloud agar tidak mengunduh ulang bila sudah sinkron.
+      idbGet<Pelanggan[]>('current_pelanggan_dataset')
+        .then((saved) => {
+          if (saved && Array.isArray(saved) && saved.length > 0) {
+            const isDemo = this.snapshots.some((s) => s.id === this.activeSnapshotId && s.is_demo);
+            if (saved.length > this.pelanggan.length || isDemo) {
+              this.pelanggan = saved;
+              this.notify();
+            }
           }
-        }
-      }).catch(() => {});
-
-      // Sinkronkan otomatis ke server Neon Cloud di latar belakang
-      setTimeout(() => {
-        this.syncFromCloud().catch(() => {});
-      }, 50);
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.syncFromCloud().catch(() => {});
+        });
     } catch (err) {
       console.error('Error initializing PdamDataService:', err);
       this.wilayah = [...DEFAULT_WILAYAH_LIST];
@@ -819,6 +831,25 @@ class PdamDataService {
   };
 
   public getVersion = (): number => this.version;
+
+  public getCloudStatus = (): CloudStatus => this.cloudStatus;
+
+  private setCloudStatus(next: CloudStatus) {
+    this.cloudStatus = next;
+    this.notify();
+  }
+
+  private async fetchWith404Fallback(
+    primaryUrl: string,
+    fallbackUrl: string,
+    init?: RequestInit
+  ): Promise<Response> {
+    const res = await fetch(primaryUrl, init);
+    if (res.status === 404) {
+      return fetch(fallbackUrl, init);
+    }
+    return res;
+  }
 
   private notify() {
     this.version++;
@@ -929,18 +960,11 @@ class PdamDataService {
 
   public async pushWilayahToCloud(wilayahList: WilayahAcuan[]): Promise<boolean> {
     try {
-      let res = await fetch('/api/gis/wilayah', {
+      const res = await this.fetchWith404Fallback('/api/gis/wilayah', '/api/wilayah', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wilayah: wilayahList }),
       });
-      if (!res.ok) {
-        res = await fetch('/api/wilayah', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ wilayah: wilayahList }),
-        });
-      }
       return res.ok;
     } catch (e) {
       console.warn('Gagal sinkron acuan wilayah ke Neon Cloud:', e);
@@ -1058,6 +1082,7 @@ class PdamDataService {
     filename: string,
     uploaderName: string,
     notes = '',
+    options?: { skipAutoCloudSync?: boolean },
   ): UploadSnapshot {
     let next: Pelanggan[];
     if (mode === 'replace') {
@@ -1081,6 +1106,9 @@ class PdamDataService {
       console.warn('localStorage quota reached, dataset preserved in IndexedDB:', e);
     }
     idbSet('current_pelanggan_dataset', next).catch(() => {});
+    try {
+      localStorage.removeItem(STORAGE_KEYS.CLOUD_SIGNATURE);
+    } catch {}
 
     const now = new Date();
     const id = newSnapshotId(now);
@@ -1114,24 +1142,115 @@ class PdamDataService {
     this.enforceArchiveLimit();
     this.notify();
 
-    // Otomatis simpan ke database Neon Cloud di latar belakang agar tersinkron ke semua perangkat lain
-    this.pushToCloud(next, mode).catch((err) => {
-      console.warn('Gagal sinkron data upload ke Neon Cloud:', err);
-    });
+    // Hindari double-push bila pemanggil (mis. Settings UI) sudah menjalankan pushToCloud dengan progress bar.
+    if (!options?.skipAutoCloudSync) {
+      this.pushToCloud(next, mode).catch((err) => {
+        console.warn('Gagal sinkron data upload ke Neon Cloud:', err);
+      });
+    }
 
     return snapshot;
   }
 
-  /**
-   * Sinkronisasi data pelanggan dari PostgreSQL / Neon Cloud secara realtime.
-   * Dipanggil otomatis saat aplikasi dibuka di perangkat mana pun.
-   */
-  public async syncFromCloud(force = false): Promise<{ ok: boolean; count: number; message?: string }> {
+  private applyCloudDataset(cloudPelanggan: Pelanggan[], cloudSignature?: string) {
+    this.pelanggan = cloudPelanggan;
     try {
-      // Sync Acuan Wilayah dari Neon Cloud agar nama wilayah tersimpan di semua perangkat otomatis
+      this.writeWithPruning(STORAGE_KEYS.PELANGGAN, this.pelanggan);
+    } catch (e) {
+      console.warn('localStorage quota reached on cloud sync, preserved in IndexedDB:', e);
+    }
+    idbSet('current_pelanggan_dataset', this.pelanggan).catch(() => {});
+    if (cloudSignature) {
       try {
-        let wRes = await fetch(`/api/gis/wilayah?t=${Date.now()}`);
-        if (!wRes.ok) wRes = await fetch(`/api/wilayah?t=${Date.now()}`);
+        localStorage.setItem(STORAGE_KEYS.CLOUD_SIGNATURE, cloudSignature);
+      } catch {}
+    }
+
+    const now = new Date();
+    const cloudSnapId = 'cloud-sync-' + now.toISOString().slice(0, 10);
+    const flaggedCount = this.pelanggan.filter((p) => p.is_flagged).length;
+
+    const cloudSnap: UploadSnapshot = {
+      id: cloudSnapId,
+      filename: 'Database_Neon_Cloud.pgsql',
+      uploaded_at: now.toISOString(),
+      uploader_name: 'Neon Cloud Database',
+      uploader_role: 'PostgreSQL Server',
+      total_rows: this.pelanggan.length,
+      valid_rows: this.pelanggan.length - flaggedCount,
+      flagged_rows: flaggedCount,
+      error_rows: 0,
+      mode: 'replace',
+      is_active: true,
+      notes: `Sinkronisasi realtime dari server database Neon Cloud (${this.pelanggan.length} pelanggan).`,
+    };
+
+    this.snapshots = [
+      cloudSnap,
+      ...this.snapshots.filter((s) => s.id !== cloudSnapId).map((s) => ({ ...s, is_active: false })),
+    ];
+    this.activeSnapshotId = cloudSnapId;
+    this.persistSnapshotMeta();
+    this.tryArchive(cloudSnapId, this.pelanggan);
+    idbSet(`archive_${cloudSnapId}`, this.pelanggan).catch(() => {});
+    this.setCloudStatus({
+      state: 'online',
+      cloudCount: this.pelanggan.length,
+      lastSyncedAt: now.toISOString(),
+    });
+  }
+
+  /**
+   * Sinkronisasi data pelanggan dari PostgreSQL / Neon Cloud secara hemat kuota & terpaginasi.
+   * Menggunakan endpoint ?meta=1 (~150 byte) terlebih dahulu agar tidak menarik jutaan byte tiap refresh,
+   * dan mengunduh per halaman 3.000 baris agar aman dari batas 4.5 MB Vercel.
+   */
+  public async syncFromCloud(
+    force = false,
+    onProgress?: (loaded: number, total: number) => void
+  ): Promise<{ ok: boolean; count: number; message?: string }> {
+    if (this.isPushingToCloud) {
+      return { ok: false, count: this.pelanggan.length, message: 'Pengiriman data ke Neon Cloud sedang berlangsung.' };
+    }
+    if (this.isSyncingFromCloud && !force) {
+      return { ok: true, count: this.pelanggan.length };
+    }
+
+    this.isSyncingFromCloud = true;
+    try {
+      // 1. Cek metadata ringan terlebih dahulu (~150 byte) agar hemat kuota egress Neon Cloud
+      const metaRes = await this.fetchWith404Fallback(
+        `/api/gis/pelanggan?meta=1&t=${Date.now()}`,
+        `/api/pelanggan?meta=1&t=${Date.now()}`
+      );
+      if (!metaRes.ok) {
+        const errBody = await metaRes.json().catch(() => null);
+        const rawErr = errBody?.error || `HTTP ${metaRes.status}`;
+        const isQuota = metaRes.status === 402 || errBody?.errorCode === 'QUOTA_EXCEEDED' || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+        const msg = isQuota
+          ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON di Tab Sinkron Perangkat.'
+          : rawErr;
+        this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
+        return { ok: false, count: this.pelanggan.length, message: msg };
+      }
+
+      const metaData = await metaRes.json();
+      if (metaData && metaData.ok === false) {
+        const rawErr = metaData.error || 'Server database cloud sedang tidak tersedia.';
+        const isQuota = metaData.errorCode === 'QUOTA_EXCEEDED' || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+        const msg = isQuota
+          ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON di Tab Sinkron Perangkat.'
+          : rawErr;
+        this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
+        return { ok: false, count: this.pelanggan.length, message: msg };
+      }
+
+      // 2. Database terbukti online — sinkronkan acuan wilayah
+      try {
+        const wRes = await this.fetchWith404Fallback(
+          `/api/gis/wilayah?t=${Date.now()}`,
+          `/api/wilayah?t=${Date.now()}`
+        );
         if (wRes.ok) {
           const wData = await wRes.json();
           if (wData && wData.ok && Array.isArray(wData.wilayah) && wData.wilayah.length > 0) {
@@ -1149,84 +1268,132 @@ class PdamDataService {
         console.warn('Gagal sinkron acuan wilayah dari Neon Cloud:', wErr);
       }
 
-      let res = await fetch(`/api/gis/pelanggan?t=${Date.now()}`);
-      if (!res.ok) {
-        res = await fetch(`/api/pelanggan?t=${Date.now()}`);
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      // 3. Evaluasi respons metadata (mendukung fallback bila server belum mendukung ?meta=1)
+      if (metaData && metaData.ok && metaData.meta) {
+        const cloudCount = Number(metaData.count) || 0;
+        const cloudSignature = String(metaData.signature || '');
+        const isCurrentDemo = this.snapshots.some((s) => s.id === this.activeSnapshotId && s.is_demo);
 
-      if (data && data.ok && Array.isArray(data.pelanggan)) {
-        if (data.pelanggan.length > 0) {
-          const isCurrentDemo = this.snapshots.some((s) => s.id === this.activeSnapshotId && s.is_demo);
-          const countDiffers = data.pelanggan.length !== this.pelanggan.length;
-
-          if (force || isCurrentDemo || countDiffers) {
-            this.pelanggan = data.pelanggan;
-            this.safePersist(STORAGE_KEYS.PELANGGAN, this.pelanggan);
-            idbSet('current_pelanggan_dataset', this.pelanggan).catch(() => {});
-
-            const now = new Date();
-            const cloudSnapId = 'cloud-sync-' + now.toISOString().slice(0, 10);
-            const flaggedCount = this.pelanggan.filter((p) => p.is_flagged).length;
-
-            const cloudSnap: UploadSnapshot = {
-              id: cloudSnapId,
-              filename: 'Database_Neon_Cloud.pgsql',
-              uploaded_at: now.toISOString(),
-              uploader_name: 'Neon Cloud Database',
-              uploader_role: 'PostgreSQL Server',
-              total_rows: this.pelanggan.length,
-              valid_rows: this.pelanggan.length - flaggedCount,
-              flagged_rows: flaggedCount,
-              error_rows: 0,
-              mode: 'replace',
-              is_active: true,
-              notes: `Sinkronisasi realtime dari server database Neon Cloud (${this.pelanggan.length} pelanggan).`,
-            };
-
-            this.snapshots = [cloudSnap, ...this.snapshots.filter((s) => s.id !== cloudSnapId).map((s) => ({ ...s, is_active: false }))];
-            this.activeSnapshotId = cloudSnapId;
-            this.persistSnapshotMeta();
-            this.tryArchive(cloudSnapId, this.pelanggan);
-            idbSet(`archive_${cloudSnapId}`, this.pelanggan).catch(() => {});
-            this.notify();
-
-            return { 
-              ok: true, 
-              count: data.pelanggan.length, 
-              message: `Berhasil memuat ${data.pelanggan.length} data pelanggan dari database Neon Cloud!` 
-            };
-          }
-          return { ok: true, count: data.pelanggan.length, message: 'Data pelanggan sudah sinkron dengan server.' };
-        } else {
-          // Neon Cloud masih 0 baris, tapi jika lokal punya data asli bukan demo, kirim ke Neon Cloud
-          const isCurrentDemo = this.snapshots.some((s) => s.id === this.activeSnapshotId && s.is_demo);
-          if (!isCurrentDemo && this.pelanggan.length > 0) {
+        if (cloudCount === 0) {
+          this.setCloudStatus({
+            state: 'online',
+            cloudCount: 0,
+            lastSyncedAt: new Date().toISOString(),
+            message: 'Cloud terhubung (0 data tersimpan).',
+          });
+          if (!force && !isCurrentDemo && this.pelanggan.length > 0 && !this.isPushingToCloud) {
             this.pushToCloud(this.pelanggan, 'replace').catch(() => {});
           }
+          if (force) {
+            return {
+              ok: true,
+              count: 0,
+              message:
+                'Database Neon Cloud terhubung tetapi saat ini kosong (0 pelanggan). Klik "Kirim data perangkat ini ke Cloud" di perangkat sumber.',
+            };
+          }
+          return { ok: true, count: this.pelanggan.length };
         }
-      } else if (data && data.ok === false) {
-        let msg = data.error || 'Server database cloud sedang tidak tersedia.';
-        if (msg.includes('402') || msg.toLowerCase().includes('quota')) {
-          msg = 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Data di server Neon belum tersimpan. Silakan upload file Excel langsung di PC ini atau reset kuota Neon.';
+
+        let storedSig = '';
+        try {
+          storedSig = localStorage.getItem(STORAGE_KEYS.CLOUD_SIGNATURE) || '';
+        } catch {}
+
+        if (!force && !isCurrentDemo && storedSig && storedSig === cloudSignature && this.pelanggan.length === cloudCount) {
+          this.setCloudStatus({
+            state: 'online',
+            cloudCount,
+            lastSyncedAt: new Date().toISOString(),
+          });
+          return { ok: true, count: cloudCount, message: 'Data pelanggan sudah sinkron dengan server Neon Cloud.' };
         }
-        return {
-          ok: false,
-          count: this.pelanggan.length,
-          message: msg,
-        };
+
+        // Tarik data pelanggan secara bertahap (3.000 baris/halaman) agar aman dari limit 4.5MB Vercel
+        const PAGE_SIZE = 3000;
+        const allCloudPelanggan: Pelanggan[] = [];
+        let offset = 0;
+        let hasMore = true;
+
+        while (hasMore && offset < 250000) {
+          const pageRes = await this.fetchWith404Fallback(
+            `/api/gis/pelanggan?limit=${PAGE_SIZE}&offset=${offset}&t=${Date.now()}`,
+            `/api/pelanggan?limit=${PAGE_SIZE}&offset=${offset}&t=${Date.now()}`
+          );
+          if (!pageRes.ok) {
+            const errBody = await pageRes.json().catch(() => null);
+            const rawErr = errBody?.error || `HTTP ${pageRes.status}`;
+            const isQuota = pageRes.status === 402 || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+            const msg = isQuota
+              ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded).'
+              : `Gagal menarik data halaman ${Math.floor(offset / PAGE_SIZE) + 1}: ${rawErr}`;
+            this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
+            return { ok: false, count: this.pelanggan.length, message: msg };
+          }
+
+          const pageData = await pageRes.json();
+          if (!pageData || pageData.ok === false || !Array.isArray(pageData.pelanggan)) {
+            const rawErr = pageData?.error || 'Respons server tidak valid saat menarik data.';
+            const isQuota = pageData?.errorCode === 'QUOTA_EXCEEDED' || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+            this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: rawErr });
+            return { ok: false, count: this.pelanggan.length, message: rawErr };
+          }
+
+          allCloudPelanggan.push(...pageData.pelanggan);
+          offset += pageData.pelanggan.length;
+          hasMore = Boolean(pageData.hasMore) && pageData.pelanggan.length > 0;
+          if (onProgress) {
+            onProgress(allCloudPelanggan.length, cloudCount);
+          }
+        }
+
+        if (allCloudPelanggan.length > 0) {
+          this.applyCloudDataset(allCloudPelanggan, cloudSignature);
+          return {
+            ok: true,
+            count: allCloudPelanggan.length,
+            message: `Berhasil memuat ${allCloudPelanggan.length.toLocaleString('id-ID')} data pelanggan dari database Neon Cloud!`,
+          };
+        }
+        return { ok: true, count: this.pelanggan.length };
       }
+
+      // Fallback bila API versi lama mengembalikan array langsung
+      if (metaData && metaData.ok && Array.isArray(metaData.pelanggan)) {
+        if (metaData.pelanggan.length > 0) {
+          const isCurrentDemo = this.snapshots.some((s) => s.id === this.activeSnapshotId && s.is_demo);
+          if (force || isCurrentDemo || metaData.pelanggan.length !== this.pelanggan.length) {
+            this.applyCloudDataset(metaData.pelanggan);
+            return {
+              ok: true,
+              count: metaData.pelanggan.length,
+              message: `Berhasil memuat ${metaData.pelanggan.length.toLocaleString('id-ID')} data pelanggan dari database Neon Cloud!`,
+            };
+          }
+          this.setCloudStatus({
+            state: 'online',
+            cloudCount: metaData.pelanggan.length,
+            lastSyncedAt: new Date().toISOString(),
+          });
+          return { ok: true, count: metaData.pelanggan.length, message: 'Data pelanggan sudah sinkron dengan server.' };
+        }
+      }
+
       return { ok: true, count: this.pelanggan.length };
     } catch (err: any) {
       console.warn('Gagal sinkron data pelanggan dari Neon Cloud:', err.message);
-      return { ok: false, count: this.pelanggan.length, message: err.message };
+      const rawErr = String(err?.message || 'Koneksi ke server gagal.');
+      const isQuota = rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+      this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: rawErr });
+      return { ok: false, count: this.pelanggan.length, message: rawErr };
+    } finally {
+      this.isSyncingFromCloud = false;
     }
   }
 
   /**
    * Mengirim data pelanggan ke database Neon Cloud server secara bertahap (chunked)
-   * agar aman dari batas ukuran request (4.5MB) dan timeout serverless Vercel.
+   * dengan lock anti race-condition agar aman dari batas 4.5MB dan timeout serverless Vercel.
    */
   public async pushToCloud(
     customers: Pelanggan[],
@@ -1236,7 +1403,11 @@ class PdamDataService {
     if (!customers || customers.length === 0) {
       return { ok: true, count: 0, message: 'Tidak ada data pelanggan yang dikirim.' };
     }
+    if (this.isPushingToCloud) {
+      return { ok: false, error: 'Sinkronisasi ke Neon Cloud sedang berjalan. Tunggu hingga proses sebelumnya selesai.' };
+    }
 
+    this.isPushingToCloud = true;
     try {
       const BATCH_SIZE = 500;
       let totalSaved = 0;
@@ -1246,35 +1417,54 @@ class PdamDataService {
         const chunk = customers.slice(i, i + BATCH_SIZE);
         // Mode 'replace' hanya dijalankan pada batch pertama (i === 0) jika dipilih.
         // Batch berikutnya (i > 0) harus selalu 'update' (upsert) agar tidak menghapus batch sebelumnya!
-        const currentMode = (i === 0 && mode === 'replace') ? 'replace' : 'update';
+        const currentMode = i === 0 && mode === 'replace' ? 'replace' : 'update';
 
-        let res = await fetch('/api/gis/pelanggan', {
+        const res = await this.fetchWith404Fallback('/api/gis/pelanggan', '/api/pelanggan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ customers: chunk, mode: currentMode }),
         });
-        if (!res.ok) {
-          res = await fetch('/api/pelanggan', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ customers: chunk, mode: currentMode }),
-          });
-        }
 
         const data = await res.json().catch(() => null);
         if (!res.ok || (data && data.ok === false)) {
           let msg = data?.error || `HTTP ${res.status}`;
-          if (msg.includes('402') || msg.toLowerCase().includes('quota')) {
-            msg = 'Database Neon Cloud melampaui batas kuota gratis (402 Quota Exceeded).';
+          const isQuota =
+            res.status === 402 ||
+            data?.errorCode === 'QUOTA_EXCEEDED' ||
+            msg.includes('402') ||
+            msg.toLowerCase().includes('quota');
+          if (isQuota) {
+            msg = 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON.';
           }
+          this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
           return { ok: false, error: `Gagal pada baris ${i + 1}-${i + chunk.length}: ${msg}` };
         }
 
-        totalSaved += (data?.savedCount || chunk.length);
+        totalSaved += data?.savedCount || chunk.length;
         if (onProgress) {
           onProgress(Math.min(i + chunk.length, total), total);
         }
       }
+
+      // Ambil signature terbaru dari Neon agar refresh berikutnya tidak perlu unduh ulang
+      try {
+        const metaRes = await this.fetchWith404Fallback(
+          `/api/gis/pelanggan?meta=1&t=${Date.now()}`,
+          `/api/pelanggan?meta=1&t=${Date.now()}`
+        );
+        if (metaRes.ok) {
+          const metaData = await metaRes.json().catch(() => null);
+          if (metaData?.ok && metaData.signature) {
+            localStorage.setItem(STORAGE_KEYS.CLOUD_SIGNATURE, String(metaData.signature));
+          }
+        }
+      } catch {}
+
+      this.setCloudStatus({
+        state: 'online',
+        cloudCount: totalSaved,
+        lastSyncedAt: new Date().toISOString(),
+      });
 
       return {
         ok: true,
@@ -1283,7 +1473,12 @@ class PdamDataService {
       };
     } catch (err: any) {
       console.error('Gagal mengirim pelanggan ke Neon Cloud:', err);
-      return { ok: false, error: err.message };
+      const rawErr = String(err?.message || 'Koneksi gagal.');
+      const isQuota = rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
+      this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: rawErr });
+      return { ok: false, error: rawErr };
+    } finally {
+      this.isPushingToCloud = false;
     }
   }
 

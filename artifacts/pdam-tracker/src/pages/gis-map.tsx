@@ -2459,7 +2459,7 @@ export default function GisMap() {
                       if (res.ok) {
                         toast.success(res.message || `Data pelanggan tersinkron (${res.count} titik).`);
                       } else {
-                        toast.info(`Data lokal siap (${res.count} titik). ${res.message || ''}`);
+                        toast.error(res.message || `Gagal sinkron dari Neon Cloud. Menampilkan data lokal (${res.count} titik).`);
                       }
                     } catch (e: any) {
                       toast.error('Gagal sinkron: ' + e.message);

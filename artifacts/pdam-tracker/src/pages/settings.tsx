@@ -45,7 +45,7 @@ import { Label } from '@/components/ui/label';
 
 export default function Settings() {
   const { user, logout } = useAuth();
-  const { wilayah: wilayahList, snapshots, activeSnapshot, pelanggan: pelangganList } = usePdamData();
+  const { wilayah: wilayahList, snapshots, activeSnapshot, pelanggan: pelangganList, cloudStatus } = usePdamData();
 
   // Upload States
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -69,7 +69,7 @@ export default function Settings() {
   // Rollback confirmation modal
   const [confirmRollbackId, setConfirmRollbackId] = useState<string | null>(null);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
-  const [cloudProgress, setCloudProgress] = useState<{ sent: number; total: number } | null>(null);
+  const [cloudProgress, setCloudProgress] = useState<{ mode: 'pull' | 'push'; sent: number; total: number } | null>(null);
 
   const isAdmin = user?.role === 'admin';
 
@@ -221,7 +221,8 @@ export default function Settings() {
         uploadMode,
         fileLabel,
         user?.name || 'Administrator IT',
-        `Upload ${fileLabel} (${uploadMode === 'replace' ? 'Ganti Total' : 'Perbarui/Gabungkan ID'}).`
+        `Upload ${fileLabel} (${uploadMode === 'replace' ? 'Ganti Total' : 'Perbarui/Gabungkan ID'}).`,
+        { skipAutoCloudSync: true }
       );
 
       const allRecords = pdamService.getPelangganList();
@@ -233,14 +234,14 @@ export default function Settings() {
       setValidationResult(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
 
-      const cloudRes = await pdamService.pushToCloud(allRecords, 'replace', (sent, total) => {
-        setCloudProgress({ sent, total });
+      const cloudRes = await pdamService.pushToCloud(allRecords, uploadMode, (sent, total) => {
+        setCloudProgress({ mode: 'push', sent, total });
       });
 
       if (cloudRes.ok) {
         toast.success(`Sinkronisasi selesai! Total ${allRecords.length.toLocaleString('id-ID')} pelanggan tersimpan di Neon Cloud.`);
       } else {
-        toast.warning(`Tersimpan lokal, namun sinkronisasi Neon Cloud gagal: ${cloudRes.error}`);
+        toast.error(`Tersimpan di perangkat ini saja — gagal kirim ke Neon Cloud: ${cloudRes.error}`, { duration: 8000 });
       }
     } catch (err: any) {
       toast.error(err.message || 'Gagal menerapkan data.');
@@ -397,27 +398,31 @@ export default function Settings() {
   // Sinkronisasi data dari PostgreSQL Neon Cloud
   const handleSyncCloud = async () => {
     setIsSyncingCloud(true);
+    setCloudProgress(null);
     try {
-      const res = await pdamService.syncFromCloud(true);
+      const res = await pdamService.syncFromCloud(true, (loaded, total) => {
+        setCloudProgress({ mode: 'pull', sent: loaded, total });
+      });
       if (res.ok) {
         toast.success(res.message || 'Sinkronisasi dengan database Neon Cloud berhasil!');
       } else {
-        toast.error(res.message || 'Gagal sinkron dari cloud.');
+        toast.error(res.message || 'Gagal sinkron dari cloud.', { duration: 8000 });
       }
     } catch (e: any) {
       toast.error('Gagal menghubungi server cloud: ' + e.message);
     } finally {
       setIsSyncingCloud(false);
+      setCloudProgress(null);
     }
   };
 
   // Unggah paksa data lokal ke database Neon Cloud
   const handlePushCloud = async () => {
     setIsSyncingCloud(true);
-    setCloudProgress({ sent: 0, total: pelangganList.length });
+    setCloudProgress({ mode: 'push', sent: 0, total: pelangganList.length });
     try {
       const res = await pdamService.pushToCloud(pelangganList, 'replace', (sent, total) => {
-        setCloudProgress({ sent, total });
+        setCloudProgress({ mode: 'push', sent, total });
       });
       if (res.ok) {
         toast.success(res.message || 'Data lokal berhasil dikirim dan tersimpan di database Neon Cloud!');
@@ -1242,33 +1247,95 @@ export default function Settings() {
                   Data pelanggan dan jaringan pipa tersinkronisasi antar-perangkat melalui server database Neon Cloud.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e4e4e7] dark:border-zinc-700 px-2.5 py-0.5 text-[11.5px] text-[#18181b] dark:text-zinc-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Cloud online
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px]',
+                  cloudStatus.state === 'online'
+                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                    : cloudStatus.state === 'quota_exceeded'
+                    ? 'border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+                    : cloudStatus.state === 'error'
+                    ? 'border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                    : 'border-[#e4e4e7] dark:border-zinc-700 text-[#52525b] dark:text-zinc-300'
+                )}
+              >
+                <span
+                  className={cn(
+                    'w-1.5 h-1.5 rounded-full',
+                    cloudStatus.state === 'online'
+                      ? 'bg-emerald-500'
+                      : cloudStatus.state === 'quota_exceeded'
+                      ? 'bg-red-500'
+                      : cloudStatus.state === 'error'
+                      ? 'bg-amber-500'
+                      : 'bg-zinc-400'
+                  )}
+                />
+                {cloudStatus.state === 'online'
+                  ? `Cloud online${typeof cloudStatus.cloudCount === 'number' ? ` (${cloudStatus.cloudCount.toLocaleString('id-ID')})` : ''}`
+                  : cloudStatus.state === 'quota_exceeded'
+                  ? 'Kuota Neon habis (402)'
+                  : cloudStatus.state === 'error'
+                  ? 'Cloud bermasalah'
+                  : 'Memeriksa cloud...'}
               </span>
             </div>
 
             <CardContent className="p-5 space-y-5">
+              {/* Alert khusus bila kuota Neon habis / error */}
+              {(cloudStatus.state === 'quota_exceeded' || cloudStatus.state === 'error') && (
+                <div className="p-4 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/20 text-[12.5px] text-red-800 dark:text-red-200 space-y-1.5">
+                  <div className="font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {cloudStatus.state === 'quota_exceeded'
+                        ? 'Sinkronisasi Neon Cloud tertahan: Kuota gratis habis (HTTP 402)'
+                        : 'Gagal terhubung ke server Neon Cloud'}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed opacity-90">
+                    {cloudStatus.message ||
+                      'Database Neon Cloud menolak permintaan karena kuota terlampaui. Data Excel sementara hanya tersimpan di browser perangkat ini.'}
+                  </p>
+                  {cloudStatus.state === 'quota_exceeded' && (
+                    <p className="leading-relaxed opacity-90">
+                      Solusi cepat pindah perangkat sekarang: klik <strong>Download backup (.json)</strong> di bawah lalu <strong>Pulihkan dari file cadangan</strong> di perangkat baru. Untuk mengaktifkan cloud kembali, cek kuota di <strong>console.neon.tech</strong> atau ganti <code>DATABASE_URL</code> di Vercel.
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Cloud Sync Status & Actions */}
               <div className="p-4 rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-[#fafafa] dark:bg-zinc-900/50 text-[13px] space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <span className="font-semibold text-[#18181b] dark:text-zinc-100">
-                    Sinkronisasi realtime terhubung
+                    {cloudStatus.state === 'online'
+                      ? 'Sinkronisasi realtime terhubung'
+                      : cloudStatus.state === 'quota_exceeded'
+                      ? 'Mode penyimpanan lokal (Cloud 402)'
+                      : 'Status sinkronisasi Cloud'}
                   </span>
                   <span className="text-[12.5px] text-[#52525b] dark:text-zinc-300 font-medium tabular-nums">
-                    {pelangganList.length.toLocaleString('id-ID')} titik aktif
+                    Lokal: {pelangganList.length.toLocaleString('id-ID')} titik
+                    {typeof cloudStatus.cloudCount === 'number' && cloudStatus.state === 'online'
+                      ? ` • Cloud: ${cloudStatus.cloudCount.toLocaleString('id-ID')} titik`
+                      : ''}
                   </span>
                 </div>
                 <p className="text-[#52525b] dark:text-zinc-400 leading-relaxed text-[12.5px]">
-                  Setiap kali Anda mengunggah file Excel pelanggan atau file QGIS, sistem otomatis menyimpannya ke Neon Cloud agar perangkat lain selalu memuat data terbaru.
+                  Setiap kali Anda mengunggah file Excel pelanggan atau file QGIS, sistem menyimpannya ke Neon Cloud secara terpaginasi agar aman untuk 13 kecamatan dan hemat kuota.
                 </p>
                 <div className="pt-1 flex items-center gap-2 flex-wrap">
                   <Button
                     onClick={handleSyncCloud}
                     disabled={isSyncingCloud}
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-                    <span>Tarik data terbaru dari Cloud</span>
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud && cloudProgress?.mode !== 'push' ? 'animate-spin' : ''}`} />
+                    <span>
+                      {isSyncingCloud && cloudProgress?.mode === 'pull'
+                        ? `Menarik ${cloudProgress.sent.toLocaleString('id-ID')} / ${cloudProgress.total.toLocaleString('id-ID')}...`
+                        : 'Tarik data terbaru dari Cloud'}
+                    </span>
                   </Button>
 
                   <Button
@@ -1276,7 +1343,7 @@ export default function Settings() {
                     onClick={handlePushCloud}
                     disabled={isSyncingCloud || pelangganList.length === 0}
                   >
-                    {isSyncingCloud && cloudProgress ? (
+                    {isSyncingCloud && cloudProgress?.mode === 'push' ? (
                       <>
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                         <span>Mengunggah {cloudProgress.sent.toLocaleString('id-ID')} / {cloudProgress.total.toLocaleString('id-ID')}...</span>

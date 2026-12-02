@@ -1,9 +1,12 @@
 import { neon } from '@neondatabase/serverless';
 
+let wilayahTableEnsured = false;
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   const databaseUrl = process.env.DATABASE_URL;
@@ -19,6 +22,7 @@ export default async function handler(req: any, res: any) {
   const sql = neon(databaseUrl);
 
   async function ensureTable() {
+    if (wilayahTableEnsured) return;
     await sql.query(`
       CREATE TABLE IF NOT EXISTS gis_wilayah (
         kode VARCHAR(20) PRIMARY KEY,
@@ -32,6 +36,7 @@ export default async function handler(req: any, res: any) {
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `);
+    wilayahTableEnsured = true;
   }
 
   // ── POST: Simpan / Perbarui Acuan Wilayah ke Neon Cloud ──
