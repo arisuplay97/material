@@ -9,6 +9,8 @@ import {
   hashPassword,
   normalizeUsername,
   passwordProblem,
+  aksesCepatAktif,
+  setGuestCookie,
   readBody,
   serverError,
   setSessionCookie,
@@ -35,6 +37,16 @@ export default async function handler(req: any, res: any) {
       const user = await getSessionUser(req, sql);
       if (!user) return res.status(401).json({ ok: false, error: 'Belum masuk.' });
       return res.status(200).json({ ok: true, user });
+    }
+
+    if (action === 'opsi' && req.method === 'GET') {
+      return res.status(200).json({ ok: true, aksesCepat: aksesCepatAktif() });
+    }
+
+    if (action === 'cepat' && req.method === 'POST') {
+      const tamu = setGuestCookie(req, res);
+      if (!tamu) return res.status(403).json({ ok: false, error: 'Akses cepat tidak tersedia.' });
+      return res.status(200).json({ ok: true, user: tamu });
     }
 
     if (action === 'logout' && req.method === 'POST') {
@@ -87,6 +99,7 @@ export default async function handler(req: any, res: any) {
     if (action === 'password' && req.method === 'POST') {
       const user = await getSessionUser(req, sql);
       if (!user) return res.status(401).json({ ok: false, error: 'Belum masuk.' });
+      if (user.tamu) return res.status(403).json({ ok: false, error: 'Akses cepat tidak memiliki kata sandi.' });
       const body = readBody(req);
       const problem = passwordProblem(body.newPassword);
       if (problem) return res.status(400).json({ ok: false, error: problem });

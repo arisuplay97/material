@@ -3,6 +3,8 @@ import autoTable from 'jspdf-autotable';
 import { Pelanggan, WilayahAcuan } from '@/types/pdam';
 import { kecamatanName } from './pdamDataService';
 import { PDAM_LOGO_BASE64 } from './logoBase64';
+import { catatanDobel, LABEL_KATEGORI_DOBEL, ringkasDobel, type KelompokDobel } from '@/lib/titikDobel';
+import { statusKoreksi, LABEL_STATUS } from '@/lib/koreksi';
 
 export interface PelangganOutlierItem extends Pelanggan {
   distanceToCenter: number;
@@ -29,6 +31,8 @@ export interface PelangganOutlierItem extends Pelanggan {
 
 export interface PdfReportOptions {
   outliers: PelangganOutlierItem[];
+  /** Kelompok titik dobel pada cakupan aktif; dicetak sebagai lampiran. */
+  titikDobel?: KelompokDobel<Pelanggan>[];
   totalPelangganScoped: number;
   selectedKecamatan: string;
   selectedWilayah: string;
@@ -68,6 +72,7 @@ function fitTextToWidth(doc: jsPDF, text: string, maxWidthMm: number): string {
 export function generateOutlierPdfReport(options: PdfReportOptions): void {
   const {
     outliers,
+    titikDobel = [],
     totalPelangganScoped,
     selectedKecamatan,
     selectedWilayah,
@@ -133,6 +138,14 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
 
   const wrongDekadeCount = outliers.filter((o) => o.isWrongDekade).length;
   const mencarCount = outliers.filter((o) => !o.isWrongDekade).length;
+  const dobel = ringkasDobel(titikDobel);
+  const hanyaDobel = outliers.length === 0 && titikDobel.length > 0;
+  const JUDUL = hanyaDobel
+    ? 'LAPORAN TITIK DOBEL PELANGGAN'
+    : 'LAPORAN KOREKSI LOKASI & KESESUAIAN DEKADE PELANGGAN';
+  const JUDUL_LARI = hanyaDobel
+    ? 'PERUMDAM TIRTA ARDHIA RINJANI — Laporan Titik Dobel Pelanggan'
+    : 'PERUMDAM TIRTA ARDHIA RINJANI — Laporan Koreksi Lokasi & Kesesuaian Dekade';
   const affectedDekadeCount = new Set(outliers.map((o) => o.kode_wilayah)).size;
   const wrongPct =
     totalPelangganScoped > 0
@@ -174,7 +187,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(...INK_PRIMARY);
-  doc.text('LAPORAN KOREKSI LOKASI & KESESUAIAN DEKADE PELANGGAN', kopTextX, 28.5);
+  doc.text(JUDUL, kopTextX, 28.5);
 
   // Right Structured Metadata (clean two-column left-aligned grid with vertical hairline divider)
   const dividerX = 166;
@@ -190,7 +203,9 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   const metaRows: [string, string][] = [
     ['Tanggal Cetak', `${dateFull}, ${timeStr} WITA`],
     ['Cakupan Wilayah', `${kecLabel}${selectedWilayah !== 'all' ? ` / ${wilLabel}` : ''}`],
-    ['Metode Spasial', `DBSCAN (${formatDistance(dbscanEpsMeters)}) + kNN (k=${knnK}) | Batas >= ${formatDistance(distanceThreshold)}`],
+    hanyaDobel
+      ? ['Metode', 'Titik sama atau berjarak kurang dari 2 m']
+      : ['Metode Spasial', `DBSCAN (${formatDistance(dbscanEpsMeters)}) + kNN (k=${knnK}) | Batas >= ${formatDistance(distanceThreshold)}`],
     ['Pemeriksa', `${auditorName || 'Operator GIS'} (${auditorRole || 'Tim GIS'})`],
   ];
 
@@ -234,7 +249,32 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     value: string;
     sub: string;
     valueColor: [number, number, number];
-  }[] = [
+  }[] = hanyaDobel ? [
+    {
+      label: 'TOTAL PELANGGAN DIANALISIS',
+      value: formatNumber(totalPelangganScoped),
+      sub: 'Pelanggan pada cakupan wilayah laporan',
+      valueColor: INK_PRIMARY,
+    },
+    {
+      label: 'TITIK DOBEL',
+      value: `${formatNumber(dobel.kelompok)} Titik`,
+      sub: `${formatNumber(dobel.pelanggan)} pelanggan terlibat`,
+      valueColor: BRAND_BLUE,
+    },
+    {
+      label: 'TITIK DIPAKAI BEDA DEKADE',
+      value: formatNumber(dobel.bedaDekade),
+      sub: 'Satu titik, kode dekade berbeda',
+      valueColor: dobel.bedaDekade > 0 ? WARN_AMBER : INK_PRIMARY,
+    },
+    {
+      label: 'TITIK BAWAAN',
+      value: formatNumber(dobel.massal),
+      sub: 'Satu titik dipakai 10 pelanggan atau lebih',
+      valueColor: dobel.massal > 0 ? ALERT_RED : INK_PRIMARY,
+    },
+  ] : [
     {
       label: 'TOTAL PELANGGAN DIANALISIS',
       value: formatNumber(totalPelangganScoped),
@@ -244,7 +284,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     {
       label: 'BEDA DEKADE (PRIORITAS KOREKSI)',
       value: `${formatNumber(wrongDekadeCount)}`,
-      sub: `${wrongPct}% dari basis data • Terkonfirmasi DBSCAN + kNN`,
+      sub: `${wrongPct}% dari basis data • Dugaan DBSCAN + kNN`,
       valueColor: wrongDekadeCount > 0 ? ALERT_RED : INK_PRIMARY,
     },
     {
@@ -300,11 +340,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
       ? `${p.detectedWilayah.kode} - ${p.detectedWilayah.nama}${confSuffix}`
       : 'Di luar klaster dekade';
 
-    const statusStr = p.isWrongDekade
-      ? 'BEDA DEKADE'
-      : p.dbscanStatus === 'estimated'
-      ? 'ESTIMASI'
-      : 'TITIK MENCAR';
+    const statusStr = LABEL_STATUS[statusKoreksi(p)].toUpperCase();
 
     const gpsCoord = `${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`;
 
@@ -321,7 +357,23 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     ];
   });
 
-  autoTable(doc, {
+  const kepalaLari = () => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...INK_PRIMARY);
+    doc.text(JUDUL_LARI, marginX, 12.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...INK_MUTED);
+    doc.text(`${kecLabel} (${dateLong})`, pageWidth - marginX, 12.5, { align: 'right' });
+
+    doc.setDrawColor(...RULE_LIGHT);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, 14.8, pageWidth - marginX, 14.8);
+  };
+
+  if (outliers.length > 0) autoTable(doc, {
     startY: 55.5,
     margin: { top: 20, left: marginX, right: marginX, bottom: 16 },
     head: [[
@@ -406,7 +458,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.5);
         doc.setTextColor(...INK_PRIMARY);
-        doc.text('PERUMDAM TIRTA ARDHIA RINJANI — Laporan Koreksi Lokasi & Kesesuaian Dekade', marginX, 12.5);
+        doc.text(JUDUL_LARI, marginX, 12.5);
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7);
@@ -421,6 +473,138 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   });
 
   // ═══════════════════════════════════════════════════
+  // 3b. TITIK DOBEL (lampiran, atau isi utama pada laporan khusus titik dobel)
+  // Total exact column width = 269 mm
+  // ═══════════════════════════════════════════════════
+  if (titikDobel.length > 0) {
+    let mulaiY = 55.5;
+    if (!hanyaDobel) {
+      doc.addPage();
+      kepalaLari();
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK_PRIMARY);
+      doc.text('LAMPIRAN: TITIK DOBEL', marginX, 22);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(...INK_SECONDARY);
+      doc.text(
+        `${formatNumber(dobel.kelompok)} titik dipakai ${formatNumber(dobel.pelanggan)} pelanggan (titik sama atau berjarak kurang dari 2 m). ` +
+          `${formatNumber(dobel.bedaDekade)} titik beda dekade, ${formatNumber(dobel.massal)} titik bawaan.`,
+        marginX,
+        26.5,
+      );
+      mulaiY = 30;
+    }
+
+    // Kepala kolom digambar sendiri supaya tiap kelompok bisa dijaga utuh:
+    // judul kelompok tidak boleh tertinggal sendirian di dasar halaman.
+    const KOLOM = [
+      { judul: 'NO', lebar: 12 },
+      { judul: 'KODE PEL.', lebar: 26 },
+      { judul: 'NAMA PELANGGAN', lebar: 56 },
+      { judul: 'ALAMAT', lebar: 85 },
+      { judul: 'DEKADE TERDAFTAR', lebar: 50 },
+      { judul: 'KECAMATAN', lebar: 40 },
+    ];
+    const TINGGI_KEPALA = 8;
+    const ATAS_LANJUTAN = 20;
+    const BATAS_BAWAH = pageHeight - 16;
+    const RUANG_MIN_KELOMPOK = 20;
+
+    const gambarKepalaKolom = (y: number) => {
+      doc.setFillColor(...BRAND_BLUE);
+      doc.rect(marginX, y, pageWidth - marginX * 2, TINGGI_KEPALA, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.9);
+      doc.setTextColor(255, 255, 255);
+      let x = marginX;
+      KOLOM.forEach((k, i) => {
+        if (i === 0) doc.text(k.judul, x + k.lebar / 2, y + TINGGI_KEPALA / 2, { align: 'center', baseline: 'middle' });
+        else doc.text(k.judul, x + 2, y + TINGGI_KEPALA / 2, { baseline: 'middle' });
+        x += k.lebar;
+      });
+    };
+
+    gambarKepalaKolom(mulaiY);
+    let y = mulaiY + TINGGI_KEPALA;
+
+    titikDobel.forEach((k, idx) => {
+      if (y + RUANG_MIN_KELOMPOK > BATAS_BAWAH) {
+        doc.addPage();
+        kepalaLari();
+        gambarKepalaKolom(ATAS_LANJUTAN);
+        y = ATAS_LANJUTAN + TINGGI_KEPALA;
+      }
+
+      const body: (string | { content: string; colSpan: number })[][] = [
+        [
+          {
+            content:
+              `TITIK ${idx + 1}  |  ${k.latitude.toFixed(6)}, ${k.longitude.toFixed(6)}  |  ` +
+              `${k.anggota.length} pelanggan  |  ${LABEL_KATEGORI_DOBEL[k.kategori]}  |  ${catatanDobel(k)}`,
+            colSpan: KOLOM.length,
+          },
+        ],
+        ...k.anggota.map((p, i) => [
+          String(i + 1),
+          p.kode_pelanggan,
+          p.nama_pelanggan || '-',
+          p.alamat || '-',
+          `${p.kode_wilayah} - ${p.nama_wilayah || '-'}`,
+          kecamatanName(p.kode_kecamatan),
+        ]),
+      ];
+
+      autoTable(doc, {
+        startY: y,
+        margin: { top: ATAS_LANJUTAN + TINGGI_KEPALA, left: marginX, right: marginX, bottom: 16 },
+        showHead: 'never',
+        rowPageBreak: 'avoid',
+        body,
+        theme: 'plain',
+        styles: {
+          font: 'helvetica',
+          fontSize: 7,
+          cellPadding: { top: 2.1, right: 2, bottom: 2.1, left: 2 },
+          textColor: INK_PRIMARY,
+          lineColor: RULE_LIGHT,
+          lineWidth: { bottom: 0.15, top: 0, left: 0, right: 0 },
+          valign: 'middle',
+          overflow: 'linebreak',
+        },
+        columnStyles: {
+          0: { cellWidth: KOLOM[0].lebar, halign: 'center', textColor: INK_MUTED },
+          1: { cellWidth: KOLOM[1].lebar, font: 'courier', fontStyle: 'bold', fontSize: 6.8 },
+          2: { cellWidth: KOLOM[2].lebar },
+          3: { cellWidth: KOLOM[3].lebar, textColor: INK_SECONDARY },
+          4: { cellWidth: KOLOM[4].lebar },
+          5: { cellWidth: KOLOM[5].lebar },
+        },
+        didParseCell: (data) => {
+          if (data.section === 'body' && data.row.index === 0) {
+            data.cell.styles.fillColor = SURFACE_SUBTLE;
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.font = 'helvetica';
+            data.cell.styles.fontSize = 7;
+            data.cell.styles.halign = 'left';
+            data.cell.styles.textColor = INK_PRIMARY;
+            data.cell.styles.lineWidth = { bottom: 0.15, top: 0.3, left: 0, right: 0 };
+            data.cell.styles.lineColor = RULE_DARK;
+          }
+        },
+        didDrawPage: (data) => {
+          if (data.pageNumber > 1) {
+            kepalaLari();
+            gambarKepalaKolom(ATAS_LANJUTAN);
+          }
+        },
+      });
+      y = (doc as any).lastAutoTable.finalY;
+    });
+  }
+
+  // ═══════════════════════════════════════════════════
   // 4. LEMBAR PENGESAHAN (Halaman Terakhir)
   // ═══════════════════════════════════════════════════
   const finalY = (doc as any).lastAutoTable?.finalY || 140;
@@ -432,7 +616,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(...INK_PRIMARY);
-    doc.text('PERUMDAM TIRTA ARDHIA RINJANI — Laporan Koreksi Lokasi & Kesesuaian Dekade', marginX, 12.5);
+    doc.text(JUDUL_LARI, marginX, 12.5);
     doc.setDrawColor(...RULE_LIGHT);
     doc.setLineWidth(0.25);
     doc.line(marginX, 14.8, pageWidth - marginX, 14.8);
@@ -510,7 +694,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     );
   }
 
-  const filename = `Laporan_Koreksi_Lokasi_PDAM_${
+  const filename = `${hanyaDobel ? 'Laporan_Titik_Dobel_PDAM' : 'Laporan_Koreksi_Lokasi_PDAM'}_${
     selectedKecamatan === 'all' ? 'Semua' : `Kec_${selectedKecamatan}`
   }_${today.toISOString().slice(0, 10)}.pdf`;
   doc.save(filename);

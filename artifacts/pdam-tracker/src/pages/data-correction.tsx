@@ -14,6 +14,9 @@ import {
   analyzeSpatialOutliersDbscanKnn,
   isEstimatedPoint,
 } from '@/services/spatialOutlierService';
+import { cariTitikDobel, ringkasDobel } from '@/lib/titikDobel';
+import { bedaKecamatan, luarKotakSaja, statusKoreksi, tingkatTemuan, LABEL_STATUS, LABEL_TINGKAT } from '@/lib/koreksi';
+import { TitikDobelTable } from '@/components/koreksi/TitikDobelTable';
 import { toast } from 'sonner';
 import {
   Card,
@@ -52,7 +55,7 @@ function formatNumber(n: number): string {
 
 type SortField = 'distance' | 'kode' | 'nama' | 'wilayah' | 'kesesuaian';
 type SortDir = 'asc' | 'desc';
-type AnomalyCategory = 'all' | 'wrong_dekade' | 'same_dekade_far' | 'estimated_only';
+type AnomalyCategory = 'all' | 'wrong_dekade' | 'beda_kecamatan' | 'same_dekade_far' | 'estimated_only' | 'colocation';
 
 export default function DataCorrection() {
   const { user } = useAuth();
@@ -119,6 +122,9 @@ export default function DataCorrection() {
     if (anomalyCategory === 'wrong_dekade') {
       // Hanya yang salah dekade (terdaftar di A tapi titiknya berada di dalam klaster dekade B)
       filtered = filtered.filter((p) => p.isWrongDekade);
+    } else if (anomalyCategory === 'beda_kecamatan') {
+      // Dekade terdeteksi berada di kecamatan lain, atau titik di luar kotak batas kecamatannya
+      filtered = filtered.filter((p) => bedaKecamatan(p) || luarKotakSaja(p));
     } else if (anomalyCategory === 'same_dekade_far') {
       // Titik mencar / jaraknya jauh dari klaster dekadenya sendiri
       filtered = filtered.filter((p) => !p.isWrongDekade && isPointMencar(p));
@@ -177,6 +183,27 @@ export default function DataCorrection() {
     sortDir,
   ]);
 
+  // ── Titik dobel: dikelompokkan dari seluruh data, lalu disaring ke cakupan dan pencarian aktif ──
+  const semuaDobel = useMemo(() => cariTitikDobel(pelanggan), [pelanggan]);
+  const kelompokDobel = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return semuaDobel.filter((k) =>
+      k.anggota.some(
+        (p) =>
+          (selectedKecamatan === 'all' || p.kode_kecamatan === selectedKecamatan) &&
+          (selectedWilayah === 'all' || p.kode_wilayah === selectedWilayah) &&
+          (!q ||
+            p.kode_pelanggan.toLowerCase().includes(q) ||
+            p.nama_pelanggan.toLowerCase().includes(q) ||
+            p.alamat.toLowerCase().includes(q) ||
+            p.nama_wilayah.toLowerCase().includes(q)),
+      ),
+    );
+  }, [semuaDobel, selectedKecamatan, selectedWilayah, searchQuery]);
+  const dobel = useMemo(() => ringkasDobel(kelompokDobel), [kelompokDobel]);
+  const modeDobel = anomalyCategory === 'colocation';
+  const jumlahEkspor = modeDobel ? dobel.pelanggan : outliers.length;
+
   // ── Statistics (scoped to current selection) ──
   const stats = useMemo(() => {
     const totalWithCoords = scopedData.length;
@@ -232,13 +259,14 @@ export default function DataCorrection() {
 
   // ── Export to Excel (.xlsx multi-sheet resmi) ──
   const handleExportExcel = useCallback(async () => {
-    if (outliers.length === 0) {
+    if (jumlahEkspor === 0) {
       toast.error('Tidak ada data anomali untuk diekspor.');
       return;
     }
     try {
       await generateOutlierExcelReport({
-        outliers,
+        outliers: modeDobel ? [] : outliers,
+        titikDobel: kelompokDobel,
         totalPelangganScoped: scopedData.length,
         selectedKecamatan,
         selectedWilayah,
@@ -248,12 +276,15 @@ export default function DataCorrection() {
         auditorName: user?.name || 'Petugas GIS PDAM',
         wilayahList: wilayah,
       });
-      toast.success(`Laporan Excel (${formatNumber(outliers.length)} data) berhasil diunduh.`);
+      toast.success(`Laporan Excel (${formatNumber(jumlahEkspor)} data) berhasil diunduh.`);
     } catch (e: any) {
       toast.error(e.message || 'Gagal mengekspor file Excel.');
     }
   }, [
     outliers,
+    kelompokDobel,
+    modeDobel,
+    jumlahEkspor,
     scopedData.length,
     selectedKecamatan,
     selectedWilayah,
@@ -266,7 +297,7 @@ export default function DataCorrection() {
 
   // ── Export to PDF Resmi ──
   const handleExportPdf = useCallback(() => {
-    if (outliers.length === 0) {
+    if (jumlahEkspor === 0) {
       toast.error('Tidak ada data anomali untuk diekspor ke PDF.');
       return;
     }
@@ -278,7 +309,8 @@ export default function DataCorrection() {
       setTimeout(() => {
         try {
           generateOutlierPdfReport({
-            outliers,
+            outliers: modeDobel ? [] : outliers,
+            titikDobel: kelompokDobel,
             totalPelangganScoped: scopedData.length,
             selectedKecamatan,
             selectedWilayah,
@@ -289,7 +321,7 @@ export default function DataCorrection() {
             auditorRole: user?.role === 'admin' ? 'Administrator IT & GIS' : 'Petugas Verifikasi',
             wilayahList: wilayah,
           });
-          toast.success(`Laporan PDF resmi (${formatNumber(outliers.length)} data) berhasil diunduh!`);
+          toast.success(`Laporan PDF (${formatNumber(jumlahEkspor)} data) berhasil diunduh.`);
         } catch (err: any) {
           toast.error(err.message || 'Gagal membuat dokumen PDF.');
         } finally {
@@ -302,6 +334,9 @@ export default function DataCorrection() {
     }
   }, [
     outliers,
+    kelompokDobel,
+    modeDobel,
+    jumlahEkspor,
     scopedData,
     selectedKecamatan,
     selectedWilayah,
@@ -379,7 +414,7 @@ export default function DataCorrection() {
               variant="outline"
               size="sm"
               onClick={handleExportExcel}
-              disabled={outliers.length === 0}
+              disabled={jumlahEkspor === 0}
             >
               <Download className="w-3.5 h-3.5" />
               <span>Ekspor Excel</span>
@@ -388,14 +423,14 @@ export default function DataCorrection() {
             <Button
               size="sm"
               onClick={handleExportPdf}
-              disabled={outliers.length === 0 || isExportingPdf}
+              disabled={jumlahEkspor === 0 || isExportingPdf}
             >
               {isExportingPdf ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <FileText className="w-3.5 h-3.5" />
               )}
-              <span>Cetak PDF ({formatNumber(outliers.length)})</span>
+              <span>Cetak PDF ({formatNumber(jumlahEkspor)})</span>
             </Button>
           </div>
         </div>
@@ -419,7 +454,9 @@ export default function DataCorrection() {
                 <SelectContent>
                   <SelectItem value="all">Semua anomali</SelectItem>
                   <SelectItem value="wrong_dekade">Beda dekade (nyasar)</SelectItem>
+                  <SelectItem value="beda_kecamatan">Beda kecamatan</SelectItem>
                   <SelectItem value="same_dekade_far">Sesuai dekade tapi mencar</SelectItem>
+                  <SelectItem value="colocation">Titik dobel</SelectItem>
                   <SelectItem value="estimated_only">Titik estimasi (tanpa GPS)</SelectItem>
                 </SelectContent>
               </Select>
@@ -479,7 +516,7 @@ export default function DataCorrection() {
         </div>
 
         {/* Row 3: 4 Cloudflare Sparkline Metric Cards */}
-        <div className="px-5 pb-5 pt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="px-5 pb-5 pt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div
             onClick={() => setAnomalyCategory('all')}
             className="rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 pt-4 overflow-hidden flex flex-col justify-between cursor-pointer hover:border-[#d4d4d8] transition-colors"
@@ -542,6 +579,28 @@ export default function DataCorrection() {
               </div>
             </div>
             {renderSparkline(stats.totalOutliersDistance === 0, 3)}
+          </div>
+
+          <div
+            onClick={() => setAnomalyCategory('colocation')}
+            className="rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 pt-4 overflow-hidden flex flex-col justify-between cursor-pointer hover:border-[#d4d4d8] transition-colors"
+          >
+            <div className="px-4">
+              <div className="text-[12px] font-normal text-[#71717a] dark:text-zinc-400">
+                Titik dobel
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-[24px] leading-tight font-semibold text-[#18181b] dark:text-zinc-100 tabular-nums tracking-tight">
+                  {formatNumber(dobel.pelanggan)}
+                </span>
+                {dobel.kelompok > 0 && (
+                  <span className="text-[12px] font-normal text-[#71717a] dark:text-zinc-400">
+                    {formatNumber(dobel.kelompok)} titik
+                  </span>
+                )}
+              </div>
+            </div>
+            {renderSparkline(dobel.kelompok === 0, 1)}
           </div>
 
           <div
@@ -711,19 +770,23 @@ export default function DataCorrection() {
           <div className="px-5 py-3.5 border-b border-[#e5e7eb] dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <h2 className="text-[15px] font-semibold text-[#18181b] dark:text-zinc-100">
-                Daftar analisis lokasi &amp; kesesuaian dekade
+                {modeDobel ? 'Daftar titik dobel' : <>Daftar analisis lokasi &amp; kesesuaian dekade</>}
               </h2>
               <span className="rounded-full border border-dashed border-[#d4d4d8] dark:border-zinc-700 px-2.5 py-0.5 text-[11px] font-medium text-[#52525b] dark:text-zinc-300 tabular-nums">
-                {formatNumber(outliers.length)}
+                {modeDobel ? `${formatNumber(dobel.kelompok)} titik` : formatNumber(outliers.length)}
               </span>
             </div>
             <span className="text-[12px] text-[#71717a] dark:text-zinc-400">
-              Perbandingan dekade terdaftar vs dekade terdeteksi GPS
+              {modeDobel
+                ? 'Pelanggan yang titiknya sama atau berjarak kurang dari 2 m'
+                : 'Perbandingan dekade terdaftar vs dekade terdeteksi GPS'}
             </span>
           </div>
 
           <CardContent className="p-0">
-            {outliers.length === 0 ? (
+            {modeDobel ? (
+              <TitikDobelTable kelompok={kelompokDobel} />
+            ) : outliers.length === 0 ? (
               <div className="py-16 text-center space-y-1.5 text-[#71717a]">
                 <p className="text-[14px] font-medium text-[#18181b] dark:text-zinc-100">
                   Tidak ada anomali ditemukan
@@ -841,14 +904,21 @@ export default function DataCorrection() {
                               )}
                             </td>
                             <td className="py-3 px-3 text-center">
-                              {p.isWrongDekade ? (
-                                <span className="inline-flex items-center rounded-full border border-dashed border-red-300 dark:border-red-800 bg-red-50/60 dark:bg-red-950/30 px-2.5 py-0.5 text-[11px] font-medium text-red-700 dark:text-red-300">
-                                  Beda dekade
-                                </span>
-                              ) : isPointMencar(p) ? (
-                                <span className="inline-flex items-center rounded-full border border-dashed border-[#d4d4d8] dark:border-zinc-700 bg-[#fafafa] dark:bg-zinc-800 px-2.5 py-0.5 text-[11px] text-[#52525b] dark:text-zinc-300">
-                                  Titik mencar
-                                </span>
+                              {p.isWrongDekade || isPointMencar(p) || luarKotakSaja(p) ? (
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <span
+                                    className={
+                                      p.isWrongDekade
+                                        ? 'inline-flex items-center rounded-full border border-dashed border-red-300 dark:border-red-800 bg-red-50/60 dark:bg-red-950/30 px-2.5 py-0.5 text-[11px] font-medium text-red-700 dark:text-red-300'
+                                        : 'inline-flex items-center rounded-full border border-dashed border-[#d4d4d8] dark:border-zinc-700 bg-[#fafafa] dark:bg-zinc-800 px-2.5 py-0.5 text-[11px] text-[#52525b] dark:text-zinc-300'
+                                    }
+                                  >
+                                    {LABEL_STATUS[statusKoreksi(p)]}
+                                  </span>
+                                  <span className="text-[10.5px] text-[#71717a]">
+                                    Bukti: {LABEL_TINGKAT[tingkatTemuan(p)].toLowerCase()}
+                                  </span>
+                                </div>
                               ) : (
                                 <span className="text-[12px] text-[#71717a]">
                                   Sesuai

@@ -1191,7 +1191,7 @@ export default function GisMap() {
   );
 
   // Status distribusi dari input bak dan valve terakhir (aturan per zona).
-  const { data: distribusi, muat: muatDistribusi } = useDistribusi(1);
+  const { data: distribusi, muat: muatDistribusi } = useDistribusi(1, !user?.tamu);
   // Valve jaringan yang diklik, dan putaran pengandaiannya selama belum disimpan.
   const [valveDipilih, setValveDipilih] = useState<ValvePetaDipilih | null>(null);
   const [andaiValve, setAndaiValve] = useState<Map<number, number> | null>(null);

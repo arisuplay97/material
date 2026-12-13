@@ -28,7 +28,25 @@ export interface SessionUser {
   /** Sumber dan bak yang boleh diisi akun ini. Kosong berarti semuanya. Admin selalu kosong. */
   sumberIds: number[];
   bakIds: number[];
+  /** Sesi akses cepat: tanpa akun, hanya melihat dashboard, peta sebaran, dan koreksi data. */
+  tamu?: boolean;
 }
+
+/** Akses cepat aktif kecuali env AKSES_CEPAT diisi "off". Hapus bagian ini saat akses cepat ditiadakan. */
+export function aksesCepatAktif(): boolean {
+  return String(process.env.AKSES_CEPAT || '').trim().toLowerCase() !== 'off';
+}
+
+const AKUN_TAMU: SessionUser = {
+  id: 0,
+  name: 'Akses Cepat',
+  username: 'akses-cepat',
+  isAdmin: false,
+  modules: ['peta', 'koreksi'],
+  sumberIds: [],
+  bakIds: [],
+  tamu: true,
+};
 
 /** Daftar id dari masukan bebas: bilangan bulat positif, tanpa ganda, paling banyak 200. */
 export function normalizeIds(input: unknown): number[] {
@@ -125,11 +143,11 @@ function isHttps(req: any): boolean {
   return req.headers?.['x-forwarded-proto'] === 'https' || Boolean(process.env.VERCEL);
 }
 
-export function setSessionCookie(req: any, res: any, userId: number, sessionVersion: number): boolean {
+function tulisCookie(req: any, res: any, isi: Record<string, number>): boolean {
   const secret = sessionSecret();
   if (!secret) return false;
   const payload = Buffer.from(
-    JSON.stringify({ u: userId, v: sessionVersion, e: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS }),
+    JSON.stringify({ ...isi, e: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS }),
   ).toString('base64url');
   const value = `${payload}.${sign(payload, secret)}`;
   res.setHeader(
@@ -137,6 +155,16 @@ export function setSessionCookie(req: any, res: any, userId: number, sessionVers
     `${COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}${isHttps(req) ? '; Secure' : ''}`,
   );
   return true;
+}
+
+export function setSessionCookie(req: any, res: any, userId: number, sessionVersion: number): boolean {
+  return tulisCookie(req, res, { u: userId, v: sessionVersion });
+}
+
+/** Sesi akses cepat; mengembalikan akun tamu, atau null bila akses cepat dimatikan. */
+export function setGuestCookie(req: any, res: any): SessionUser | null {
+  if (!aksesCepatAktif() || !tulisCookie(req, res, { g: 1 })) return null;
+  return AKUN_TAMU;
 }
 
 export function clearSessionCookie(req: any, res: any): void {
@@ -189,13 +217,15 @@ export async function getSessionUser(req: any, sql: Sql): Promise<SessionUser | 
   const expected = Buffer.from(sign(payload, secret));
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
 
-  let data: { u?: number; v?: number; e?: number };
+  let data: { u?: number; v?: number; e?: number; g?: number };
   try {
     data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   } catch {
     return null;
   }
-  if (!data.u || !data.e || data.e < Math.floor(Date.now() / 1000)) return null;
+  if (!data.e || data.e < Math.floor(Date.now() / 1000)) return null;
+  if (data.g === 1 && !data.u) return aksesCepatAktif() ? AKUN_TAMU : null;
+  if (!data.u) return null;
 
   try {
     await ensureAuthTables(sql);

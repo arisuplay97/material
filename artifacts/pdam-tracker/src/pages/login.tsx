@@ -13,12 +13,13 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Zap,
 } from 'lucide-react';
 import { PdamSceneBg } from '@/components/auth/PdamSceneBg';
 import './login.css';
 
 export default function Login() {
-  const { login, user, can } = useAuth();
+  const { login, loginCepat, aksesCepat, user, can } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [, setLocation] = useLocation();
 
@@ -49,6 +50,17 @@ export default function Login() {
       setShakeKey((k) => k + 1);
       setIsLoading(false);
       return;
+    }
+  };
+
+  const handleCepat = async () => {
+    setErrorMessage('');
+    setIsLoading(true);
+    const res = await loginCepat();
+    if (!res.ok) {
+      setErrorMessage(res.error);
+      setShakeKey((k) => k + 1);
+      setIsLoading(false);
     }
   };
 
@@ -180,6 +192,29 @@ export default function Login() {
               </button>
             </div>
           </form>
+
+          {aksesCepat && (
+            <div className="mt-3 border-t border-neutral-200/60 pt-3 dark:border-neutral-800/80">
+              <button
+                id="login-akses-cepat"
+                type="button"
+                onClick={handleCepat}
+                disabled={isLoading}
+                className="flex w-full items-center gap-2.5 rounded-xl border border-neutral-200/70 bg-white/80 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-white disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-800/80 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Zap className="h-3.5 w-3.5" />
+                </span>
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <span className="text-xs font-semibold text-neutral-900 dark:text-white">Akses cepat</span>
+                  <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                    Dashboard, peta sebaran, dan koreksi data. Hanya melihat.
+                  </span>
+                </span>
+                <ArrowRight className="ml-auto h-3.5 w-3.5 shrink-0 text-neutral-400" />
+              </button>
+            </div>
+          )}
 
           <p className="mt-3 text-center text-[10px] text-neutral-400">
             © 2026 PDAM Tirta Ardhia Rinjani • Lombok Tengah

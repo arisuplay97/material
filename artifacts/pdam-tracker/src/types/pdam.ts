@@ -14,6 +14,8 @@ export interface UserProfile {
   /** Sumber dan bak yang boleh diisi akun ini. Kosong berarti semuanya. */
   sumberIds: number[];
   bakIds: number[];
+  /** Sesi akses cepat tanpa akun. */
+  tamu: boolean;
 }
 
 export interface WilayahAcuan {

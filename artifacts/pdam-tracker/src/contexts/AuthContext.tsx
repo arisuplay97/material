@@ -15,6 +15,10 @@ interface AuthContextType {
   user: UserProfile | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<LoginResult>;
+  /** Masuk tanpa akun; hanya dashboard, peta sebaran, dan koreksi data. */
+  loginCepat: () => Promise<LoginResult>;
+  /** Server mengizinkan akses cepat. */
+  aksesCepat: boolean;
   logout: () => Promise<void>;
   can: (module: ModuleKey) => boolean;
   /** Akun boleh mengisi debit sumber ini. Penegakan sebenarnya ada di server. */
@@ -31,6 +35,7 @@ interface ApiUser {
   modules: ModuleKey[];
   sumberIds?: number[];
   bakIds?: number[];
+  tamu?: boolean;
 }
 
 function toProfile(u: ApiUser): UserProfile {
@@ -39,10 +44,11 @@ function toProfile(u: ApiUser): UserProfile {
     name: u.name,
     username: u.username,
     role: u.isAdmin ? 'admin' : 'petugas',
-    department: u.isAdmin ? 'Administrator' : 'Petugas',
+    department: u.isAdmin ? 'Administrator' : u.tamu ? 'Akses cepat' : 'Petugas',
     modules: u.modules,
     sumberIds: u.sumberIds ?? [],
     bakIds: u.bakIds ?? [],
+    tamu: Boolean(u.tamu),
   };
 }
 
@@ -53,6 +59,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [aksesCepat, setAksesCepat] = useState(false);
 
   useEffect(() => {
     try {
@@ -70,6 +77,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    fetch('/api/auth?action=opsi')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled) setAksesCepat(Boolean(data?.aksesCepat));
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -100,6 +113,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const loginCepat = useCallback<AuthContextType['loginCepat']>(async () => {
+    try {
+      const res = await fetch('/api/auth?action=cepat', { method: 'POST', credentials: 'same-origin' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) return { ok: false, error: data?.error || 'Akses cepat tidak tersedia.' };
+      setUser(toProfile(data.user));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Tidak dapat terhubung ke server.' };
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'same-origin' });
@@ -121,8 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ user, loading, login, logout, can, bolehIsiSumber, bolehIsiBak }),
-    [user, loading, login, logout, can, bolehIsiSumber, bolehIsiBak],
+    () => ({ user, loading, login, loginCepat, aksesCepat, logout, can, bolehIsiSumber, bolehIsiBak }),
+    [user, loading, login, loginCepat, aksesCepat, logout, can, bolehIsiSumber, bolehIsiBak],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

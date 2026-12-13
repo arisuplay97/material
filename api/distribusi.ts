@@ -772,7 +772,7 @@ export default async function handler(req: any, res: any) {
     if (req.method === 'GET') {
       const user = await requireUser(req, res, sql);
       if (!user) return;
-      if (!user.modules.some((m) => m === 'distribusi' || m === 'peta' || m === 'master')) {
+      if (user.tamu || !user.modules.some((m) => m === 'distribusi' || m === 'peta' || m === 'master')) {
         return res.status(403).json({ ok: false, error: 'Akun Anda tidak memiliki akses ke data distribusi.' });
       }
       await ensureTables(sql);

@@ -2,9 +2,14 @@ import { WilayahAcuan } from '@/types/pdam';
 import { kecamatanName } from './pdamDataService';
 import { sanitizeSpreadsheetCell } from '@/lib/escape';
 import type { PelangganOutlierItem } from './pdfReportService';
+import { catatanDobel, LABEL_KATEGORI_DOBEL, ringkasDobel, type KelompokDobel } from '@/lib/titikDobel';
+import { statusKoreksi, tingkatTemuan, LABEL_STATUS, LABEL_TINGKAT } from '@/lib/koreksi';
+import type { Pelanggan } from '@/types/pdam';
 
 export interface ExcelReportOptions {
   outliers: PelangganOutlierItem[];
+  /** Kelompok titik dobel pada cakupan aktif; menjadi sheet "Titik Dobel". */
+  titikDobel?: KelompokDobel<Pelanggan>[];
   totalPelangganScoped: number;
   selectedKecamatan: string;
   selectedWilayah: string;
@@ -55,7 +60,8 @@ function buildDetailSheet(
     'Kode Dekade Terdeteksi',
     'Dekade Terdeteksi (kNN)',
     'Status Kesesuaian',
-    'Keyakinan kNN (%)',
+    'Kekuatan Bukti',
+    'Suara Tetangga kNN (%)',
     'Tetangga kNN',
     'Jarak Klaster (m)',
     'Jarak (km)',
@@ -78,11 +84,7 @@ function buildDetailSheet(
 
   for (let idx = 0; idx < items.length; idx++) {
     const p = items[idx];
-    const statusLabel = p.isWrongDekade
-      ? 'Beda Dekade'
-      : p.dbscanStatus === 'estimated'
-      ? 'Titik Estimasi'
-      : 'Titik Mencar';
+    const statusLabel = LABEL_STATUS[statusKoreksi(p)];
     const knnRatioStr =
       typeof p.knnTotalCount === 'number' && p.knnTotalCount > 0
         ? `${p.knnMatchCount ?? 0} / ${p.knnTotalCount}`
@@ -101,6 +103,7 @@ function buildDetailSheet(
       p.detectedWilayah?.kode ?? '-',
       p.detectedWilayah?.nama ?? 'Di luar klaster dekade',
       statusLabel,
+      LABEL_TINGKAT[tingkatTemuan(p)],
       p.detectedWilayah && typeof p.knnConfidence === 'number' && p.knnTotalCount ? p.knnConfidence : '',
       knnRatioStr,
       distMeters,
@@ -130,7 +133,7 @@ function buildDetailSheet(
 
   // Force leading-zero text format on code columns & add clickable Google Maps hyperlinks
   const textCols = [1, 5, 7]; // Kode Pelanggan, Kode Dekade Terdaftar, Kode Dekade Terdeteksi
-  const mapsCol = 18; // Google Maps column
+  const mapsCol = 19; // Google Maps column
   for (let i = 0; i < items.length; i++) {
     const r = 4 + i;
     for (const c of textCols) {
@@ -156,6 +159,82 @@ function buildDetailSheet(
   return ws;
 }
 
+function buildDobelSheet(
+  XLSX: typeof import('xlsx'),
+  title: string,
+  subtitle: string,
+  kelompok: KelompokDobel<Pelanggan>[],
+) {
+  const headers = [
+    'No Kelompok',
+    'Jumlah di Titik Ini',
+    'Jenis',
+    'Kode Pelanggan',
+    'Nama Pelanggan',
+    'Alamat',
+    'Kecamatan',
+    'Kode Dekade',
+    'Dekade',
+    'Latitude',
+    'Longitude',
+    'Google Maps',
+    'Catatan',
+  ];
+  const aoa: unknown[][] = [[title], [subtitle], [], headers];
+  const s = sanitizeSpreadsheetCell;
+  const baris: Pelanggan[] = [];
+  kelompok.forEach((k, idx) => {
+    const catatan = catatanDobel(k);
+    for (const p of k.anggota) {
+      baris.push(p);
+      aoa.push([
+        idx + 1,
+        k.anggota.length,
+        LABEL_KATEGORI_DOBEL[k.kategori],
+        p.kode_pelanggan,
+        s(p.nama_pelanggan || '-'),
+        s(p.alamat || '-'),
+        kecamatanName(p.kode_kecamatan),
+        p.kode_wilayah,
+        s(p.nama_wilayah || '-'),
+        Number(p.latitude.toFixed(6)),
+        Number(p.longitude.toFixed(6)),
+        'Buka Google Maps',
+        catatan,
+      ]);
+    }
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: headers.length - 1 } },
+  ];
+  if (baris.length > 0) {
+    ws['!autofilter'] = { ref: `A4:${XLSX.utils.encode_col(headers.length - 1)}${4 + baris.length}` };
+  }
+  for (let i = 0; i < baris.length; i++) {
+    const r = 4 + i;
+    for (const c of [3, 7]) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      if (ws[addr]) {
+        ws[addr].t = 's';
+        ws[addr].z = '@';
+      }
+    }
+    const mapsAddr = XLSX.utils.encode_cell({ r, c: 11 });
+    if (ws[mapsAddr]) {
+      ws[mapsAddr].l = {
+        Target: `https://www.google.com/maps?q=${baris[i].latitude},${baris[i].longitude}`,
+        Tooltip: `Buka lokasi ${baris[i].kode_pelanggan} di Google Maps`,
+      };
+    }
+  }
+  ws['!cols'] = computeColWidths(aoa, 8, 44);
+  ws['!rows'] = [{ hpt: 22 }, { hpt: 16 }, { hpt: 8 }, { hpt: 20 }];
+  return ws;
+}
+
 /**
  * Menghasilkan workbook Excel (.xlsx) resmi dengan 3 sheet terstruktur:
  * 1. Ringkasan (KPI & rekap per dekade)
@@ -165,6 +244,7 @@ function buildDetailSheet(
 export async function generateOutlierExcelReport(options: ExcelReportOptions): Promise<void> {
   const {
     outliers,
+    titikDobel = [],
     totalPelangganScoped,
     selectedKecamatan,
     selectedWilayah,
@@ -205,6 +285,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
     .sort((a, b) => (b.knnConfidence || 0) - (a.knnConfidence || 0) || b.distanceToCenter - a.distanceToCenter);
   const mencarCount = outliers.filter((o) => !o.isWrongDekade && o.dbscanStatus !== 'estimated').length;
   const estCount = outliers.filter((o) => o.dbscanStatus === 'estimated').length;
+  const dobel = ringkasDobel(titikDobel);
 
   // ── Per-Dekade Aggregation for Sheet 1: Ringkasan ──
   const perDekade = new Map<
@@ -234,7 +315,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
     };
     entry.totalCount++;
     if (p.isWrongDekade) entry.wrongCount++;
-    else entry.mencarCount++;
+    else if (p.dbscanStatus !== 'estimated') entry.mencarCount++;
     entry.sumDist += p.distanceToCenter;
     if (p.distanceToCenter > entry.maxDist) entry.maxDist = p.distanceToCenter;
     perDekade.set(p.kode_wilayah, entry);
@@ -260,7 +341,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
     ['RINGKASAN EKSEKUTIF', 'JUMLAH', 'PERSENTASE'],
     ['Total Pelanggan Dianalisis (Ber-GPS)', totalPelangganScoped, '100%'],
     [
-      'Beda Dekade (Terkonfirmasi DBSCAN + kNN)',
+      'Beda Dekade (Dugaan DBSCAN + kNN)',
       wrongDekadeItems.length,
       totalPelangganScoped > 0 ? `${((wrongDekadeItems.length / totalPelangganScoped) * 100).toFixed(2)}%` : '0%',
     ],
@@ -276,6 +357,14 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
       totalPelangganScoped > 0 ? `${((outliers.length / totalPelangganScoped) * 100).toFixed(2)}%` : '0%',
     ],
     ['Jumlah Dekade Terdampak', sortedDekade.length, ''],
+    ['Titik Dobel: Jumlah Titik', dobel.kelompok, ''],
+    [
+      'Titik Dobel: Pelanggan Terlibat',
+      dobel.pelanggan,
+      totalPelangganScoped > 0 ? `${((dobel.pelanggan / totalPelangganScoped) * 100).toFixed(2)}%` : '0%',
+    ],
+    ['Titik Dobel: Titik Beda Dekade', dobel.bedaDekade, ''],
+    ['Titik Dobel: Titik Bawaan (10 Pelanggan atau Lebih)', dobel.massal, ''],
     [],
     ['REKAPITULASI ANOMALI PER DEKADE'],
     [
@@ -350,13 +439,28 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
   // ═══════════════════════════════════════════════════
   // SHEET 3: SEMUA ANOMALI
   // ═══════════════════════════════════════════════════
-  const wsAll = buildDetailSheet(
-    XLSX,
-    `DAFTAR LENGKAP ANOMALI LOKASI PELANGGAN (${outliers.length.toLocaleString('id-ID')} BARIS)`,
-    subtitle,
-    outliers,
-  );
-  XLSX.utils.book_append_sheet(wb, wsAll, 'Semua Anomali');
+  if (outliers.length > 0) {
+    const wsAll = buildDetailSheet(
+      XLSX,
+      `DAFTAR LENGKAP ANOMALI LOKASI PELANGGAN (${outliers.length.toLocaleString('id-ID')} BARIS)`,
+      subtitle,
+      outliers,
+    );
+    XLSX.utils.book_append_sheet(wb, wsAll, 'Semua Anomali');
+  }
+
+  // ═══════════════════════════════════════════════════
+  // SHEET 4: TITIK DOBEL
+  // ═══════════════════════════════════════════════════
+  if (titikDobel.length > 0) {
+    const wsDobel = buildDobelSheet(
+      XLSX,
+      `TITIK DOBEL: ${dobel.kelompok.toLocaleString('id-ID')} TITIK, ${dobel.pelanggan.toLocaleString('id-ID')} PELANGGAN`,
+      `${kecLabel} • ${wilLabel} • Dicetak ${dateStr}, ${timeStr} WITA • Titik sama atau berjarak kurang dari 2 m`,
+      titikDobel,
+    );
+    XLSX.utils.book_append_sheet(wb, wsDobel, 'Titik Dobel');
+  }
 
   const filename = `Laporan_Koreksi_Lokasi_PDAM_${
     selectedKecamatan === 'all' ? 'Semua' : `Kec_${selectedKecamatan}`

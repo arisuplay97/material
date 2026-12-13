@@ -247,8 +247,12 @@ export function Sidebar() {
             {gisExpanded && (
               <div className="ml-[18px] mt-0.5 pl-2.5 border-l border-[#e4e4e7] dark:border-zinc-800 space-y-0.5 group-data-[collapsible=icon]:hidden">
                 <MenuAnak href="/gis" aktif={isGis && !window.location.search.includes('kual=')} ikon={MapPinned} label="Peta sebaran" onClick={handleNavClick} />
-                <MenuAnak href="/gis?kual=anomaly" aktif={isGis && window.location.search.includes('kual=anomaly')} ikon={TriangleAlert} label="Anomali batas" onClick={handleNavClick} />
-                <MenuAnak href="/gis?kual=colocation" aktif={isGis && window.location.search.includes('kual=colocation')} ikon={Copy} label="Titik dobel" onClick={handleNavClick} />
+                {!user?.tamu && (
+                  <>
+                    <MenuAnak href="/gis?kual=anomaly" aktif={isGis && window.location.search.includes('kual=anomaly')} ikon={TriangleAlert} label="Anomali batas" onClick={handleNavClick} />
+                    <MenuAnak href="/gis?kual=colocation" aktif={isGis && window.location.search.includes('kual=colocation')} ikon={Copy} label="Titik dobel" onClick={handleNavClick} />
+                  </>
+                )}
               </div>
             )}
           </SidebarMenuItem>
@@ -323,6 +327,7 @@ export function Sidebar() {
         </SidebarMenu>
 
         {/* Secondary Section ("Build" in Cloudflare Reference -> "Sistem & data") */}
+        {!user?.tamu && (
         <div className="space-y-1">
           <p className="px-2.5 text-[12px] font-normal text-[#71717a] group-data-[collapsible=icon]:hidden">
             Sistem &amp; data
@@ -361,6 +366,7 @@ export function Sidebar() {
             </SidebarMenuItem>
           </SidebarMenu>
         </div>
+        )}
       </SidebarContent>
 
       {/* 3. Bottom Footer Bar (Cloudflare Reference: PanelLeft collapse button on bottom-left) */}
