@@ -33,6 +33,8 @@ export interface PdfReportOptions {
   outliers: PelangganOutlierItem[];
   /** Kelompok titik dobel pada cakupan aktif; dicetak sebagai lampiran. */
   titikDobel?: KelompokDobel<Pelanggan>[];
+  /** Jumlah anggota titik dobel yang berada di cakupan terpilih; kosong bila cakupan seluruh wilayah. */
+  pelangganDobelDiCakupan?: number;
   totalPelangganScoped: number;
   selectedKecamatan: string;
   selectedWilayah: string;
@@ -73,6 +75,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   const {
     outliers,
     titikDobel = [],
+    pelangganDobelDiCakupan,
     totalPelangganScoped,
     selectedKecamatan,
     selectedWilayah,
@@ -108,17 +111,20 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
 
   const today = new Date();
   const dateLong = today.toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Makassar',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
   const dateFull = today.toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Makassar',
     weekday: 'long',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
   const timeStr = today.toLocaleTimeString('id-ID', {
+    timeZone: 'Asia/Makassar',
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -259,7 +265,10 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     {
       label: 'TITIK DOBEL',
       value: `${formatNumber(dobel.kelompok)} Titik`,
-      sub: `${formatNumber(dobel.pelanggan)} pelanggan terlibat`,
+      sub:
+        pelangganDobelDiCakupan === undefined
+          ? `${formatNumber(dobel.pelanggan)} pelanggan terlibat`
+          : `${formatNumber(pelangganDobelDiCakupan)} pelanggan cakupan ini, ${formatNumber(dobel.pelanggan - pelangganDobelDiCakupan)} dari luar`,
       valueColor: BRAND_BLUE,
     },
     {
@@ -695,6 +704,6 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
 
   const filename = `${hanyaDobel ? 'Laporan_Titik_Dobel_PDAM' : 'Laporan_Koreksi_Lokasi_PDAM'}_${
     selectedKecamatan === 'all' ? 'Semua' : `Kec_${selectedKecamatan}`
-  }_${today.toISOString().slice(0, 10)}.pdf`;
+  }_${today.toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' })}.pdf`;
   doc.save(filename);
 }

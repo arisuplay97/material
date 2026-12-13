@@ -55,7 +55,7 @@ function formatNumber(n: number): string {
 
 type SortField = 'distance' | 'kode' | 'nama' | 'wilayah' | 'kesesuaian';
 type SortDir = 'asc' | 'desc';
-type AnomalyCategory = 'all' | 'wrong_dekade' | 'beda_kecamatan' | 'same_dekade_far' | 'estimated_only' | 'colocation';
+type AnomalyCategory = 'all' | 'wrong_dekade' | 'beda_kecamatan' | 'luar_kotak' | 'same_dekade_far' | 'estimated_only' | 'colocation';
 
 export default function DataCorrection() {
   const { user } = useAuth();
@@ -123,8 +123,11 @@ export default function DataCorrection() {
       // Hanya yang salah dekade (terdaftar di A tapi titiknya berada di dalam klaster dekade B)
       filtered = filtered.filter((p) => p.isWrongDekade);
     } else if (anomalyCategory === 'beda_kecamatan') {
-      // Dekade terdeteksi berada di kecamatan lain, atau titik di luar kotak batas kecamatannya
-      filtered = filtered.filter((p) => bedaKecamatan(p) || luarKotakSaja(p));
+      // Bagian dari beda dekade: dekade terdeteksi berada di kecamatan lain
+      filtered = filtered.filter((p) => bedaKecamatan(p));
+    } else if (anomalyCategory === 'luar_kotak') {
+      // Di luar kotak batas kecamatan tanpa dukungan tetangga; tidak termasuk "Semua anomali"
+      filtered = filtered.filter((p) => luarKotakSaja(p));
     } else if (anomalyCategory === 'same_dekade_far') {
       // Titik mencar / jaraknya jauh dari klaster dekadenya sendiri
       filtered = filtered.filter((p) => !p.isWrongDekade && isPointMencar(p));
@@ -201,6 +204,22 @@ export default function DataCorrection() {
     );
   }, [semuaDobel, selectedKecamatan, selectedWilayah, searchQuery]);
   const dobel = useMemo(() => ringkasDobel(kelompokDobel), [kelompokDobel]);
+  const cakupanDipilih = selectedKecamatan !== 'all' || selectedWilayah !== 'all';
+  // Kelompok bisa memuat pelanggan dari luar cakupan (bertumpuk di titik yang sama); hitung yang di dalam saja.
+  const dobelDiCakupan = useMemo(
+    () =>
+      kelompokDobel.reduce(
+        (n, k) =>
+          n +
+          k.anggota.filter(
+            (p) =>
+              (selectedKecamatan === 'all' || p.kode_kecamatan === selectedKecamatan) &&
+              (selectedWilayah === 'all' || p.kode_wilayah === selectedWilayah),
+          ).length,
+        0,
+      ),
+    [kelompokDobel, selectedKecamatan, selectedWilayah],
+  );
   const modeDobel = anomalyCategory === 'colocation';
   const jumlahEkspor = modeDobel ? dobel.pelanggan : outliers.length;
 
@@ -267,6 +286,7 @@ export default function DataCorrection() {
       await generateOutlierExcelReport({
         outliers: modeDobel ? [] : outliers,
         titikDobel: kelompokDobel,
+        pelangganDobelDiCakupan: cakupanDipilih ? dobelDiCakupan : undefined,
         totalPelangganScoped: scopedData.length,
         selectedKecamatan,
         selectedWilayah,
@@ -311,6 +331,7 @@ export default function DataCorrection() {
           generateOutlierPdfReport({
             outliers: modeDobel ? [] : outliers,
             titikDobel: kelompokDobel,
+            pelangganDobelDiCakupan: cakupanDipilih ? dobelDiCakupan : undefined,
             totalPelangganScoped: scopedData.length,
             selectedKecamatan,
             selectedWilayah,
@@ -457,6 +478,7 @@ export default function DataCorrection() {
                   <SelectItem value="beda_kecamatan">Beda kecamatan</SelectItem>
                   <SelectItem value="same_dekade_far">Sesuai dekade tapi mencar</SelectItem>
                   <SelectItem value="colocation">Titik dobel</SelectItem>
+                  <SelectItem value="luar_kotak">Di luar kotak kecamatan (perlu dicek)</SelectItem>
                   <SelectItem value="estimated_only">Titik estimasi (tanpa GPS)</SelectItem>
                 </SelectContent>
               </Select>
@@ -591,7 +613,7 @@ export default function DataCorrection() {
               </div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-[24px] leading-tight font-semibold text-[#18181b] dark:text-zinc-100 tabular-nums tracking-tight">
-                  {formatNumber(dobel.pelanggan)}
+                  {formatNumber(cakupanDipilih ? dobelDiCakupan : dobel.pelanggan)}
                 </span>
                 {dobel.kelompok > 0 && (
                   <span className="text-[12px] font-normal text-[#71717a] dark:text-zinc-400">
@@ -778,7 +800,9 @@ export default function DataCorrection() {
             </div>
             <span className="text-[12px] text-[#71717a] dark:text-zinc-400">
               {modeDobel
-                ? 'Pelanggan yang titiknya sama atau berjarak kurang dari 2 m'
+                ? cakupanDipilih
+                  ? `${formatNumber(dobelDiCakupan)} pelanggan di wilayah ini, bertumpuk dengan ${formatNumber(dobel.pelanggan - dobelDiCakupan)} pelanggan wilayah lain`
+                  : 'Pelanggan yang titiknya sama atau berjarak kurang dari 2 m'
                 : 'Perbandingan dekade terdaftar vs dekade terdeteksi GPS'}
             </span>
           </div>
@@ -904,7 +928,7 @@ export default function DataCorrection() {
                               )}
                             </td>
                             <td className="py-3 px-3 text-center">
-                              {p.isWrongDekade || isPointMencar(p) || luarKotakSaja(p) ? (
+                              {p.isWrongDekade || isPointMencar(p) || luarKotakSaja(p) || isEstimatedPoint(p) ? (
                                 <div className="flex flex-col items-center gap-0.5">
                                   <span
                                     className={
@@ -915,9 +939,11 @@ export default function DataCorrection() {
                                   >
                                     {LABEL_STATUS[statusKoreksi(p)]}
                                   </span>
-                                  <span className="text-[10.5px] text-[#71717a]">
-                                    Bukti: {LABEL_TINGKAT[tingkatTemuan(p)].toLowerCase()}
-                                  </span>
+                                  {!isEstimatedPoint(p) && (
+                                    <span className="text-[10.5px] text-[#71717a]">
+                                      Bukti: {LABEL_TINGKAT[tingkatTemuan(p)].toLowerCase()}
+                                    </span>
+                                  )}
                                 </div>
                               ) : (
                                 <span className="text-[12px] text-[#71717a]">

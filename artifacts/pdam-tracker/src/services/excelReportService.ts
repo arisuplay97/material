@@ -10,6 +10,8 @@ export interface ExcelReportOptions {
   outliers: PelangganOutlierItem[];
   /** Kelompok titik dobel pada cakupan aktif; menjadi sheet "Titik Dobel". */
   titikDobel?: KelompokDobel<Pelanggan>[];
+  /** Jumlah anggota titik dobel yang berada di cakupan terpilih; kosong bila cakupan seluruh wilayah. */
+  pelangganDobelDiCakupan?: number;
   totalPelangganScoped: number;
   selectedKecamatan: string;
   selectedWilayah: string;
@@ -245,6 +247,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
   const {
     outliers,
     titikDobel = [],
+    pelangganDobelDiCakupan,
     totalPelangganScoped,
     selectedKecamatan,
     selectedWilayah,
@@ -260,12 +263,13 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
 
   const today = new Date();
   const dateStr = today.toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Makassar',
     weekday: 'long',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
-  const timeStr = today.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  const timeStr = today.toLocaleTimeString('id-ID', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit' });
 
   const kecLabel =
     selectedKecamatan === 'all'
@@ -286,6 +290,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
   const mencarCount = outliers.filter((o) => !o.isWrongDekade && o.dbscanStatus !== 'estimated').length;
   const estCount = outliers.filter((o) => o.dbscanStatus === 'estimated').length;
   const dobel = ringkasDobel(titikDobel);
+  const hanyaDobel = outliers.length === 0 && titikDobel.length > 0;
 
   // ── Per-Dekade Aggregation for Sheet 1: Ringkasan ──
   const perDekade = new Map<
@@ -330,16 +335,23 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
   // ═══════════════════════════════════════════════════
   const summaryAoa: unknown[][] = [
     ['PERUMDAM TIRTA ARDHIA RINJANI KABUPATEN LOMBOK TENGAH'],
-    ['LAPORAN KOREKSI LOKASI & KESESUAIAN DEKADE PELANGGAN'],
+    [hanyaDobel ? 'LAPORAN TITIK DOBEL PELANGGAN' : 'LAPORAN KOREKSI LOKASI & KESESUAIAN DEKADE PELANGGAN'],
     [],
     ['Tanggal Cetak', `${dateStr}, ${timeStr} WITA`],
     ['Cakupan Wilayah', `${kecLabel} — ${wilLabel}`],
+    ...(hanyaDobel
+      ? [['Metode', 'Titik sama atau berjarak kurang dari 2 m']]
+      : [
     ['Metode Analisis Spasial', `DBSCAN (Radius eps = ${formatDistanceText(dbscanEpsMeters)}) + k-Nearest Neighbor (k = ${knnK})`],
     ['Ambang Batas Titik Mencar', `>= ${formatDistanceText(distanceThreshold)} dari klaster dekade asal`],
+        ]),
     ['Pemeriksa', auditorName || 'Operator GIS PDAM'],
     [],
     ['RINGKASAN EKSEKUTIF', 'JUMLAH', 'PERSENTASE'],
     ['Total Pelanggan Dianalisis (Ber-GPS)', totalPelangganScoped, '100%'],
+    ...(hanyaDobel
+      ? []
+      : [
     [
       'Beda Dekade (Dugaan DBSCAN + kNN)',
       wrongDekadeItems.length,
@@ -357,14 +369,24 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
       totalPelangganScoped > 0 ? `${((outliers.length / totalPelangganScoped) * 100).toFixed(2)}%` : '0%',
     ],
     ['Jumlah Dekade Terdampak', sortedDekade.length, ''],
+        ]),
     ['Titik Dobel: Jumlah Titik', dobel.kelompok, ''],
     [
       'Titik Dobel: Pelanggan Terlibat',
       dobel.pelanggan,
       totalPelangganScoped > 0 ? `${((dobel.pelanggan / totalPelangganScoped) * 100).toFixed(2)}%` : '0%',
     ],
+    ...(pelangganDobelDiCakupan === undefined
+      ? []
+      : [
+          ['Titik Dobel: Pelanggan di Cakupan Ini', pelangganDobelDiCakupan, ''],
+          ['Titik Dobel: Pelanggan dari Luar Cakupan', dobel.pelanggan - pelangganDobelDiCakupan, ''],
+        ]),
     ['Titik Dobel: Titik Beda Dekade', dobel.bedaDekade, ''],
     ['Titik Dobel: Dipakai 10 Pelanggan atau Lebih', dobel.massal, ''],
+    ...(hanyaDobel
+      ? []
+      : [
     [],
     ['REKAPITULASI ANOMALI PER DEKADE'],
     [
@@ -378,6 +400,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
       'Rata-rata Jarak (m)',
       'Jarak Maksimal (m)',
     ],
+        ]),
   ];
 
   const rekapStartRow = summaryAoa.length;
@@ -399,7 +422,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
   wsSummary['!merges'] = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
     { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
-    { s: { r: rekapStartRow - 2, c: 0 }, e: { r: rekapStartRow - 2, c: 8 } },
+    ...(hanyaDobel ? [] : [{ s: { r: rekapStartRow - 2, c: 0 }, e: { r: rekapStartRow - 2, c: 8 } }]),
   ];
   for (let i = 0; i < sortedDekade.length; i++) {
     const addr = XLSX.utils.encode_cell({ r: rekapStartRow + i, c: 1 });
@@ -462,8 +485,8 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
     XLSX.utils.book_append_sheet(wb, wsDobel, 'Titik Dobel');
   }
 
-  const filename = `Laporan_Koreksi_Lokasi_PDAM_${
+  const filename = `${hanyaDobel ? 'Laporan_Titik_Dobel_PDAM' : 'Laporan_Koreksi_Lokasi_PDAM'}_${
     selectedKecamatan === 'all' ? 'Semua' : `Kec_${selectedKecamatan}`
-  }_${today.toISOString().slice(0, 10)}.xlsx`;
+  }_${today.toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' })}.xlsx`;
   XLSX.writeFile(wb, filename);
 }
