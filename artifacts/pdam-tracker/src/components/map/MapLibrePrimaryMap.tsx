@@ -355,6 +355,47 @@ function resolveMapStyleSync(basemapKey: string): string | maplibregl.StyleSpeci
  * Susun ekspresi filter native GPU MapLibre (`map.setFilter`)
  * untuk memfilter puluhan ribu titik secara instan di GPU (0ms CPU loop).
  */
+/** Kunci koordinat 5 angka desimal (sekitar 1 m), sama dengan aturan titik dobel. */
+function kunciTitik(c: { latitude: number; longitude: number }): string | null {
+  if (!Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return null;
+  return `${c.latitude.toFixed(5)},${c.longitude.toFixed(5)}`;
+}
+
+const BATAS_DAFTAR_SETITIK = 300;
+
+/** Daftar semua pelanggan di titik yang sama; di peta mereka bertumpuk dan hanya yang teratas terlihat. */
+function daftarSetitikHtml(
+  aktif: Pelanggan,
+  setitik: Pelanggan[],
+  role: UserRole | undefined,
+  wilayahMap: Map<string, { warna?: string }>,
+): string {
+  if (setitik.length < 2) return '';
+  const urut = [...setitik].sort((a, b) => a.kode_pelanggan.localeCompare(b.kode_pelanggan));
+  const baris = urut
+    .slice(0, BATAS_DAFTAR_SETITIK)
+    .map((p) => {
+      const dipilih = p.kode_pelanggan === aktif.kode_pelanggan;
+      const warna = safeColor(wilayahMap.get(p.kode_wilayah)?.warna, '#3B6EA8');
+      return `
+        <div data-kode="${escapeHtml(p.kode_pelanggan)}" style="display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 5px; cursor: pointer; ${dipilih ? 'background: rgba(59, 110, 168, 0.16);' : ''}">
+          <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; background: ${warna};"></span>
+          <span style="flex: 1; min-width: 0;">
+            <span style="display: block; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayName(p.nama_pelanggan, role))}</span>
+            <span style="display: block; font-size: 10px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><span style="font-family: 'JetBrains Mono', monospace;">${escapeHtml(p.kode_pelanggan)}</span> • ${escapeHtml(p.nama_wilayah)}</span>
+          </span>
+        </div>`;
+    })
+    .join('');
+  const sisa = urut.length - BATAS_DAFTAR_SETITIK;
+  return `
+    <div style="border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 6px; margin-bottom: 8px; overflow: hidden;">
+      <div style="padding: 5px 8px; font-size: 10px; font-weight: 700; background: rgba(148, 163, 184, 0.14);">${urut.length.toLocaleString('id-ID')} pelanggan di titik ini</div>
+      <div style="max-height: 150px; overflow-y: auto; padding: 3px;">${baris}</div>
+      ${sisa > 0 ? `<div style="padding: 4px 8px; font-size: 10px; color: #64748b;">dan ${sisa.toLocaleString('id-ID')} lainnya</div>` : ''}
+    </div>`;
+}
+
 function buildCustomerFilterExpression(
   selectedKecamatan: string,
   filters: { wilayah: string; golongan: string; status: string; quality: string },
@@ -494,12 +535,22 @@ export default function MapLibrePrimaryMap({
   // O(1) Lookup Map dari kode_pelanggan -> Objek Pelanggan Lengkap
   // Sehingga GeoJSON yang dikirim ke WebGL tidak perlu membawa nama/alamat/nomor_meter panjang!
   const customerLookupRef = useRef<Map<string, Pelanggan>>(new Map());
+  // Pelanggan per koordinat (5 angka desimal, sama dengan aturan titik dobel), untuk menampilkan
+  // semua pelanggan yang bertumpuk di titik yang diklik.
+  const titikLookupRef = useRef<Map<string, Pelanggan[]>>(new Map());
   useEffect(() => {
     const m = new Map<string, Pelanggan>();
+    const t = new Map<string, Pelanggan[]>();
     for (const c of allCustomers) {
       m.set(c.kode_pelanggan, c);
+      const k = kunciTitik(c);
+      if (!k) continue;
+      const isi = t.get(k);
+      if (isi) isi.push(c);
+      else t.set(k, [c]);
     }
     customerLookupRef.current = m;
+    titikLookupRef.current = t;
   }, [allCustomers]);
 
   const wilayahMapRef = useRef(wilayahMap);
@@ -564,7 +615,9 @@ export default function MapLibrePrimaryMap({
           <span>Wilayah: <strong>${safeWilayah}</strong></span>
         </div>
 
-        <button id="ml-btn-popup-${safeCode}" style="width: 100%; border: none; padding: 7px 10px; font-size: 11px; font-weight: 600; border-radius: 6px; background: #3B6EA8; color: white; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
+        ${daftarSetitikHtml(c, titikLookupRef.current.get(kunciTitik(c) ?? '') ?? [], role, wilayahMapRef.current)}
+
+        <button data-detail="1" style="width: 100%; border: none; padding: 7px 10px; font-size: 11px; font-weight: 600; border-radius: 6px; background: #3B6EA8; color: white; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
           Lihat Detail & Titik GIS
         </button>
       </div>
@@ -1404,16 +1457,20 @@ export default function MapLibrePrimaryMap({
 
       clickPopupRef.current = popup;
 
-      // Pasang event klik tombol "Lihat Detail & Titik GIS" di dalam popup
-      setTimeout(() => {
-        const btn = document.getElementById(`ml-btn-popup-${customer.kode_pelanggan}`);
-        if (btn) {
-          btn.onclick = () => {
-            onSelectRef.current(customer);
-            popup.remove();
-          };
+      // Klik di dalam popup: tombol detail, atau pelanggan lain yang bertumpuk di titik yang sama.
+      popup.getElement()?.addEventListener('click', (ev) => {
+        const target = ev.target as HTMLElement | null;
+        const baris = target?.closest<HTMLElement>('[data-kode]');
+        if (baris) {
+          const lain = customerLookupRef.current.get(baris.dataset.kode ?? '');
+          if (lain) onSelectRef.current(lain);
+          return;
         }
-      }, 20);
+        if (target?.closest('[data-detail]')) {
+          onSelectRef.current(customer);
+          popup.remove();
+        }
+      });
     },
     [buildCustomerPopupHtml]
   );
@@ -1534,6 +1591,7 @@ export default function MapLibrePrimaryMap({
             const safeName = escapeHtml(displayName(customer.nama_pelanggan, userRoleRef.current));
             const safeWilayah = escapeHtml(customer.nama_wilayah);
             const dotCol = escapeHtml(String(props.col || '#3B6EA8'));
+            const setitik = titikLookupRef.current.get(kunciTitik(customer) ?? '')?.length ?? 0;
             hoverPopup
               .setLngLat(e.lngLat)
               .setHTML(
@@ -1544,6 +1602,7 @@ export default function MapLibrePrimaryMap({
                     <span style="font-weight:500; color:#64748b;">• ${safeWilayah}</span>
                   </div>
                   <div style="font-weight:600; margin-top:1px;">${safeName}</div>
+                  ${setitik > 1 ? `<div style="margin-top:2px; color:#a855f7; font-weight:600;">${setitik} pelanggan di titik ini, klik untuk melihat semuanya</div>` : ''}
                 </div>`
               )
               .addTo(map);
