@@ -17,6 +17,7 @@ import {
 import { cariTitikDobel, ringkasDobel } from '@/lib/titikDobel';
 import { bedaKecamatan, luarKotakSaja, statusKoreksi, tingkatTemuan, LABEL_STATUS, LABEL_TINGKAT } from '@/lib/koreksi';
 import { TitikDobelTable } from '@/components/koreksi/TitikDobelTable';
+import { LaporanProgres } from '@/components/koreksi/LaporanProgres';
 import { toast } from 'sonner';
 import {
   Card,
@@ -40,6 +41,7 @@ import {
   ExternalLink,
   Filter,
   FileText,
+  GitCompareArrows,
   RefreshCw,
 } from 'lucide-react';
 
@@ -73,6 +75,7 @@ export default function DataCorrection() {
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
+  const [bukaProgres, setBukaProgres] = useState<boolean>(false);
 
   // ── Hybrid DBSCAN + k-Nearest Neighbor (kNN) Spatial Outlier & Wrong-Dekade Engine ──
   const { items: enrichedData } = useMemo(
@@ -422,6 +425,19 @@ export default function DataCorrection() {
 
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-[1440px] mx-auto text-[#18181b] dark:text-zinc-100">
+      {bukaProgres && (
+        <LaporanProgres
+          open
+          onOpenChange={setBukaProgres}
+          wilayah={wilayah}
+          distanceThreshold={distanceThreshold}
+          dbscanEpsMeters={dbscanEpsMeters}
+          knnK={knnK}
+          auditorName={user?.name || 'Petugas GIS PDAM'}
+          auditorRole={user?.role === 'admin' ? 'Administrator IT & GIS' : 'Petugas Verifikasi'}
+        />
+      )}
+
       {/* ── 1. Cloudflare "Traffic overview" Section Card ── */}
       <div className="rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900">
         {/* Row 1: Title & Actions */}
@@ -431,6 +447,11 @@ export default function DataCorrection() {
           </h1>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setBukaProgres(true)}>
+              <GitCompareArrows className="w-3.5 h-3.5" />
+              <span>Laporan progres</span>
+            </Button>
+
             <Button
               variant="outline"
               size="sm"

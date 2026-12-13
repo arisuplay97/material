@@ -1140,28 +1140,31 @@ class PdamDataService {
     return this.archivedIds.has(snapshotId);
   }
 
-  public async restoreSnapshot(snapshotId: string): Promise<RestoreResult> {
-    const target = this.snapshots.find((s) => s.id === snapshotId);
-    if (!target) return { ok: false, reason: 'Snapshot tidak ditemukan.' };
+  /** Membaca arsip snapshot dari penyimpanan perangkat tanpa mengubah data aktif maupun cloud. */
+  public async readSnapshotData(snapshotId: string): Promise<Pelanggan[] | null> {
+    if (snapshotId === this.activeSnapshotId && this.pelanggan.length > 0) return this.pelanggan;
+    return this.readArchive(snapshotId);
+  }
 
-    let data: Pelanggan[] | null = null;
+  private async readArchive(snapshotId: string): Promise<Pelanggan[] | null> {
     const raw = localStorage.getItem(this.archiveKey(snapshotId));
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) data = parsed;
-      } catch {
-        data = null;
-      }
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch {}
     }
 
     // Fallback ke IndexedDB untuk dataset besar (>5MB) yang melebihi kapasitas localStorage
-    if (!data) {
-      const idbData = await idbGet<Pelanggan[]>(`archive_${snapshotId}`).catch(() => null);
-      if (Array.isArray(idbData) && idbData.length > 0) {
-        data = idbData;
-      }
-    }
+    const idbData = await idbGet<Pelanggan[]>(`archive_${snapshotId}`).catch(() => null);
+    return Array.isArray(idbData) && idbData.length > 0 ? idbData : null;
+  }
+
+  public async restoreSnapshot(snapshotId: string): Promise<RestoreResult> {
+    const target = this.snapshots.find((s) => s.id === snapshotId);
+    if (!target) return { ok: false, reason: 'Snapshot tidak ditemukan.' };
+
+    const data = await this.readArchive(snapshotId);
 
     if (!data) {
       return { ok: false, reason: 'Arsip data untuk snapshot ini sudah tidak tersedia di penyimpanan perangkat.' };
