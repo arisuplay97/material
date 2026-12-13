@@ -1429,7 +1429,10 @@ export default function GisMap() {
   const [showCustomerPoints, setShowCustomerPoints] = useState<boolean>(true);
 
   // ── QGIS Live Sync State ──
-  const [qgisLayerActive, setQgisLayerActive] = useState<boolean>(true);
+  // Jaringan pipa awalnya mati; menyala sendiri hanya bila peta dibuka dari modul distribusi.
+  const [qgisLayerActive, setQgisLayerActive] = useState<boolean>(
+    () => new URLSearchParams(window.location.search).get('warna') === 'distribusi',
+  );
   const [qgisAutoSync, setQgisAutoSync] = useState<boolean>(true);
   const [qgisData, setQgisData] = useState<any>(null);
 
