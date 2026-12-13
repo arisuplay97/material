@@ -438,7 +438,7 @@ export default function Dashboard() {
                 if (res.ok) {
                   toast.success(res.message || 'Data berhasil disinkronkan dari Cloud.');
                 } else {
-                  toast.info(res.message || 'Data lokal sudah paling mutakhir.');
+                  toast.error(res.message || 'Gagal sinkronisasi dari Neon Cloud.');
                 }
               }}
             >

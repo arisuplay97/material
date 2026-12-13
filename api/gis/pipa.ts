@@ -129,6 +129,12 @@ export default async function handler(req: any, res: any) {
         if (existingTables.has('gis_pipa')) {
           // Atribut asli berkas (SPAM, sumber, zona, dll.) disimpan utuh supaya tidak hilang saat diunggah.
           await sql.query('ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS atribut JSONB');
+          // Tabel lama belum punya kolom-kolom ini; tanpa ini unggahan pipa gagal.
+          await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS tekanan_bar DOUBLE PRECISION`);
+          await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS status VARCHAR(50)`);
+          await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS tahun_pasang INT`);
+          await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS zona_dma VARCHAR(100)`);
+          await sql.query(`ALTER TABLE gis_pipa ADD COLUMN IF NOT EXISTS sumber_air VARCHAR(100)`);
           const tulis = [sql.query('TRUNCATE TABLE gis_pipa')];
           for (let i = 0; i < lines.length; i += 50) {
             const chunk = lines.slice(i, i + 50);

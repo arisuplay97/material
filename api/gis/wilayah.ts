@@ -1,6 +1,8 @@
 import { neon } from '@neondatabase/serverless';
 import { publicDbError, requireUser } from '../_lib/auth.js';
 
+let wilayahTableEnsured = false;
+
 export default async function handler(req: any, res: any) {
 
   const databaseUrl = process.env.DATABASE_URL;
@@ -19,8 +21,8 @@ export default async function handler(req: any, res: any) {
   const sessionUser = await requireUser(req, res, sql, req.method === 'POST' ? { module: 'master' } : {});
   if (!sessionUser) return;
 
-
   async function ensureTable() {
+    if (wilayahTableEnsured) return;
     await sql.query(`
       CREATE TABLE IF NOT EXISTS gis_wilayah (
         kode VARCHAR(20) PRIMARY KEY,
@@ -34,6 +36,7 @@ export default async function handler(req: any, res: any) {
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `);
+    wilayahTableEnsured = true;
   }
 
   // ── POST: Simpan / Perbarui Acuan Wilayah ke Neon Cloud ──

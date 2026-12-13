@@ -19,6 +19,8 @@ export function usePdamData() {
       snapshots: pdamService.getSnapshots(),
       activeSnapshot: pdamService.getActiveSnapshot(),
       previousSnapshot: pdamService.getPreviousSnapshot(),
+      cloudStatus: pdamService.getCloudStatus(),
+      cloudSyncProgress: pdamService.getCloudSyncProgress(),
     }),
     [version],
   );
