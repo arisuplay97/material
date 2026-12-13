@@ -356,7 +356,7 @@ function resolveMapStyleSync(basemapKey: string): string | maplibregl.StyleSpeci
  * untuk memfilter puluhan ribu titik secara instan di GPU (0ms CPU loop).
  */
 /** Kunci koordinat 5 angka desimal (sekitar 1 m), sama dengan aturan titik dobel. */
-function kunciTitik(c: { latitude: number; longitude: number }): string | null {
+export function kunciTitik(c: { latitude: number; longitude: number }): string | null {
   if (!Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return null;
   return `${c.latitude.toFixed(5)},${c.longitude.toFixed(5)}`;
 }
@@ -364,7 +364,7 @@ function kunciTitik(c: { latitude: number; longitude: number }): string | null {
 const BATAS_DAFTAR_SETITIK = 300;
 
 /** Daftar semua pelanggan di titik yang sama; di peta mereka bertumpuk dan hanya yang teratas terlihat. */
-function daftarSetitikHtml(
+export function daftarSetitikHtml(
   aktif: Pelanggan,
   setitik: Pelanggan[],
   role: UserRole | undefined,

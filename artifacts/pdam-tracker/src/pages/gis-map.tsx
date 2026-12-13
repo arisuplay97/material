@@ -15,7 +15,7 @@ import { useFilters } from '@/lib/filters';
 import { escapeHtml, safeColor } from '@/lib/escape';
 import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/lib/privacy';
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
-import MapLibrePrimaryMap, { MapPerformanceMetrics } from '@/components/map/MapLibrePrimaryMap';
+import MapLibrePrimaryMap, { MapPerformanceMetrics, kunciTitik, daftarSetitikHtml } from '@/components/map/MapLibrePrimaryMap';
 import { toast } from 'sonner';
 import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
 import {
@@ -833,6 +833,19 @@ function CustomerClusterLayer({
     return L.canvas({ padding: 0.5 });
   }, []);
 
+  // Pelanggan per koordinat, untuk menampilkan semua pelanggan yang bertumpuk di titik yang diklik.
+  const titikLookup = useMemo(() => {
+    const t = new Map<string, Pelanggan[]>();
+    for (const c of customers) {
+      const k = kunciTitik(c);
+      if (!k) continue;
+      const isi = t.get(k);
+      if (isi) isi.push(c);
+      else t.set(k, [c]);
+    }
+    return t;
+  }, [customers]);
+
   // Popup HTML generator function - evaluated lazily on click to save memory
   const buildPopupHtml = useCallback(
     (c: Pelanggan, color: string) => {
@@ -882,13 +895,45 @@ function CustomerClusterLayer({
             <span>Wilayah: <strong>${safeWilayah}</strong></span>
           </div>
 
-          <button id="btn-popup-${safeCode}" style="width: 100%; border: none; padding: 7px 10px; font-size: 11px; font-weight: 600; border-radius: 6px; background: #3B6EA8; color: white; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
+          ${daftarSetitikHtml(c, titikLookup.get(kunciTitik(c) ?? '') ?? [], userRole, wilayahMap)}
+
+          <button data-detail="${safeCode}" style="width: 100%; border: none; padding: 7px 10px; font-size: 11px; font-weight: 600; border-radius: 6px; background: #3B6EA8; color: white; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
             Lihat Detail & Titik GIS
           </button>
         </div>
       `;
     },
-    [userRole]
+    [userRole, titikLookup, wilayahMap]
+  );
+
+  // Klik di dalam popup: tombol detail, atau pelanggan lain yang bertumpuk di titik yang sama.
+  const pasangKlikPopup = useCallback(
+    (layer: any) => {
+      const popup = layer?.getPopup?.();
+      const el: HTMLElement | undefined = popup?.getElement?.();
+      if (!el || el.dataset.klikTerpasang) return;
+      el.dataset.klikTerpasang = '1';
+      const cari = (kode: string | undefined) => customers.find((p) => p.kode_pelanggan === kode);
+      el.addEventListener('click', (ev) => {
+        const target = ev.target as HTMLElement | null;
+        const baris = target?.closest<HTMLElement>('[data-kode]');
+        if (baris) {
+          const lain = cari(baris.dataset.kode);
+          if (!lain) return;
+          ev.stopPropagation();
+          onSelectRef.current(lain);
+          popup.setContent(buildPopupHtml(lain, safeColor(wilayahMap.get(lain.kode_wilayah)?.warna, '#3B6EA8')));
+          return;
+        }
+        const tombol = target?.closest<HTMLElement>('[data-detail]');
+        if (tombol) {
+          const dipilih = cari(tombol.dataset.detail);
+          if (dipilih) onSelectRef.current(dipilih);
+          layer.closePopup();
+        }
+      });
+    },
+    [customers, buildPopupHtml, wilayahMap]
   );
 
   // Main render effect
@@ -928,21 +973,13 @@ function CustomerClusterLayer({
             weight: strokeWidth,
           });
 
-          circle.bindPopup(() => buildPopupHtml(c, color), { maxWidth: 280 });
+          circle.bindPopup(() => buildPopupHtml(c, color), { maxWidth: 280, autoPanPaddingTopLeft: [16, 120] });
 
           circle.on('click', () => {
             onSelectRef.current(c);
           });
 
-          circle.on('popupopen', () => {
-            const btn = document.getElementById(`btn-popup-${c.kode_pelanggan}`);
-            if (btn) {
-              btn.onclick = () => {
-                onSelectRef.current(c);
-                circle.closePopup();
-              };
-            }
-          });
+          circle.on('popupopen', () => pasangKlikPopup(circle));
 
           group.addLayer(circle);
         });
@@ -1022,22 +1059,14 @@ function CustomerClusterLayer({
           if (marker && marker.customerData) {
             onSelectRef.current(marker.customerData);
             if (!marker.getPopup()) {
-              marker.bindPopup(buildPopupHtml(marker.customerData, marker.customerColor), { maxWidth: 280 }).openPopup();
+              marker.bindPopup(buildPopupHtml(marker.customerData, marker.customerColor), { maxWidth: 280, autoPanPaddingTopLeft: [16, 120] }).openPopup();
             }
           }
         });
 
         cluster.on('popupopen', (e: any) => {
           const marker = e.layer;
-          if (marker && marker.customerData) {
-            const btn = document.getElementById(`btn-popup-${marker.customerData.kode_pelanggan}`);
-            if (btn) {
-              btn.onclick = () => {
-                onSelectRef.current(marker.customerData);
-                marker.closePopup();
-              };
-            }
-          }
+          if (marker && marker.customerData) pasangKlikPopup(marker);
         });
 
         if (typeof cluster.addLayers === 'function') {
@@ -1083,7 +1112,7 @@ function CustomerClusterLayer({
         clusterGroupRef.current = null;
       }
     };
-  }, [customers, wilayahMap, useCluster, canvasRenderer, buildPopupHtml, map]);
+  }, [customers, wilayahMap, useCluster, canvasRenderer, buildPopupHtml, pasangKlikPopup, map]);
 
   return null;
 }
@@ -2084,6 +2113,14 @@ export default function GisMap() {
       }
     }
   }, [triggerPulse, wilayahMap]);
+
+  // Klik titik langsung di peta: pilih pelanggan tanpa menggeser atau memperbesar peta, supaya
+  // titik-titik yang sedang mekar dari satu klaster tidak menutup lagi.
+  const handleKlikTitik = useCallback((customer: Pelanggan) => {
+    setSelectedCustomer(customer);
+    setLoadStreetView(false);
+    triggerPulse(customer.latitude, customer.longitude);
+  }, [triggerPulse]);
 
   // Synchronize URL search params (e.g. redirected from Dashboard "Lihat di Peta" or "Tinjau di Peta")
   useEffect(() => {
@@ -3716,7 +3753,7 @@ export default function GisMap() {
             pulsePosition={pulsePosition}
             pulseActive={pulseActive}
             selectedCustomer={selectedCustomer}
-            onSelectCustomer={handleSelectCustomer}
+            onSelectCustomer={handleKlikTitik}
             onMetricsUpdate={setPerfMetrics}
             getFeatureLayerKey={getFeatureLayerKey}
           />
@@ -3785,7 +3822,7 @@ export default function GisMap() {
                   totalCount={pelangganList.length}
                   wilayahMap={wilayahMap}
                   userRole={user?.role}
-                  onSelectCustomer={handleSelectCustomer}
+                  onSelectCustomer={handleKlikTitik}
                   useCluster={useCluster}
                   onMetricsUpdate={setPerfMetrics}
                 />

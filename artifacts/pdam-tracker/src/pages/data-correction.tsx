@@ -451,7 +451,10 @@ export default function DataCorrection() {
               ) : (
                 <FileText className="w-3.5 h-3.5" />
               )}
-              <span>Cetak PDF ({formatNumber(jumlahEkspor)})</span>
+              <span>
+                Cetak PDF (
+                {modeDobel ? `${formatNumber(dobel.kelompok)} titik` : formatNumber(jumlahEkspor)})
+              </span>
             </Button>
           </div>
         </div>
