@@ -656,7 +656,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   doc.text('Mengetahui,', rightSignX, signY + 4);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...INK_PRIMARY);
-  doc.text('Kepala Bagian Trandis / Hublang', rightSignX, signY + 8.5);
+  doc.text('Kepala Bidang Hubungan Langganan', rightSignX, signY + 8.5);
 
   doc.setDrawColor(...RULE_DARK);
   doc.setLineWidth(0.25);
