@@ -184,7 +184,12 @@ class SpatialGrid {
     }
 
     candidates.sort((a, b) => a.distSq - b.distSq);
-    const limit = Math.min(k, candidates.length);
+    // Tetangga yang jaraknya sama dengan tetangga ke-k ikut dihitung semua. Tanpa ini, ratusan
+    // pelanggan di satu koordinat dipotong menurut urutan baris dan hasilnya berubah-ubah.
+    let limit = Math.min(k, candidates.length);
+    while (limit < candidates.length && candidates[limit].distSq === candidates[limit - 1].distSq) {
+      limit++;
+    }
     const result: { pt: ProjectedPoint; dist: number }[] = new Array(limit);
     for (let i = 0; i < limit; i++) {
       result[i] = { pt: candidates[i].pt, dist: Math.sqrt(candidates[i].distSq) };
@@ -393,10 +398,19 @@ function runDekadeDbscan(
  * and wrong-dekade detection across the full customer dataset.
  */
 export function analyzeSpatialOutliersDbscanKnn(
-  pelanggan: Pelanggan[],
+  pelangganMasuk: Pelanggan[],
   wilayahList: WilayahAcuan[],
   config: SpatialAnalysisConfig = {},
 ): SpatialAnalysisResult {
+  // DBSCAN dan pemungutan suara kNN peka terhadap urutan masukan, sedangkan urutan baris dari
+  // cloud berubah setiap data disimpan ulang. Urutan baku membuat data yang sama selalu
+  // menghasilkan temuan yang sama.
+  const pelanggan = [...pelangganMasuk].sort(
+    (a, b) =>
+      (a.kode_pelanggan < b.kode_pelanggan ? -1 : a.kode_pelanggan > b.kode_pelanggan ? 1 : 0) ||
+      a.latitude - b.latitude ||
+      a.longitude - b.longitude,
+  );
   const dbscanEps = config.dbscanEpsMeters ?? 350;
   const dbscanMinPts = config.dbscanMinPts ?? 4;
   const knnK = config.knnK ?? 15;
@@ -665,7 +679,7 @@ export function analyzeSpatialOutliersDbscanKnn(
     let topWeight = 0;
     let topCount = 0;
     for (const [wCode, wScore] of voteWeights.entries()) {
-      if (wScore > topWeight) {
+      if (wScore > topWeight || (wScore === topWeight && topDekade !== null && wCode < topDekade)) {
         topWeight = wScore;
         topDekade = wCode;
         topCount = voteCounts.get(wCode) || 0;
