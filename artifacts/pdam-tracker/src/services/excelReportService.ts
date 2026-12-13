@@ -364,7 +364,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
       totalPelangganScoped > 0 ? `${((dobel.pelanggan / totalPelangganScoped) * 100).toFixed(2)}%` : '0%',
     ],
     ['Titik Dobel: Titik Beda Dekade', dobel.bedaDekade, ''],
-    ['Titik Dobel: Titik Bawaan (10 Pelanggan atau Lebih)', dobel.massal, ''],
+    ['Titik Dobel: Dipakai 10 Pelanggan atau Lebih', dobel.massal, ''],
     [],
     ['REKAPITULASI ANOMALI PER DEKADE'],
     [

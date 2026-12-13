@@ -150,17 +150,33 @@ export function cariTitikDobel<T extends PelangganTitik>(pelanggan: T[], radiusM
 }
 
 export const LABEL_KATEGORI_DOBEL: Record<KategoriDobel, string> = {
-  massal: `Titik bawaan (${BATAS_MASSAL} pelanggan atau lebih)`,
+  massal: `Dipakai ${BATAS_MASSAL} pelanggan atau lebih`,
   beda_dekade: 'Beda dekade',
   satu_dekade: 'Satu dekade',
 };
 
-/** Keterangan singkat satu kelompok untuk tabel dan laporan. */
+const meter = (m: number) => (m < 0.1 ? 'kurang dari 0,1' : m.toFixed(1).replace('.', ','));
+
+/** Judul satu kelompok: jumlah pelanggan dan letaknya, tanpa istilah teknis. */
+export function judulDobel(k: KelompokDobel, nomor: number): string {
+  const koordinat = `${k.latitude.toFixed(6)}, ${k.longitude.toFixed(6)}`;
+  return k.persis
+    ? `Titik ${nomor}: ${k.anggota.length} pelanggan di koordinat yang sama (${koordinat})`
+    : `Titik ${nomor}: ${k.anggota.length} pelanggan berdempetan, terjauh ${meter(k.rentangM)} m (sekitar ${koordinat})`;
+}
+
+/** Dugaan penyebab dan tindak lanjut satu kelompok, satu sampai dua kalimat. */
 export function catatanDobel(k: KelompokDobel): string {
-  const jarak = k.persis ? 'Koordinat sama persis' : `Berjarak sampai ${k.rentangM.toFixed(1)} m`;
-  if (k.kategori === 'massal') return `${jarak}. Kemungkinan titik kantor atau titik awal alat, bukan lokasi rumah.`;
-  if (k.alamatSama) return `${jarak}. Alamat sama: kemungkinan satu bangunan.`;
-  return `${jarak}. Alamat berbeda: kemungkinan salah ambil titik.`;
+  if (k.kategori === 'massal') {
+    return 'Terlalu banyak untuk satu rumah. Kemungkinan ini titik kantor atau titik awal alat ukur, jadi lokasi tiap pelanggan perlu diambil ulang.';
+  }
+  if (k.alamatSama) {
+    return 'Alamatnya sama, jadi kemungkinan satu bangunan (ruko, kos, atau dua meter dalam satu rumah). Biasanya wajar.';
+  }
+  if (k.kategori === 'beda_dekade') {
+    return `Alamatnya berbeda dan kode dekadenya berbeda (${k.wilayah.join(', ')}). Kemungkinan ada yang salah ambil titik atau salah kode dekade.`;
+  }
+  return 'Alamatnya berbeda. Kemungkinan ada yang salah ambil titik, jadi lokasinya perlu dicek ulang.';
 }
 
 export interface RingkasanDobel {

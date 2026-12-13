@@ -3,7 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { Pelanggan, WilayahAcuan } from '@/types/pdam';
 import { kecamatanName } from './pdamDataService';
 import { PDAM_LOGO_BASE64 } from './logoBase64';
-import { catatanDobel, LABEL_KATEGORI_DOBEL, ringkasDobel, type KelompokDobel } from '@/lib/titikDobel';
+import { catatanDobel, judulDobel, ringkasDobel, type KelompokDobel } from '@/lib/titikDobel';
 import { statusKoreksi, LABEL_STATUS } from '@/lib/koreksi';
 
 export interface PelangganOutlierItem extends Pelanggan {
@@ -269,9 +269,9 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
       valueColor: dobel.bedaDekade > 0 ? WARN_AMBER : INK_PRIMARY,
     },
     {
-      label: 'TITIK BAWAAN',
+      label: 'TITIK DIPAKAI 10 PELANGGAN ATAU LEBIH',
       value: formatNumber(dobel.massal),
-      sub: 'Satu titik dipakai 10 pelanggan atau lebih',
+      sub: 'Kemungkinan titik kantor atau titik awal alat',
       valueColor: dobel.massal > 0 ? ALERT_RED : INK_PRIMARY,
     },
   ] : [
@@ -490,7 +490,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
       doc.setTextColor(...INK_SECONDARY);
       doc.text(
         `${formatNumber(dobel.kelompok)} titik dipakai ${formatNumber(dobel.pelanggan)} pelanggan (titik sama atau berjarak kurang dari 2 m). ` +
-          `${formatNumber(dobel.bedaDekade)} titik beda dekade, ${formatNumber(dobel.massal)} titik bawaan.`,
+          `${formatNumber(dobel.bedaDekade)} titik beda dekade, ${formatNumber(dobel.massal)} titik dipakai 10 pelanggan atau lebih.`,
         marginX,
         26.5,
       );
@@ -510,7 +510,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     const TINGGI_KEPALA = 8;
     const ATAS_LANJUTAN = 20;
     const BATAS_BAWAH = pageHeight - 16;
-    const RUANG_MIN_KELOMPOK = 20;
+    const RUANG_MIN_KELOMPOK = 26;
 
     const gambarKepalaKolom = (y: number) => {
       doc.setFillColor(...BRAND_BLUE);
@@ -538,14 +538,8 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
       }
 
       const body: (string | { content: string; colSpan: number })[][] = [
-        [
-          {
-            content:
-              `TITIK ${idx + 1}  |  ${k.latitude.toFixed(6)}, ${k.longitude.toFixed(6)}  |  ` +
-              `${k.anggota.length} pelanggan  |  ${LABEL_KATEGORI_DOBEL[k.kategori]}  |  ${catatanDobel(k)}`,
-            colSpan: KOLOM.length,
-          },
-        ],
+        [{ content: judulDobel(k, idx + 1), colSpan: KOLOM.length }],
+        [{ content: catatanDobel(k), colSpan: KOLOM.length }],
         ...k.anggota.map((p, i) => [
           String(i + 1),
           p.kode_pelanggan,
@@ -582,16 +576,21 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
           5: { cellWidth: KOLOM[5].lebar },
         },
         didParseCell: (data) => {
-          if (data.section === 'body' && data.row.index === 0) {
-            data.cell.styles.fillColor = SURFACE_SUBTLE;
-            data.cell.styles.fontStyle = 'bold';
-            data.cell.styles.font = 'helvetica';
-            data.cell.styles.fontSize = 7;
-            data.cell.styles.halign = 'left';
-            data.cell.styles.textColor = INK_PRIMARY;
-            data.cell.styles.lineWidth = { bottom: 0.15, top: 0.3, left: 0, right: 0 };
-            data.cell.styles.lineColor = RULE_DARK;
-          }
+          if (data.section !== 'body' || data.row.index > 1) return;
+          const judul = data.row.index === 0;
+          data.cell.styles.fillColor = SURFACE_SUBTLE;
+          data.cell.styles.font = 'helvetica';
+          data.cell.styles.halign = 'left';
+          data.cell.styles.fontStyle = judul ? 'bold' : 'normal';
+          data.cell.styles.fontSize = judul ? 7.4 : 7;
+          data.cell.styles.textColor = judul ? INK_PRIMARY : INK_SECONDARY;
+          data.cell.styles.cellPadding = judul
+            ? { top: 2.4, right: 2, bottom: 0.4, left: 2 }
+            : { top: 0.6, right: 2, bottom: 2.4, left: 2 };
+          data.cell.styles.lineWidth = judul
+            ? { bottom: 0, top: 0.3, left: 0, right: 0 }
+            : { bottom: 0.15, top: 0, left: 0, right: 0 };
+          data.cell.styles.lineColor = RULE_DARK;
         },
         didDrawPage: (data) => {
           if (data.pageNumber > 1) {
