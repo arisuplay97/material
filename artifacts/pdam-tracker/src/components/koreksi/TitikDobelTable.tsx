@@ -9,7 +9,6 @@ const BATAS_ANGGOTA = 10;
 const GAYA_KATEGORI: Record<KelompokDobel['kategori'], string> = {
   massal: 'border-red-300 dark:border-red-800 bg-red-50/60 dark:bg-red-950/30 text-red-700 dark:text-red-300',
   beda_dekade: 'border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300',
-  satu_dekade: 'border-[#d4d4d8] dark:border-zinc-700 bg-[#fafafa] dark:bg-zinc-800 text-[#52525b] dark:text-zinc-300',
 };
 
 export function TitikDobelTable({ kelompok }: { kelompok: KelompokDobel<Pelanggan>[] }) {
@@ -18,7 +17,7 @@ export function TitikDobelTable({ kelompok }: { kelompok: KelompokDobel<Pelangga
       <div className="py-16 text-center space-y-1.5 text-[#71717a]">
         <p className="text-[14px] font-medium text-[#18181b] dark:text-zinc-100">Tidak ada titik dobel</p>
         <p className="text-[12.5px] max-w-md mx-auto">
-          Tidak ada pelanggan pada filter ini yang titiknya sama atau berjarak kurang dari 2 m dengan pelanggan lain.
+          Tidak ada pelanggan pada filter ini yang koordinatnya dipakai bersama pelanggan dari dekade lain.
         </p>
       </div>
     );

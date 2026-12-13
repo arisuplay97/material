@@ -340,7 +340,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
     ['Tanggal Cetak', `${dateStr}, ${timeStr} WITA`],
     ['Cakupan Wilayah', `${kecLabel} — ${wilLabel}`],
     ...(hanyaDobel
-      ? [['Metode', 'Titik sama atau berjarak kurang dari 2 m']]
+      ? [['Metode', 'Koordinat sama (ketelitian sekitar 1 m) dipakai pelanggan dari dekade berbeda']]
       : [
     ['Metode Analisis Spasial', `DBSCAN (Radius eps = ${formatDistanceText(dbscanEpsMeters)}) + k-Nearest Neighbor (k = ${knnK})`],
     ['Ambang Batas Titik Mencar', `>= ${formatDistanceText(distanceThreshold)} dari klaster dekade asal`],
@@ -382,7 +382,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
           ['Titik Dobel: Pelanggan di Cakupan Ini', pelangganDobelDiCakupan, ''],
           ['Titik Dobel: Pelanggan dari Luar Cakupan', dobel.pelanggan - pelangganDobelDiCakupan, ''],
         ]),
-    ['Titik Dobel: Titik Beda Dekade', dobel.bedaDekade, ''],
+    ['Titik Dobel: Dipakai Kurang dari 10 Pelanggan', dobel.kecil, ''],
     ['Titik Dobel: Dipakai 10 Pelanggan atau Lebih', dobel.massal, ''],
     ...(hanyaDobel
       ? []
@@ -479,7 +479,7 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
     const wsDobel = buildDobelSheet(
       XLSX,
       `TITIK DOBEL: ${dobel.kelompok.toLocaleString('id-ID')} TITIK, ${dobel.pelanggan.toLocaleString('id-ID')} PELANGGAN`,
-      `${kecLabel} • ${wilLabel} • Dicetak ${dateStr}, ${timeStr} WITA • Titik sama atau berjarak kurang dari 2 m`,
+      `${kecLabel} • ${wilLabel} • Dicetak ${dateStr}, ${timeStr} WITA • Koordinat sama (ketelitian sekitar 1 m) dipakai pelanggan dari dekade berbeda`,
       titikDobel,
     );
     XLSX.utils.book_append_sheet(wb, wsDobel, 'Titik Dobel');

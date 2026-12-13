@@ -802,7 +802,7 @@ export default function DataCorrection() {
               {modeDobel
                 ? cakupanDipilih
                   ? `${formatNumber(dobelDiCakupan)} pelanggan di wilayah ini, bertumpuk dengan ${formatNumber(dobel.pelanggan - dobelDiCakupan)} pelanggan wilayah lain`
-                  : 'Pelanggan yang titiknya sama atau berjarak kurang dari 2 m'
+                  : 'Satu koordinat dipakai pelanggan dari dekade berbeda, sama dengan filter di peta'
                 : 'Perbandingan dekade terdaftar vs dekade terdeteksi GPS'}
             </span>
           </div>

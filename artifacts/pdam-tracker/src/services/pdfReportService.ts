@@ -210,7 +210,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     ['Tanggal Cetak', `${dateFull}, ${timeStr} WITA`],
     ['Cakupan Wilayah', `${kecLabel}${selectedWilayah !== 'all' ? ` / ${wilLabel}` : ''}`],
     hanyaDobel
-      ? ['Metode', 'Titik sama atau berjarak kurang dari 2 m']
+      ? ['Metode', 'Koordinat sama (ketelitian sekitar 1 m) dipakai pelanggan dari dekade berbeda']
       : ['Metode Spasial', `DBSCAN (${formatDistance(dbscanEpsMeters)}) + kNN (k=${knnK}) | Batas >= ${formatDistance(distanceThreshold)}`],
     ['Pemeriksa', `${auditorName || 'Operator GIS'} (${auditorRole || 'Tim GIS'})`],
   ];
@@ -272,10 +272,10 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
       valueColor: BRAND_BLUE,
     },
     {
-      label: 'TITIK DIPAKAI BEDA DEKADE',
-      value: formatNumber(dobel.bedaDekade),
-      sub: 'Satu titik, kode dekade berbeda',
-      valueColor: dobel.bedaDekade > 0 ? WARN_AMBER : INK_PRIMARY,
+      label: 'TITIK DIPAKAI KURANG DARI 10 PELANGGAN',
+      value: formatNumber(dobel.kecil),
+      sub: 'Kemungkinan salah titik atau salah kode dekade',
+      valueColor: dobel.kecil > 0 ? WARN_AMBER : INK_PRIMARY,
     },
     {
       label: 'TITIK DIPAKAI 10 PELANGGAN ATAU LEBIH',
@@ -498,8 +498,8 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
       doc.setFontSize(7.2);
       doc.setTextColor(...INK_SECONDARY);
       doc.text(
-        `${formatNumber(dobel.kelompok)} titik dipakai ${formatNumber(dobel.pelanggan)} pelanggan (titik sama atau berjarak kurang dari 2 m). ` +
-          `${formatNumber(dobel.bedaDekade)} titik beda dekade, ${formatNumber(dobel.massal)} titik dipakai 10 pelanggan atau lebih.`,
+        `${formatNumber(dobel.kelompok)} titik dipakai ${formatNumber(dobel.pelanggan)} pelanggan (koordinat sama, kode dekade berbeda). ` +
+          `${formatNumber(dobel.kecil)} titik dipakai kurang dari 10 pelanggan, ${formatNumber(dobel.massal)} titik dipakai 10 pelanggan atau lebih.`,
         marginX,
         26.5,
       );

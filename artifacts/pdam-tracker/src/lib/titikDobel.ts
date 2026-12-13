@@ -1,6 +1,7 @@
 /**
- * Titik dobel: beberapa pelanggan yang koordinatnya sama persis atau hampir sama.
- * Dihitung di browser dari data yang sudah dimuat; tidak mengubah data.
+ * Titik dobel: satu koordinat (5 angka desimal, sekitar 1 m) yang dipakai pelanggan dari
+ * beberapa dekade. Memakai tanda `colocation_anomaly` yang sama dengan filter "Titik dobel"
+ * di peta, sehingga jumlahnya sama. Hanya membaca data.
  */
 
 export interface PelangganTitik {
@@ -12,15 +13,13 @@ export interface PelangganTitik {
   nama_wilayah: string;
   latitude: number;
   longitude: number;
-  flag_reasons?: string[];
+  colocation_anomaly?: string | null;
 }
 
-/** Jarak maksimum (meter) dua titik masih dianggap satu titik dobel. */
-export const RADIUS_DOBEL_M = 2;
-/** Mulai jumlah ini, satu titik dianggap titik bawaan (kantor, titik awal alat), bukan rumah. */
+/** Mulai jumlah ini, satu titik hampir pasti bukan lokasi rumah (titik kantor, titik awal alat). */
 export const BATAS_MASSAL = 10;
 
-export type KategoriDobel = 'massal' | 'beda_dekade' | 'satu_dekade';
+export type KategoriDobel = 'massal' | 'beda_dekade';
 
 export interface KelompokDobel<T extends PelangganTitik = PelangganTitik> {
   id: string;
@@ -40,109 +39,45 @@ export interface KelompokDobel<T extends PelangganTitik = PelangganTitik> {
 const M_PER_DERAJAT_LAT = 110540;
 const M_PER_DERAJAT_LNG = 111320;
 
-function titikEstimasi(p: PelangganTitik): boolean {
-  return (p.flag_reasons || []).some((r) => {
-    const low = r.toLowerCase();
-    return low.includes('belum ada titik gps') || low.includes('estimasi');
-  });
-}
-
-function koordinatSah(p: PelangganTitik): boolean {
-  return (
-    Number.isFinite(p.latitude) &&
-    Number.isFinite(p.longitude) &&
-    Math.abs(p.latitude) <= 90 &&
-    Math.abs(p.longitude) <= 180 &&
-    !(p.latitude === 0 && p.longitude === 0)
-  );
-}
-
 export function kunciAlamat(alamat: string | null | undefined): string {
   return String(alamat ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 }
 
-/**
- * Mengelompokkan pelanggan yang titiknya saling berjarak paling jauh `radiusM` (berantai).
- * Titik estimasi (pelanggan tanpa GPS) dan koordinat tidak sah dilewati.
- * Urutan hasil: kelompok terbesar lebih dulu.
- */
-export function cariTitikDobel<T extends PelangganTitik>(pelanggan: T[], radiusM = RADIUS_DOBEL_M): KelompokDobel<T>[] {
-  const titik = pelanggan.filter((p) => koordinatSah(p) && !titikEstimasi(p));
-  if (titik.length < 2) return [];
-
-  const latAcuan = titik.reduce((s, p) => s + p.latitude, 0) / titik.length;
-  const skalaX = M_PER_DERAJAT_LNG * Math.cos((latAcuan * Math.PI) / 180);
-  const xs = titik.map((p) => p.longitude * skalaX);
-  const ys = titik.map((p) => p.latitude * M_PER_DERAJAT_LAT);
-
-  const induk = titik.map((_, i) => i);
-  const akar = (i: number): number => {
-    while (induk[i] !== i) {
-      induk[i] = induk[induk[i]];
-      i = induk[i];
-    }
-    return i;
-  };
-
-  // Petak selebar radius: pasangan dalam radius pasti berada di petak yang sama atau bersebelahan.
-  const petak = new Map<string, number[]>();
-  const r2 = radiusM * radiusM;
-  for (let i = 0; i < titik.length; i++) {
-    const cx = Math.floor(xs[i] / radiusM);
-    const cy = Math.floor(ys[i] / radiusM);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        const isi = petak.get(`${cx + dx},${cy + dy}`);
-        if (!isi) continue;
-        for (const j of isi) {
-          const ex = xs[i] - xs[j];
-          const ey = ys[i] - ys[j];
-          if (ex * ex + ey * ey <= r2) induk[akar(i)] = akar(j);
-        }
-      }
-    }
-    const kunci = `${cx},${cy}`;
-    const isi = petak.get(kunci);
-    if (isi) isi.push(i);
-    else petak.set(kunci, [i]);
-  }
-
-  const perAkar = new Map<number, number[]>();
-  for (let i = 0; i < titik.length; i++) {
-    const a = akar(i);
-    const isi = perAkar.get(a);
-    if (isi) isi.push(i);
-    else perAkar.set(a, [i]);
+/** Mengelompokkan pelanggan bertanda titik dobel per koordinat. Kelompok terbesar lebih dulu. */
+export function cariTitikDobel<T extends PelangganTitik>(pelanggan: T[]): KelompokDobel<T>[] {
+  const perKoordinat = new Map<string, T[]>();
+  for (const p of pelanggan) {
+    if (!p.colocation_anomaly || !Number.isFinite(p.latitude) || !Number.isFinite(p.longitude)) continue;
+    const kunci = `${p.latitude.toFixed(5)},${p.longitude.toFixed(5)}`;
+    const isi = perKoordinat.get(kunci);
+    if (isi) isi.push(p);
+    else perKoordinat.set(kunci, [p]);
   }
 
   const hasil: KelompokDobel<T>[] = [];
-  for (const idx of perAkar.values()) {
-    if (idx.length < 2) continue;
-    const anggota = idx
-      .map((i) => titik[i])
-      .sort((a, b) => a.kode_pelanggan.localeCompare(b.kode_pelanggan));
-    let rentang2 = 0;
-    for (let a = 0; a < idx.length; a++) {
-      for (let b = a + 1; b < idx.length && idx.length <= 200; b++) {
-        const ex = xs[idx[a]] - xs[idx[b]];
-        const ey = ys[idx[a]] - ys[idx[b]];
-        rentang2 = Math.max(rentang2, ex * ex + ey * ey);
-      }
-    }
-    const kunciKoordinat = new Set(anggota.map((p) => `${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}`));
-    const wilayah = [...new Set(anggota.map((p) => p.kode_wilayah))].sort();
+  for (const isi of perKoordinat.values()) {
+    if (isi.length < 2) continue;
+    const anggota = [...isi].sort((a, b) => a.kode_pelanggan.localeCompare(b.kode_pelanggan));
+    const lats = anggota.map((p) => p.latitude);
+    const lngs = anggota.map((p) => p.longitude);
+    const latTengah = (Math.min(...lats) + Math.max(...lats)) / 2;
+    // Anggota berada dalam satu petak ~1 m, jadi diagonal kotak pembatas cukup sebagai jarak terjauh.
+    const rentangM = Math.hypot(
+      (Math.max(...lats) - Math.min(...lats)) * M_PER_DERAJAT_LAT,
+      (Math.max(...lngs) - Math.min(...lngs)) * M_PER_DERAJAT_LNG * Math.cos((latTengah * Math.PI) / 180),
+    );
     const alamat = new Set(anggota.map((p) => kunciAlamat(p.alamat)));
     hasil.push({
       id: anggota[0].kode_pelanggan,
-      latitude: anggota.reduce((s, p) => s + p.latitude, 0) / anggota.length,
-      longitude: anggota.reduce((s, p) => s + p.longitude, 0) / anggota.length,
+      latitude: lats.reduce((s, v) => s + v, 0) / lats.length,
+      longitude: lngs.reduce((s, v) => s + v, 0) / lngs.length,
       anggota,
-      kategori: anggota.length >= BATAS_MASSAL ? 'massal' : wilayah.length > 1 ? 'beda_dekade' : 'satu_dekade',
-      persis: kunciKoordinat.size === 1,
-      rentangM: Math.sqrt(rentang2),
-      wilayah,
+      kategori: anggota.length >= BATAS_MASSAL ? 'massal' : 'beda_dekade',
+      persis: new Set(anggota.map((p) => `${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}`)).size === 1,
+      rentangM,
+      wilayah: [...new Set(anggota.map((p) => p.kode_wilayah))].sort(),
       alamatSama: alamat.size === 1 && !alamat.has(''),
     });
   }
@@ -152,7 +87,6 @@ export function cariTitikDobel<T extends PelangganTitik>(pelanggan: T[], radiusM
 export const LABEL_KATEGORI_DOBEL: Record<KategoriDobel, string> = {
   massal: `Dipakai ${BATAS_MASSAL} pelanggan atau lebih`,
   beda_dekade: 'Beda dekade',
-  satu_dekade: 'Satu dekade',
 };
 
 const meter = (m: number) => (m < 0.1 ? 'kurang dari 0,1' : m.toFixed(1).replace('.', ','));
@@ -167,33 +101,31 @@ export function judulDobel(k: KelompokDobel, nomor: number): string {
 
 /** Dugaan penyebab dan tindak lanjut satu kelompok, satu sampai dua kalimat. */
 export function catatanDobel(k: KelompokDobel): string {
+  const dekade = k.wilayah.length <= 6 ? k.wilayah.join(', ') : `${k.wilayah.length} dekade`;
   if (k.kategori === 'massal') {
-    return 'Terlalu banyak untuk satu rumah. Kemungkinan ini titik kantor atau titik awal alat ukur, jadi lokasi tiap pelanggan perlu diambil ulang.';
+    return `Terlalu banyak untuk satu rumah dan kode dekadenya berbeda (${dekade}). Kemungkinan ini titik kantor atau titik awal alat ukur, jadi lokasi tiap pelanggan perlu diambil ulang.`;
   }
   if (k.alamatSama) {
-    return 'Alamatnya sama, jadi kemungkinan satu bangunan (ruko, kos, atau dua meter dalam satu rumah). Biasanya wajar.';
+    return `Alamatnya sama tetapi kode dekadenya berbeda (${dekade}). Kemungkinan satu bangunan dengan kode dekade yang salah pada salah satunya.`;
   }
-  if (k.kategori === 'beda_dekade') {
-    return `Alamatnya berbeda dan kode dekadenya berbeda (${k.wilayah.join(', ')}). Kemungkinan ada yang salah ambil titik atau salah kode dekade.`;
-  }
-  return 'Alamatnya berbeda. Kemungkinan ada yang salah ambil titik, jadi lokasinya perlu dicek ulang.';
+  return `Alamatnya berbeda dan kode dekadenya berbeda (${dekade}). Kemungkinan ada yang salah ambil titik atau salah kode dekade.`;
 }
 
 export interface RingkasanDobel {
   kelompok: number;
   pelanggan: number;
+  /** Titik yang dipakai BATAS_MASSAL pelanggan atau lebih. */
   massal: number;
-  bedaDekade: number;
-  satuDekade: number;
+  /** Titik yang dipakai kurang dari BATAS_MASSAL pelanggan. */
+  kecil: number;
 }
 
 export function ringkasDobel(kelompok: KelompokDobel[]): RingkasanDobel {
-  const r: RingkasanDobel = { kelompok: kelompok.length, pelanggan: 0, massal: 0, bedaDekade: 0, satuDekade: 0 };
+  const r: RingkasanDobel = { kelompok: kelompok.length, pelanggan: 0, massal: 0, kecil: 0 };
   for (const k of kelompok) {
     r.pelanggan += k.anggota.length;
     if (k.kategori === 'massal') r.massal++;
-    else if (k.kategori === 'beda_dekade') r.bedaDekade++;
-    else r.satuDekade++;
+    else r.kecil++;
   }
   return r;
 }
