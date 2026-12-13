@@ -42,6 +42,16 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { UserAccounts } from '@/components/settings/UserAccounts';
 import { MasterDistribusi } from '@/components/settings/MasterDistribusi';
 
@@ -79,6 +89,7 @@ export default function Settings() {
 
   // Rollback confirmation modal
   const [confirmRollbackId, setConfirmRollbackId] = useState<string | null>(null);
+  const snapshotDipulihkan = snapshots.find((x) => x.id === confirmRollbackId);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [cloudProgress, setCloudProgress] = useState<{ mode: 'pull' | 'push'; sent: number; total: number } | null>(null);
 
@@ -1355,39 +1366,35 @@ export default function Settings() {
             </CardContent>
           </Card>
 
-          {/* Rollback confirmation modal */}
-          {confirmRollbackId && (
-            <Card className="p-5 max-w-md mx-auto space-y-4">
-              <div>
-                <h3 className="font-semibold text-[14px] text-[#18181b] dark:text-zinc-100">
-                  Konfirmasi pemulihan data (rollback)
-                </h3>
-                <p className="text-[12px] text-[#71717a] mt-0.5">
-                  ID snapshot: {confirmRollbackId}
-                </p>
-              </div>
-
-              <p className="text-[12.5px] text-[#52525b] dark:text-zinc-300 leading-relaxed">
-                Apakah Anda yakin ingin memulihkan seluruh data aktif ke versi snapshot ini?
-              </p>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#e5e7eb] dark:border-zinc-800">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setConfirmRollbackId(null)}
-                >
-                  Batal
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => handleRollback(confirmRollbackId)}
+          {/* Konfirmasi pemulihan: dialog di tengah layar, bukan kartu di bawah tabel */}
+          <AlertDialog
+            open={confirmRollbackId !== null}
+            onOpenChange={(buka) => {
+              if (!buka) setConfirmRollbackId(null);
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Pulihkan data ke versi ini?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {snapshotDipulihkan
+                    ? `${snapshotDipulihkan.filename} (${formatNumber(snapshotDipulihkan.total_rows)} baris). `
+                    : ''}
+                  Seluruh data pelanggan aktif, termasuk yang tersimpan di cloud, akan diganti dengan versi ini.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Batal</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={() => {
+                    if (confirmRollbackId) void handleRollback(confirmRollbackId);
+                  }}
                 >
                   Ya, pulihkan versi ini
-                </Button>
-              </div>
-            </Card>
-          )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </TabsContent>
 
         {/* ════ TAB 4: PINDAH / SINKRON PERANGKAT ════ */}
