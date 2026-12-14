@@ -25,7 +25,10 @@ export interface KelompokDobel<T extends PelangganTitik = PelangganTitik> {
   id: string;
   latitude: number;
   longitude: number;
+  /** Anggota yang ditampilkan; setelah `batasiCakupan` hanya yang berada di cakupan laporan. */
   anggota: T[];
+  /** Pelanggan lain di titik yang sama tetapi di luar cakupan laporan, tidak ditampilkan. */
+  luar: number;
   kategori: KategoriDobel;
   /** Semua anggota memakai koordinat yang sama persis (6 angka desimal). */
   persis: boolean;
@@ -74,6 +77,7 @@ export function cariTitikDobel<T extends PelangganTitik>(pelanggan: T[]): Kelomp
       latitude: lats.reduce((s, v) => s + v, 0) / lats.length,
       longitude: lngs.reduce((s, v) => s + v, 0) / lngs.length,
       anggota,
+      luar: 0,
       kategori: anggota.length >= BATAS_MASSAL ? 'massal' : 'beda_dekade',
       persis: new Set(anggota.map((p) => `${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}`)).size === 1,
       rentangM,
@@ -82,6 +86,26 @@ export function cariTitikDobel<T extends PelangganTitik>(pelanggan: T[]): Kelomp
     });
   }
   return hasil.sort((a, b) => b.anggota.length - a.anggota.length || a.id.localeCompare(b.id));
+}
+
+/** Menyisakan anggota yang berada di cakupan laporan; sisanya hanya dihitung di `luar`. */
+export function batasiCakupan<T extends PelangganTitik>(
+  kelompok: KelompokDobel<T>[],
+  diCakupan: (p: T) => boolean,
+): KelompokDobel<T>[] {
+  const hasil: KelompokDobel<T>[] = [];
+  for (const k of kelompok) {
+    const anggota = k.anggota.filter(diCakupan);
+    if (anggota.length > 0) hasil.push({ ...k, anggota, luar: k.luar + k.anggota.length - anggota.length });
+  }
+  return hasil;
+}
+
+/** Keterangan pelanggan di luar cakupan yang tidak dicantumkan; kosong bila tidak ada. */
+export function catatanLuar(k: KelompokDobel): string {
+  return k.luar > 0
+    ? `dan ${k.luar.toLocaleString('id-ID')} pelanggan dari wilayah lain di titik yang sama (tidak dicantumkan)`
+    : '';
 }
 
 export const LABEL_KATEGORI_DOBEL: Record<KategoriDobel, string> = {
@@ -94,9 +118,10 @@ const meter = (m: number) => (m < 0.1 ? 'kurang dari 0,1' : m.toFixed(1).replace
 /** Judul satu kelompok: jumlah pelanggan dan letaknya, tanpa istilah teknis. */
 export function judulDobel(k: KelompokDobel, nomor: number): string {
   const koordinat = `${k.latitude.toFixed(6)}, ${k.longitude.toFixed(6)}`;
+  const jumlah = k.anggota.length + k.luar;
   return k.persis
-    ? `Titik ${nomor}: ${k.anggota.length} pelanggan di koordinat yang sama (${koordinat})`
-    : `Titik ${nomor}: ${k.anggota.length} pelanggan berdempetan, terjauh ${meter(k.rentangM)} m (sekitar ${koordinat})`;
+    ? `Titik ${nomor}: ${jumlah} pelanggan di koordinat yang sama (${koordinat})`
+    : `Titik ${nomor}: ${jumlah} pelanggan berdempetan, terjauh ${meter(k.rentangM)} m (sekitar ${koordinat})`;
 }
 
 /** Dugaan penyebab dan tindak lanjut satu kelompok, satu sampai dua kalimat. */
@@ -113,6 +138,7 @@ export function catatanDobel(k: KelompokDobel): string {
 
 export interface RingkasanDobel {
   kelompok: number;
+  /** Pelanggan yang ditampilkan (di cakupan laporan). */
   pelanggan: number;
   /** Titik yang dipakai BATAS_MASSAL pelanggan atau lebih. */
   massal: number;

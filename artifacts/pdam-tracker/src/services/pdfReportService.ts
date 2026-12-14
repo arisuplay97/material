@@ -3,7 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { Pelanggan, WilayahAcuan } from '@/types/pdam';
 import { kecamatanName } from './pdamDataService';
 import { PDAM_LOGO_BASE64 } from './logoBase64';
-import { catatanDobel, judulDobel, ringkasDobel, type KelompokDobel } from '@/lib/titikDobel';
+import { catatanDobel, catatanLuar, judulDobel, ringkasDobel, type KelompokDobel } from '@/lib/titikDobel';
 import { statusKoreksi, LABEL_STATUS } from '@/lib/koreksi';
 
 export interface PelangganOutlierItem extends Pelanggan {
@@ -33,8 +33,6 @@ export interface PdfReportOptions {
   outliers: PelangganOutlierItem[];
   /** Kelompok titik dobel pada cakupan aktif; dicetak sebagai lampiran. */
   titikDobel?: KelompokDobel<Pelanggan>[];
-  /** Jumlah anggota titik dobel yang berada di cakupan terpilih; kosong bila cakupan seluruh wilayah. */
-  pelangganDobelDiCakupan?: number;
   totalPelangganScoped: number;
   selectedKecamatan: string;
   selectedWilayah: string;
@@ -75,7 +73,6 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
   const {
     outliers,
     titikDobel = [],
-    pelangganDobelDiCakupan,
     totalPelangganScoped,
     selectedKecamatan,
     selectedWilayah,
@@ -265,10 +262,7 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
     {
       label: 'TITIK DOBEL',
       value: `${formatNumber(dobel.kelompok)} Titik`,
-      sub:
-        pelangganDobelDiCakupan === undefined
-          ? `${formatNumber(dobel.pelanggan)} pelanggan terlibat`
-          : `${formatNumber(pelangganDobelDiCakupan)} pelanggan cakupan ini, ${formatNumber(dobel.pelanggan - pelangganDobelDiCakupan)} dari luar`,
+      sub: `${formatNumber(dobel.pelanggan)} pelanggan pada cakupan laporan`,
       valueColor: BRAND_BLUE,
     },
     {
@@ -557,7 +551,9 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
           `${p.kode_wilayah} - ${p.nama_wilayah || '-'}`,
           kecamatanName(p.kode_kecamatan),
         ]),
+        ...(k.luar > 0 ? [[{ content: catatanLuar(k), colSpan: KOLOM.length }]] : []),
       ];
+      const barisLuar = k.luar > 0 ? body.length - 1 : -1;
 
       autoTable(doc, {
         startY: y,
@@ -585,7 +581,15 @@ export function generateOutlierPdfReport(options: PdfReportOptions): void {
           5: { cellWidth: KOLOM[5].lebar },
         },
         didParseCell: (data) => {
-          if (data.section !== 'body' || data.row.index > 1) return;
+          if (data.section !== 'body') return;
+          if (data.row.index === barisLuar) {
+            data.cell.styles.font = 'helvetica';
+            data.cell.styles.fontStyle = 'italic';
+            data.cell.styles.halign = 'left';
+            data.cell.styles.textColor = INK_MUTED;
+            return;
+          }
+          if (data.row.index > 1) return;
           const judul = data.row.index === 0;
           data.cell.styles.fillColor = SURFACE_SUBTLE;
           data.cell.styles.font = 'helvetica';

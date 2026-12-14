@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { catatanDobel, LABEL_KATEGORI_DOBEL, type KelompokDobel } from '@/lib/titikDobel';
+import { catatanDobel, catatanLuar, LABEL_KATEGORI_DOBEL, type KelompokDobel } from '@/lib/titikDobel';
 import type { Pelanggan } from '@/types/pdam';
 import { cn } from '@/lib/utils';
 
@@ -30,7 +30,7 @@ export function TitikDobelTable({ kelompok }: { kelompok: KelompokDobel<Pelangga
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="text-[12px] text-[#71717a] tabular-nums">#{idx + 1}</span>
             <span className="text-[13.5px] font-semibold text-[#18181b] dark:text-zinc-100 tabular-nums">
-              {k.anggota.length} pelanggan
+              {k.anggota.length + k.luar} pelanggan
             </span>
             <span className={cn('inline-flex items-center rounded-full border border-dashed px-2.5 py-0.5 text-[11px] font-medium', GAYA_KATEGORI[k.kategori])}>
               {LABEL_KATEGORI_DOBEL[k.kategori]}
@@ -77,6 +77,11 @@ export function TitikDobelTable({ kelompok }: { kelompok: KelompokDobel<Pelangga
             {k.anggota.length > BATAS_ANGGOTA && (
               <div className="px-3 py-2 text-[12px] text-[#71717a] border-t border-[#e5e7eb] dark:border-zinc-800">
                 dan {(k.anggota.length - BATAS_ANGGOTA).toLocaleString('id-ID')} pelanggan lain. Daftar lengkap ada di ekspor Excel dan PDF.
+              </div>
+            )}
+            {k.luar > 0 && (
+              <div className="px-3 py-2 text-[12px] italic text-[#71717a] border-t border-[#e5e7eb] dark:border-zinc-800">
+                {catatanLuar(k)}
               </div>
             )}
           </div>

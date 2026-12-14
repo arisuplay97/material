@@ -14,7 +14,7 @@ import {
   analyzeSpatialOutliersDbscanKnn,
   isEstimatedPoint,
 } from '@/services/spatialOutlierService';
-import { cariTitikDobel, ringkasDobel } from '@/lib/titikDobel';
+import { batasiCakupan, cariTitikDobel, ringkasDobel } from '@/lib/titikDobel';
 import { bedaKecamatan, luarKotakSaja, statusKoreksi, tingkatTemuan, LABEL_STATUS, LABEL_TINGKAT } from '@/lib/koreksi';
 import { TitikDobelTable } from '@/components/koreksi/TitikDobelTable';
 import { LaporanProgres } from '@/components/koreksi/LaporanProgres';
@@ -193,36 +193,23 @@ export default function DataCorrection() {
   const semuaDobel = useMemo(() => cariTitikDobel(pelanggan), [pelanggan]);
   const kelompokDobel = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return semuaDobel.filter((k) =>
-      k.anggota.some(
-        (p) =>
-          (selectedKecamatan === 'all' || p.kode_kecamatan === selectedKecamatan) &&
-          (selectedWilayah === 'all' || p.kode_wilayah === selectedWilayah) &&
-          (!q ||
+    const diCakupan = (p: (typeof pelanggan)[number]) =>
+      (selectedKecamatan === 'all' || p.kode_kecamatan === selectedKecamatan) &&
+      (selectedWilayah === 'all' || p.kode_wilayah === selectedWilayah);
+    return batasiCakupan(semuaDobel, diCakupan).filter(
+      (k) =>
+        !q ||
+        k.anggota.some(
+          (p) =>
             p.kode_pelanggan.toLowerCase().includes(q) ||
             p.nama_pelanggan.toLowerCase().includes(q) ||
             p.alamat.toLowerCase().includes(q) ||
-            p.nama_wilayah.toLowerCase().includes(q)),
-      ),
+            p.nama_wilayah.toLowerCase().includes(q),
+        ),
     );
   }, [semuaDobel, selectedKecamatan, selectedWilayah, searchQuery]);
   const dobel = useMemo(() => ringkasDobel(kelompokDobel), [kelompokDobel]);
   const cakupanDipilih = selectedKecamatan !== 'all' || selectedWilayah !== 'all';
-  // Kelompok bisa memuat pelanggan dari luar cakupan (bertumpuk di titik yang sama); hitung yang di dalam saja.
-  const dobelDiCakupan = useMemo(
-    () =>
-      kelompokDobel.reduce(
-        (n, k) =>
-          n +
-          k.anggota.filter(
-            (p) =>
-              (selectedKecamatan === 'all' || p.kode_kecamatan === selectedKecamatan) &&
-              (selectedWilayah === 'all' || p.kode_wilayah === selectedWilayah),
-          ).length,
-        0,
-      ),
-    [kelompokDobel, selectedKecamatan, selectedWilayah],
-  );
   const modeDobel = anomalyCategory === 'colocation';
   const jumlahEkspor = modeDobel ? dobel.pelanggan : outliers.length;
 
@@ -289,7 +276,6 @@ export default function DataCorrection() {
       await generateOutlierExcelReport({
         outliers: modeDobel ? [] : outliers,
         titikDobel: kelompokDobel,
-        pelangganDobelDiCakupan: cakupanDipilih ? dobelDiCakupan : undefined,
         totalPelangganScoped: scopedData.length,
         selectedKecamatan,
         selectedWilayah,
@@ -334,7 +320,6 @@ export default function DataCorrection() {
           generateOutlierPdfReport({
             outliers: modeDobel ? [] : outliers,
             titikDobel: kelompokDobel,
-            pelangganDobelDiCakupan: cakupanDipilih ? dobelDiCakupan : undefined,
             totalPelangganScoped: scopedData.length,
             selectedKecamatan,
             selectedWilayah,
@@ -637,7 +622,7 @@ export default function DataCorrection() {
               </div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-[24px] leading-tight font-semibold text-[#18181b] dark:text-zinc-100 tabular-nums tracking-tight">
-                  {formatNumber(cakupanDipilih ? dobelDiCakupan : dobel.pelanggan)}
+                  {formatNumber(dobel.pelanggan)}
                 </span>
                 {dobel.kelompok > 0 && (
                   <span className="text-[12px] font-normal text-[#71717a] dark:text-zinc-400">
@@ -825,7 +810,7 @@ export default function DataCorrection() {
             <span className="text-[12px] text-[#71717a] dark:text-zinc-400">
               {modeDobel
                 ? cakupanDipilih
-                  ? `${formatNumber(dobelDiCakupan)} pelanggan di wilayah ini, bertumpuk dengan ${formatNumber(dobel.pelanggan - dobelDiCakupan)} pelanggan wilayah lain`
+                  ? `${formatNumber(dobel.pelanggan)} pelanggan di wilayah ini yang koordinatnya dipakai dekade lain`
                   : 'Satu koordinat dipakai pelanggan dari dekade berbeda, sama dengan filter di peta'
                 : 'Perbandingan dekade terdaftar vs dekade terdeteksi GPS'}
             </span>

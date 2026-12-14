@@ -10,8 +10,6 @@ export interface ExcelReportOptions {
   outliers: PelangganOutlierItem[];
   /** Kelompok titik dobel pada cakupan aktif; menjadi sheet "Titik Dobel". */
   titikDobel?: KelompokDobel<Pelanggan>[];
-  /** Jumlah anggota titik dobel yang berada di cakupan terpilih; kosong bila cakupan seluruh wilayah. */
-  pelangganDobelDiCakupan?: number;
   totalPelangganScoped: number;
   selectedKecamatan: string;
   selectedWilayah: string;
@@ -170,6 +168,7 @@ function buildDobelSheet(
   const headers = [
     'No Kelompok',
     'Jumlah di Titik Ini',
+    'Dari Wilayah Lain (tidak dicantumkan)',
     'Jenis',
     'Kode Pelanggan',
     'Nama Pelanggan',
@@ -191,7 +190,8 @@ function buildDobelSheet(
       baris.push(p);
       aoa.push([
         idx + 1,
-        k.anggota.length,
+        k.anggota.length + k.luar,
+        k.luar,
         LABEL_KATEGORI_DOBEL[k.kategori],
         p.kode_pelanggan,
         s(p.nama_pelanggan || '-'),
@@ -217,14 +217,14 @@ function buildDobelSheet(
   }
   for (let i = 0; i < baris.length; i++) {
     const r = 4 + i;
-    for (const c of [3, 7]) {
+    for (const c of [4, 8]) {
       const addr = XLSX.utils.encode_cell({ r, c });
       if (ws[addr]) {
         ws[addr].t = 's';
         ws[addr].z = '@';
       }
     }
-    const mapsAddr = XLSX.utils.encode_cell({ r, c: 11 });
+    const mapsAddr = XLSX.utils.encode_cell({ r, c: 12 });
     if (ws[mapsAddr]) {
       ws[mapsAddr].l = {
         Target: `https://www.google.com/maps?q=${baris[i].latitude},${baris[i].longitude}`,
@@ -247,7 +247,6 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
   const {
     outliers,
     titikDobel = [],
-    pelangganDobelDiCakupan,
     totalPelangganScoped,
     selectedKecamatan,
     selectedWilayah,
@@ -372,16 +371,10 @@ export async function generateOutlierExcelReport(options: ExcelReportOptions): P
         ]),
     ['Titik Dobel: Jumlah Titik', dobel.kelompok, ''],
     [
-      'Titik Dobel: Pelanggan Terlibat',
+      'Titik Dobel: Pelanggan pada Cakupan Laporan',
       dobel.pelanggan,
       totalPelangganScoped > 0 ? `${((dobel.pelanggan / totalPelangganScoped) * 100).toFixed(2)}%` : '0%',
     ],
-    ...(pelangganDobelDiCakupan === undefined
-      ? []
-      : [
-          ['Titik Dobel: Pelanggan di Cakupan Ini', pelangganDobelDiCakupan, ''],
-          ['Titik Dobel: Pelanggan dari Luar Cakupan', dobel.pelanggan - pelangganDobelDiCakupan, ''],
-        ]),
     ['Titik Dobel: Dipakai Kurang dari 10 Pelanggan', dobel.kecil, ''],
     ['Titik Dobel: Dipakai 10 Pelanggan atau Lebih', dobel.massal, ''],
     ...(hanyaDobel

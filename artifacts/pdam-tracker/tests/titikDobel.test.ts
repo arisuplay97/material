@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cariTitikDobel, ringkasDobel, BATAS_MASSAL } from '../src/lib/titikDobel.ts';
+import { batasiCakupan, cariTitikDobel, judulDobel, ringkasDobel, BATAS_MASSAL } from '../src/lib/titikDobel.ts';
 
 const p = (kode: string, lat: number, lng: number, wil = '0701', alamat = 'Jl. A', dobel = true) => ({
   kode_pelanggan: kode,
@@ -49,4 +49,26 @@ test('titik dobel: 10 pelanggan atau lebih masuk kategori massal dan diurutkan p
   assert.equal(h[0].kategori, 'massal');
   assert.equal(h[0].anggota.length, BATAS_MASSAL);
   assert.deepEqual(ringkasDobel(h), { kelompok: 2, pelanggan: BATAS_MASSAL + 2, massal: 1, kecil: 1 });
+});
+
+test('titik dobel: cakupan laporan hanya menyisakan pelanggan wilayahnya, sisanya dihitung sebagai luar', () => {
+  const data = [
+    p('A1', -8.7, 116.27, '1003'),
+    p('B1', -8.7, 116.27, '0112'),
+    p('B2', -8.7, 116.27, '0706'),
+    p('C1', -8.5, 116.1, '0112'),
+    p('C2', -8.5, 116.1, '0706'),
+  ];
+  const semua = cariTitikDobel(data);
+  const terbatas = batasiCakupan(semua, (x) => x.kode_wilayah === '1003');
+  assert.equal(terbatas.length, 1);
+  assert.deepEqual(terbatas[0].anggota.map((x) => x.kode_pelanggan), ['A1']);
+  assert.equal(terbatas[0].luar, 2);
+  assert.equal(ringkasDobel(terbatas).pelanggan, 1);
+  assert.match(judulDobel(terbatas[0], 1), /3 pelanggan/);
+
+  const perWilayah = ['1003', '0112', '0706'].map(
+    (w) => ringkasDobel(batasiCakupan(semua, (x) => x.kode_wilayah === w)).pelanggan,
+  );
+  assert.equal(perWilayah.reduce((a, b) => a + b, 0), ringkasDobel(semua).pelanggan);
 });
