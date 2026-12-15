@@ -241,6 +241,17 @@ const tolakLokasi = (res: any, apa: string) =>
   res.status(403).json({ ok: false, error: `Akun Anda tidak ditugaskan mengisi ${apa} ini.` });
 const JENIS_SUMBER = ['mata_air', 'sumur', 'intake', 'ipa', 'lain'];
 
+const TABEL_VERSI = ['dist_bak', 'dist_pembacaan', 'dist_sumber', 'dist_sumber_bak', 'dist_sumber_input', 'dist_valve', 'dist_valve_input', 'dist_zona'];
+
+/** Tanda perubahan seluruh data distribusi, dihitung di database agar pemeriksaan berkala tidak menarik riwayat. */
+async function bacaVersi(sql: Sql): Promise<string> {
+  const rows: any = await sql.query(
+    TABEL_VERSI.map((t) => `SELECT '${t}' AS t, count(*)::text AS n, COALESCE(sum(hashtext(x::text)::bigint), 0)::text AS h FROM ${t} x`).join(' UNION ALL '),
+  );
+  const perTabel = new Map<string, string>(rows.map((r: any) => [String(r.t), `${r.n}:${r.h}`]));
+  return TABEL_VERSI.map((t) => perTabel.get(t) ?? '').join('|');
+}
+
 async function readState(sql: Sql, user: SessionUser, hari: number) {
   const [sumber, sumberBak, sumberInputs, lastSumber]: any[] = await Promise.all([
     sql.query('SELECT * FROM dist_sumber ORDER BY id'),
@@ -776,8 +787,11 @@ export default async function handler(req: any, res: any) {
         return res.status(403).json({ ok: false, error: 'Akun Anda tidak memiliki akses ke data distribusi.' });
       }
       await ensureTables(sql);
+      // Versi dibaca sebelum isinya: bila ada input masuk di antaranya, pemeriksaan berikutnya memuat ulang.
+      const versi = await bacaVersi(sql);
+      if (query.versi === '1') return res.status(200).json({ ok: true, versi });
       const hari = Math.min(400, Math.max(1, Math.round(Number(query.hari)) || 30));
-      return res.status(200).json({ ok: true, ...(await readState(sql, user, hari)) });
+      return res.status(200).json({ ok: true, ...(await readState(sql, user, hari)), versi });
     }
 
     if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Metode tidak didukung.' });

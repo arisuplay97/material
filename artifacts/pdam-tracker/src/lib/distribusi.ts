@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type JenisSumber = 'mata_air' | 'sumur' | 'intake' | 'ipa' | 'lain';
 
@@ -717,9 +717,22 @@ export function useDistribusi(hari: number, aktif = true) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(aktif);
 
+  const versi = useRef<string | null>(null);
+
   const muat = useCallback(async () => {
     try {
-      setData(await ambilDistribusi(hari));
+      // Muat ulang berkala hanya menarik riwayat bila tanda perubahan di server berbeda.
+      if (versi.current) {
+        const cek = await request(`/api/distribusi?versi=1`);
+        if (cek.versi === versi.current) {
+          setData((d) => (d ? { ...d } : d));
+          setError(null);
+          return;
+        }
+      }
+      const hasil = await ambilDistribusi(hari);
+      versi.current = typeof (hasil as { versi?: unknown }).versi === 'string' ? ((hasil as { versi?: string }).versi ?? null) : null;
+      setData(hasil);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -730,6 +743,7 @@ export function useDistribusi(hari: number, aktif = true) {
 
   useEffect(() => {
     if (!aktif) return;
+    versi.current = null;
     setLoading(true);
     void muat();
   }, [aktif, muat]);

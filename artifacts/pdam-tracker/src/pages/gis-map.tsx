@@ -17,6 +17,7 @@ import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/li
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
 import MapLibrePrimaryMap, { MapPerformanceMetrics, kunciTitik, daftarSetitikHtml } from '@/components/map/MapLibrePrimaryMap';
 import { toast } from 'sonner';
+import { muatJaringanCloud } from '@/lib/jaringanCloud';
 import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
 import {
   type ModeWarnaPipa,
@@ -1482,10 +1483,9 @@ export default function GisMap() {
       } catch {}
 
       try {
-        const dbRes = await fetch(`/api/gis/pipa?t=${Date.now()}`);
-        if (dbRes.ok) {
-          const dbJson = await dbRes.json();
-          if (dbJson && Array.isArray(dbJson.features)) {
+        const dbJson = await muatJaringanCloud();
+        if (dbJson) {
+          if (Array.isArray(dbJson.features)) {
             isDbConnected = true;
             if (dbJson.features.length > 0) {
               json = dbJson;
@@ -1578,9 +1578,10 @@ export default function GisMap() {
   // Realtime Polling (checks every 5 seconds if enabled)
   useEffect(() => {
     if (!qgisAutoSync) return;
+    // Pemeriksaan berkala cukup tiap 2 menit dan hanya saat tab terlihat; tiap pemeriksaan membangunkan database.
     const interval = setInterval(() => {
-      fetchQgisData(false);
-    }, 5000);
+      if (document.visibilityState === 'visible') fetchQgisData(false);
+    }, 120000);
     return () => clearInterval(interval);
   }, [qgisAutoSync, fetchQgisData]);
 

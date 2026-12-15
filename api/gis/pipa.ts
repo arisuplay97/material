@@ -310,6 +310,23 @@ export default async function handler(req: any, res: any) {
     `);
 
     const availableTables = new Set((tableCheck || []).map((t: any) => t.table_name));
+
+    // Tanda perubahan dihitung di database, sehingga perangkat bisa memeriksa tanpa menarik seluruh jaringan.
+    const namaTabel = (Array.from(availableTables) as string[]).sort();
+    let signature = '';
+    if (namaTabel.length > 0) {
+      const tanda: any = await sql.query(
+        namaTabel
+          .map((t) => `SELECT '${t}' AS t, count(*)::text AS n, COALESCE(sum(hashtext(x::text)::bigint), 0)::text AS h FROM "${t}" x`)
+          .join(' UNION ALL '),
+      );
+      const perTabel = new Map<string, string>((tanda || []).map((r: any) => [String(r.t), `${r.n}:${r.h}`]));
+      signature = namaTabel.map((t) => `${t}=${perTabel.get(t) ?? ''}`).join('|');
+    }
+    if (String(req.query?.meta ?? '') === '1') {
+      return res.status(200).json({ ok: true, meta: true, signature });
+    }
+
     const allFeatures: any[] = [];
 
     // 1. Ambil Data Garis Pipa (dari tabel 'existing' QGIS atau 'gis_pipa')
@@ -624,6 +641,7 @@ export default async function handler(req: any, res: any) {
       name: 'Jaringan_Pipa_dan_Aksesoris_PostGIS',
       crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:OGC:1.3:CRS84' } },
       features: allFeatures,
+      signature,
       stats: {
         totalFeatures: allFeatures.length,
         tablesDetected: Array.from(availableTables),
