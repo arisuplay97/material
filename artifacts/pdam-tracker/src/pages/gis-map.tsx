@@ -20,6 +20,20 @@ import { DigitasiPanel } from '@/components/map/DigitasiPanel';
 import { AlatGisDock, type AlatGis } from '@/components/map/AlatGisDock';
 import AttributeTablePanel from '@/components/map/AttributeTablePanel';
 import { MeasureTool } from '@/components/map/MeasureTool';
+import { LayerManagerPanel } from '@/components/map/LayerManagerPanel';
+import {
+  AREA_LAYER_TYPES,
+  DEFAULT_LAYER_SETTINGS,
+  hiddenKeysFromSettings,
+  LAYER_HIDDEN_KEYS,
+  LAYER_MANAGER_HIDDEN_KEYS,
+  LAYER_MANAGER_STORAGE_KEY,
+  readLayerSettings,
+  type AreaLayerType,
+  type LayerGroup,
+  type LayerSettings,
+  type LayerVisibilityTarget,
+} from '@/lib/layerManager';
 import { toast } from 'sonner';
 import { muatJaringanCloud } from '@/lib/jaringanCloud';
 import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
@@ -1237,6 +1251,7 @@ export default function GisMap() {
     } catch {}
     return 'light';
   });
+  const [layerSettings, setLayerSettings] = useState<LayerSettings>(() => readLayerSettings());
 
   // Customer marker mode: false = Sebaran Titik (GPU WebGL / Canvas 60FPS), true = Mode Klaster
   const [useCluster, setUseCluster] = useState<boolean>(false);
@@ -1324,7 +1339,7 @@ export default function GisMap() {
   const valveMaster = valveDipilih && distribusi ? valveDariKodePeta(distribusi.valves, valveDipilih.kode) : null;
 
   // Visibilitas layer Batas Wilayah Kecamatan & Centroid Dekade (default nonaktif agar peta bersih)
-  const [showBoundaries, setShowBoundaries] = useState<boolean>(false);
+  const [showBoundaries, setShowBoundaries] = useState<boolean>(() => layerSettings.visibility.batas);
 
   // Metrik Performa Peta (Waktu Render, Waktu Filter GPU, FPS, Penghematan Memori)
   const [perfMetrics, setPerfMetrics] = useState<MapPerformanceMetrics | null>(null);
@@ -1361,7 +1376,7 @@ export default function GisMap() {
   const handleSorotSumber = useCallback((nama: string) => {
     setSorotSumber((lama) => (lama === nama ? null : nama));
   }, []);
-  const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(new Set());
+  const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(() => hiddenKeysFromSettings(layerSettings));
   // Tampil/sembunyi dan warna per baris legenda jaringan (warna tersimpan di browser).
   const [barisSembunyi, setBarisSembunyi] = useState<Set<string>>(new Set());
   const toggleBaris = (kunci: string) =>
@@ -1429,7 +1444,9 @@ export default function GisMap() {
   };
 
   const showAllLayers = () => {
-    setHiddenLayers(new Set());
+    setHiddenLayers((previous) => new Set(
+      LAYER_MANAGER_HIDDEN_KEYS.filter((key) => previous.has(key)),
+    ));
   };
 
   // Sembunyikan atau tampilkan semua lapisan garis (pipa) atau titik (valve, reservoir) sekaligus.
@@ -1452,7 +1469,13 @@ export default function GisMap() {
 
   const hideAllLayers = () => {
     if (uploadedLayers.length > 0) {
-      setHiddenLayers(new Set(uploadedLayers.map((l) => l.id)));
+      setHiddenLayers((previous) => {
+        const next = new Set(uploadedLayers.map((layer) => layer.id));
+        for (const key of LAYER_MANAGER_HIDDEN_KEYS) {
+          if (previous.has(key)) next.add(key);
+        }
+        return next;
+      });
     }
   };
 
@@ -1463,12 +1486,12 @@ export default function GisMap() {
 
   // Quick anomaly filter toggle
   const [onlyAnomaly, setOnlyAnomaly] = useState<boolean>(false);
-  const [showCustomerPoints, setShowCustomerPoints] = useState<boolean>(true);
+  const [showCustomerPoints, setShowCustomerPoints] = useState<boolean>(() => layerSettings.visibility.pelanggan);
 
   // ── QGIS Live Sync State ──
   // Jaringan pipa awalnya mati; menyala sendiri hanya bila peta dibuka dari modul distribusi.
   const [qgisLayerActive, setQgisLayerActive] = useState<boolean>(
-    () => new URLSearchParams(window.location.search).get('warna') === 'distribusi',
+    () => new URLSearchParams(window.location.search).get('warna') === 'distribusi' || layerSettings.qgisActive,
   );
   const [qgisAutoSync, setQgisAutoSync] = useState<boolean>(true);
   const [qgisData, setQgisData] = useState<any>(null);
@@ -1477,6 +1500,127 @@ export default function GisMap() {
   const [digitasiPanelOpen, setDigitasiPanelOpen] = useState(false);
   const [digitasiEditMode, setDigitasiEditMode] = useState(false);
   const [activeGisTool, setActiveGisTool] = useState<AlatGis | null>(null);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYER_MANAGER_STORAGE_KEY, JSON.stringify({
+        ...layerSettings,
+        visibility: {
+          ...layerSettings.visibility,
+          pelanggan: showCustomerPoints,
+          batas: showBoundaries,
+        },
+        qgisActive: qgisLayerActive,
+      }));
+    } catch {}
+  }, [layerSettings, qgisLayerActive, showBoundaries, showCustomerPoints]);
+
+  const changeBasemap = useCallback((key: string) => {
+    if (!(key in BASEMAPS)) return;
+    setBasemapKey(key as keyof typeof BASEMAPS);
+    try {
+      localStorage.setItem('pdam_basemap_pref', key);
+    } catch {}
+  }, []);
+
+  const visibleLayerGroups = useMemo(() => ({
+    pelanggan: showCustomerPoints,
+    aksesoris: qgisLayerActive && !hiddenLayers.has(LAYER_HIDDEN_KEYS.aksesoris),
+    pipa: qgisLayerActive && !hiddenLayers.has(LAYER_HIDDEN_KEYS.pipa),
+    area: Object.fromEntries(AREA_LAYER_TYPES.map((area) => [
+      area.id,
+      qgisLayerActive && !hiddenLayers.has(LAYER_HIDDEN_KEYS.area[area.id]),
+    ])) as Record<AreaLayerType, boolean>,
+    batas: showBoundaries,
+    basemap: layerSettings.visibility.basemap,
+  }), [hiddenLayers, layerSettings.visibility.basemap, qgisLayerActive, showBoundaries, showCustomerPoints]);
+
+  const handleLayerVisibilityChange = useCallback((target: LayerVisibilityTarget, visible: boolean) => {
+    if (target === 'pelanggan') {
+      setShowCustomerPoints(visible);
+      return;
+    }
+    if (target === 'batas') {
+      setShowBoundaries(visible);
+      return;
+    }
+    if (target === 'basemap') {
+      setLayerSettings((current) => ({
+        ...current,
+        visibility: { ...current.visibility, basemap: visible },
+      }));
+      return;
+    }
+
+    const nextVisibility = {
+      ...layerSettings.visibility,
+      area: { ...layerSettings.visibility.area },
+    };
+    const hiddenKeyChanges: Array<[string, boolean]> = [];
+    if (target === 'pipa' || target === 'aksesoris') {
+      nextVisibility[target] = visible;
+      hiddenKeyChanges.push([LAYER_HIDDEN_KEYS[target], visible]);
+    } else if (target === 'area-all') {
+      for (const area of AREA_LAYER_TYPES) {
+        nextVisibility.area[area.id] = visible;
+        hiddenKeyChanges.push([LAYER_HIDDEN_KEYS.area[area.id], visible]);
+      }
+    } else if (target.startsWith('area:')) {
+      const area = target.slice('area:'.length) as AreaLayerType;
+      nextVisibility.area[area] = visible;
+      hiddenKeyChanges.push([LAYER_HIDDEN_KEYS.area[area], visible]);
+    }
+
+    const anyNetworkLayer = nextVisibility.pipa || nextVisibility.aksesoris || Object.values(nextVisibility.area).some(Boolean);
+    const nextActive = visible || (anyNetworkLayer && qgisLayerActive);
+    setLayerSettings((current) => ({
+      ...current,
+      visibility: nextVisibility,
+      qgisActive: nextActive,
+    }));
+    setHiddenLayers((current) => {
+      const next = new Set(current);
+      for (const [key, shouldShow] of hiddenKeyChanges) {
+        if (shouldShow) next.delete(key);
+        else next.add(key);
+      }
+      return next;
+    });
+    if (visible) setQgisLayerActive(true);
+    else if (!anyNetworkLayer) setQgisLayerActive(false);
+  }, [layerSettings.visibility, qgisLayerActive]);
+
+  const moveLayerGroup = useCallback((from: number, to: number) => {
+    setLayerSettings((current) => {
+      if (to < 0 || to >= current.order.length) return current;
+      if (current.order[from] === 'basemap' || current.order[to] === 'basemap') return current;
+      const order = [...current.order];
+      const [group] = order.splice(from, 1);
+      order.splice(to, 0, group);
+      return { ...current, order };
+    });
+  }, []);
+
+  const changeLayerOpacity = useCallback((group: LayerGroup, opacity: number) => {
+    setLayerSettings((current) => ({
+      ...current,
+      opacity: { ...current.opacity, [group]: opacity },
+    }));
+  }, []);
+
+  const resetLayerManager = useCallback(() => {
+    setLayerSettings(DEFAULT_LAYER_SETTINGS);
+    setQgisLayerActive(DEFAULT_LAYER_SETTINGS.qgisActive);
+    setShowCustomerPoints(DEFAULT_LAYER_SETTINGS.visibility.pelanggan);
+    setShowBoundaries(DEFAULT_LAYER_SETTINGS.visibility.batas);
+    setHiddenLayers((current) => {
+      const next = new Set(current);
+      next.delete(LAYER_HIDDEN_KEYS.pipa);
+      next.delete(LAYER_HIDDEN_KEYS.aksesoris);
+      for (const area of AREA_LAYER_TYPES) next.delete(LAYER_HIDDEN_KEYS.area[area.id]);
+      for (const key of hiddenKeysFromSettings(DEFAULT_LAYER_SETTINGS)) next.add(key);
+      return next;
+    });
+  }, []);
   const qgisMapData = user && !user.tamu ? qgisData : null;
   const qgisMapActive = Boolean(user && !user.tamu && qgisLayerActive);
   const qgisFeatureList = useMemo(
@@ -1802,7 +1946,9 @@ export default function GisMap() {
   const handleClearCustomLayers = () => {
     try {
       localStorage.removeItem('pdam_user_qgis_geojson');
-      setHiddenLayers(new Set());
+      setHiddenLayers((previous) => new Set(
+        LAYER_MANAGER_HIDDEN_KEYS.filter((key) => previous.has(key)),
+      ));
       setQgisData(null);
       setQgisStats({ pipes: 0, valves: 0, dma: 0 });
       fetchQgisData(true);
@@ -3827,6 +3973,7 @@ export default function GisMap() {
             qgisData={qgisMapData}
             hiddenLayers={hiddenLayers}
             layerColors={layerColors}
+            layerSettings={user?.role === 'admin' && !user.tamu ? layerSettings : DEFAULT_LAYER_SETTINGS}
             targetPoint={targetPoint}
             targetZoom={targetZoom}
             pulsePosition={pulsePosition}
@@ -3844,6 +3991,20 @@ export default function GisMap() {
               <AlatGisDock activeTool={activeGisTool} onSelect={pilihAlatGis} />
               {activeGisTool === 'measure' && (
                 <MeasureTool map={digitasiMap} onClose={tutupAlatGis} />
+              )}
+              {activeGisTool === 'layer' && (
+                <LayerManagerPanel
+                  settings={layerSettings}
+                  visible={visibleLayerGroups}
+                  basemaps={BASEMAPS}
+                  basemapKey={basemapKey}
+                  onClose={tutupAlatGis}
+                  onMove={moveLayerGroup}
+                  onOpacityChange={changeLayerOpacity}
+                  onVisibilityChange={handleLayerVisibilityChange}
+                  onBasemapChange={changeBasemap}
+                  onReset={resetLayerManager}
+                />
               )}
               {activeGisTool === 'table' && (
                 <AttributeTablePanel

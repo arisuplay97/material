@@ -302,7 +302,7 @@ export function MeasureTool({ map, onClose }: MeasureToolProps) {
   };
 
   return (
-    <section className="absolute left-[68px] top-28 z-[42] hidden max-h-[calc(100%-10rem)] w-[min(21rem,calc(100%-6rem))] overflow-y-auto rounded-2xl border border-white/80 bg-white/95 p-4 shadow-xl shadow-slate-900/15 backdrop-blur-xl lg:block dark:border-zinc-700/80 dark:bg-zinc-900/95">
+    <section className="absolute left-[68px] top-28 z-[42] hidden max-h-[calc(100%-14rem)] w-[min(21rem,calc(100%-6rem))] overflow-y-auto rounded-2xl border border-white/80 bg-white/95 p-4 shadow-xl shadow-slate-900/15 backdrop-blur-xl lg:block dark:border-zinc-700/80 dark:bg-zinc-900/95">
       <header className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">

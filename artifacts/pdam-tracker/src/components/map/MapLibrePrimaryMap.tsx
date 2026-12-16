@@ -9,6 +9,14 @@ import { futuristicLightMapStyle } from '@/lib/futuristicLightMapStyle';
 import { lombokTengahStyle } from '@/lib/lombokTengahStyle';
 import { WARNA_LUAR_ZONA } from '@/lib/distribusi';
 import {
+  AREA_LAYER_TYPES,
+  applyLayerSettingsToMap,
+  type BaseLayerVisibility,
+  DEFAULT_LAYER_SETTINGS,
+  LAYER_HIDDEN_KEYS,
+  type LayerSettings,
+} from '@/lib/layerManager';
+import {
   type ModeWarnaPipa,
   WARNA_TANPA_DATA,
   bahanPipa,
@@ -98,6 +106,7 @@ export interface MapLibrePrimaryMapProps {
   qgisData: any;
   hiddenLayers: Set<string>;
   layerColors: Record<string, string>;
+  layerSettings?: LayerSettings;
   targetPoint: [number, number] | null;
   targetZoom: number;
   pulsePosition: [number, number] | null;
@@ -484,6 +493,7 @@ export default function MapLibrePrimaryMap({
   qgisData,
   hiddenLayers,
   layerColors,
+  layerSettings = DEFAULT_LAYER_SETTINGS,
   targetPoint,
   targetZoom,
   pulsePosition,
@@ -503,6 +513,7 @@ export default function MapLibrePrimaryMap({
   const webglCustomerReadyRef = useRef<boolean>(false);
   const lastSentGeoJsonRef = useRef<any>(null);
   const currentBasemapRef = useRef<string>(basemapKey);
+  const baseLayerVisibilityRef = useRef<Map<string, BaseLayerVisibility>>(new Map());
   const filteredCustomersRef = useRef<Pelanggan[]>(filteredCustomers);
   filteredCustomersRef.current = filteredCustomers;
 
@@ -965,6 +976,7 @@ export default function MapLibrePrimaryMap({
     showBoundaries,
     qgisLayerActive,
     hiddenLayers,
+    layerSettings,
   });
 
   useEffect(() => {
@@ -985,6 +997,7 @@ export default function MapLibrePrimaryMap({
       showBoundaries,
       qgisLayerActive,
       hiddenLayers,
+      layerSettings,
     };
   });
 
@@ -1152,6 +1165,17 @@ export default function MapLibrePrimaryMap({
   const setupGisLayersOnStyle = useCallback(
     (map: maplibregl.Map) => {
       const state = latestDataRef.current;
+      const pipeVisible = state.qgisLayerActive && !state.hiddenLayers.has(LAYER_HIDDEN_KEYS.pipa);
+      const accessoriesVisible = state.qgisLayerActive && !state.hiddenLayers.has(LAYER_HIDDEN_KEYS.aksesoris);
+      const hiddenAreaTypes = AREA_LAYER_TYPES
+        .filter((area) => state.hiddenLayers.has(LAYER_HIDDEN_KEYS.area[area.id]))
+        .map((area) => area.id);
+      const areaFilter = hiddenAreaTypes.length > 0
+        ? ['!', ['in', ['get', 'jenis'], ['literal', hiddenAreaTypes]]]
+        : undefined;
+      const areaVisible = state.qgisLayerActive && AREA_LAYER_TYPES.some(
+        (area) => !state.hiddenLayers.has(LAYER_HIDDEN_KEYS.area[area.id]),
+      );
 
       // 1. SOURCE & LAYER: BATAS WILAYAH KECAMATAN & DEKADE
       if (!map.getSource('pdam-boundaries-source')) {
@@ -1229,7 +1253,8 @@ export default function MapLibrePrimaryMap({
           id: 'pdam-gis-area-fill',
           type: 'fill',
           source: 'pdam-gis-area-source',
-          layout: { visibility: state.qgisLayerActive ? 'visible' : 'none' },
+          ...(areaFilter ? { filter: areaFilter as any } : {}),
+          layout: { visibility: areaVisible ? 'visible' : 'none' },
           paint: { 'fill-color': ['coalesce', ['get', '_areaColor'], '#059669'], 'fill-opacity': 0.18 },
         });
       }
@@ -1238,7 +1263,8 @@ export default function MapLibrePrimaryMap({
           id: 'pdam-gis-area-outline',
           type: 'line',
           source: 'pdam-gis-area-source',
-          layout: { visibility: state.qgisLayerActive ? 'visible' : 'none', 'line-join': 'round' },
+          ...(areaFilter ? { filter: areaFilter as any } : {}),
+          layout: { visibility: areaVisible ? 'visible' : 'none', 'line-join': 'round' },
           paint: {
             'line-color': ['coalesce', ['get', '_areaColor'], '#059669'],
             'line-width': 1.7,
@@ -1252,9 +1278,10 @@ export default function MapLibrePrimaryMap({
           id: 'pdam-gis-area-label',
           type: 'symbol',
           source: 'pdam-gis-area-source',
+          ...(areaFilter ? { filter: areaFilter as any } : {}),
           minzoom: 13,
           layout: {
-            visibility: state.qgisLayerActive ? 'visible' : 'none',
+            visibility: areaVisible ? 'visible' : 'none',
             'text-field': ['coalesce', ['get', 'nama'], ['get', 'kode']],
             'text-font': ['Noto Sans Bold'],
             'text-size': 11,
@@ -1287,7 +1314,7 @@ export default function MapLibrePrimaryMap({
           source: 'pdam-qgis-pipes-source',
           ...(qgisFilterExpr ? { filter: qgisFilterExpr } : {}),
           layout: {
-            visibility: state.qgisLayerActive ? 'visible' : 'none',
+            visibility: pipeVisible ? 'visible' : 'none',
             'line-cap': 'round',
             'line-join': 'round',
           },
@@ -1342,7 +1369,7 @@ export default function MapLibrePrimaryMap({
           source: 'pdam-qgis-valves-source',
           ...(qgisFilterExpr ? { filter: qgisFilterExpr } : {}),
           layout: {
-            visibility: state.qgisLayerActive ? 'visible' : 'none',
+            visibility: accessoriesVisible ? 'visible' : 'none',
           },
           paint: {
             // Titik mengecil saat peta dijauhkan, seimbang dengan garis pipa.
@@ -1362,7 +1389,7 @@ export default function MapLibrePrimaryMap({
           source: 'pdam-qgis-valves-source',
           filter: valveInnerFilterExpr,
           layout: {
-            visibility: state.qgisLayerActive ? 'visible' : 'none',
+            visibility: accessoriesVisible ? 'visible' : 'none',
           },
           paint: {
             'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['*', ['coalesce', ['get', '_innerR'], 2], 0.55], 14, ['*', ['coalesce', ['get', '_innerR'], 2], 0.78], 17, ['coalesce', ['get', '_innerR'], 2]],
@@ -1382,7 +1409,7 @@ export default function MapLibrePrimaryMap({
           source: 'pdam-qgis-valves-source',
           filter: filterIkonReservoir(hiddenArr),
           layout: {
-            visibility: state.qgisLayerActive ? 'visible' : 'none',
+            visibility: accessoriesVisible ? 'visible' : 'none',
             'icon-image': IKON_RESERVOIR,
             'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.77, 14, 1.09, 17, 1.4],
             'icon-allow-overlap': true,
@@ -1513,6 +1540,7 @@ export default function MapLibrePrimaryMap({
       }
 
       styleReadyRef.current = true;
+      applyLayerSettingsToMap(map, state.layerSettings, baseLayerVisibilityRef.current);
     },
     [getCircleColorExpr, getCircleStrokeColorExpr, tebalTepi]
   );
@@ -1994,6 +2022,7 @@ export default function MapLibrePrimaryMap({
     styleReadyRef.current = false;
     webglCustomerReadyRef.current = false;
     lastSentGeoJsonRef.current = null;
+    baseLayerVisibilityRef.current.clear();
     paintInstantCanvas();
 
     const nextStyle = resolveMapStyleSync(basemapKey);
@@ -2008,6 +2037,12 @@ export default function MapLibrePrimaryMap({
     map.once('styledata', onStyleLoad);
     onStyleLoad();
   }, [basemapKey, setupGisLayersOnStyle, paintInstantCanvas]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    applyLayerSettingsToMap(map, layerSettings, baseLayerVisibilityRef.current);
+  }, [layerSettings]);
 
   // ── Update Data Sumber Titik Pelanggan (All Customers) ──
   useEffect(() => {
@@ -2121,7 +2156,17 @@ export default function MapLibrePrimaryMap({
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
-    const vis = qgisLayerActive ? 'visible' : 'none';
+    const pipeVis = qgisLayerActive && !hiddenLayers.has(LAYER_HIDDEN_KEYS.pipa) ? 'visible' : 'none';
+    const accessoriesVis = qgisLayerActive && !hiddenLayers.has(LAYER_HIDDEN_KEYS.aksesoris) ? 'visible' : 'none';
+    const hiddenAreaTypes = AREA_LAYER_TYPES
+      .filter((area) => hiddenLayers.has(LAYER_HIDDEN_KEYS.area[area.id]))
+      .map((area) => area.id);
+    const areaFilter = hiddenAreaTypes.length > 0
+      ? ['!', ['in', ['get', 'jenis'], ['literal', hiddenAreaTypes]]]
+      : null;
+    const areaVis = qgisLayerActive && AREA_LAYER_TYPES.some(
+      (area) => !hiddenLayers.has(LAYER_HIDDEN_KEYS.area[area.id]),
+    ) ? 'visible' : 'none';
     const hiddenArr = Array.from(hiddenLayers);
     const filterExpr: any =
       hiddenArr.length > 0 ? ['!', ['in', ['get', '_layerKey'], ['literal', hiddenArr]]] : null;
@@ -2131,23 +2176,26 @@ export default function MapLibrePrimaryMap({
         : ['==', ['get', '_hasDot'], 1];
 
     if (map.getLayer('pdam-qgis-pipes-line')) {
-      map.setLayoutProperty('pdam-qgis-pipes-line', 'visibility', vis);
+      map.setLayoutProperty('pdam-qgis-pipes-line', 'visibility', pipeVis);
       map.setFilter('pdam-qgis-pipes-line', filterExpr);
     }
     if (map.getLayer('pdam-qgis-valves-circle')) {
-      map.setLayoutProperty('pdam-qgis-valves-circle', 'visibility', vis);
+      map.setLayoutProperty('pdam-qgis-valves-circle', 'visibility', accessoriesVis);
       map.setFilter('pdam-qgis-valves-circle', filterExpr);
     }
     if (map.getLayer('pdam-qgis-valves-inner')) {
-      map.setLayoutProperty('pdam-qgis-valves-inner', 'visibility', vis);
+      map.setLayoutProperty('pdam-qgis-valves-inner', 'visibility', accessoriesVis);
       map.setFilter('pdam-qgis-valves-inner', valveInnerFilterExpr);
     }
     if (map.getLayer('pdam-qgis-valves-icon')) {
-      map.setLayoutProperty('pdam-qgis-valves-icon', 'visibility', vis);
+      map.setLayoutProperty('pdam-qgis-valves-icon', 'visibility', accessoriesVis);
       map.setFilter('pdam-qgis-valves-icon', filterIkonReservoir(hiddenArr));
     }
     for (const id of ['pdam-gis-area-fill', 'pdam-gis-area-outline', 'pdam-gis-area-label']) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', areaVis);
+        map.setFilter(id, areaFilter as any);
+      }
     }
   }, [qgisLayerActive, hiddenLayers]);
 
