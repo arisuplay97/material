@@ -19,6 +19,7 @@ import MapLibrePrimaryMap, { MapPerformanceMetrics, kunciTitik, daftarSetitikHtm
 import { DigitasiPanel } from '@/components/map/DigitasiPanel';
 import { AlatGisDock, type AlatGis } from '@/components/map/AlatGisDock';
 import AttributeTablePanel from '@/components/map/AttributeTablePanel';
+import { MeasureTool } from '@/components/map/MeasureTool';
 import { toast } from 'sonner';
 import { muatJaringanCloud } from '@/lib/jaringanCloud';
 import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
@@ -3793,7 +3794,7 @@ export default function GisMap() {
 
       {/* ── Viewport Peta Utama: MapLibre GL (Default) atau Leaflet (Fallback Flag) ── */}
       {mapEngine === 'maplibre' ? (
-        <div className="w-full h-full overflow-hidden">
+        <div className="relative w-full h-full overflow-hidden">
           <MapLibrePrimaryMap
             allCustomers={pelangganList}
             filteredCustomers={filteredCustomers}
@@ -3841,6 +3842,9 @@ export default function GisMap() {
           {user?.role === 'admin' && !user.tamu && (
             <>
               <AlatGisDock activeTool={activeGisTool} onSelect={pilihAlatGis} />
+              {activeGisTool === 'measure' && (
+                <MeasureTool map={digitasiMap} onClose={tutupAlatGis} />
+              )}
               {activeGisTool === 'table' && (
                 <AttributeTablePanel
                   open
