@@ -194,10 +194,12 @@ export interface DigitasiPanelProps {
   onPanelOpenChange?: (opened: boolean) => void;
   onEditModeChange?: (editing: boolean) => void;
   forceDisableTools?: boolean;
+  open?: boolean;
 }
 
-export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandled, pelanggan, customerFilterLabel, wilayah, valves, bak, onReload, onCloseFeaturePopup, onPanelOpenChange, onEditModeChange, forceDisableTools = false }: DigitasiPanelProps) {
-  const [opened, setOpened] = useState(false);
+export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandled, pelanggan, customerFilterLabel, wilayah, valves, bak, onReload, onCloseFeaturePopup, onPanelOpenChange, onEditModeChange, forceDisableTools = false, open }: DigitasiPanelProps) {
+  const [openedState, setOpened] = useState(false);
+  const opened = open ?? openedState;
   const [mode, setMode] = useState<ModeDigitasi>(null);
   const [drawReady, setDrawReady] = useState(false);
   const [formFeature, setFormFeature] = useState<Fitur | null>(null);
@@ -867,17 +869,16 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
   return (
     <>
       <div className="fixed right-16 top-24 z-[1100] hidden lg:block">
-        {!opened ? (
+        {!opened ? (open !== undefined ? null : (
           <button
             type="button"
             onClick={() => ubahPanelTerbuka(true)}
-            className="flex items-center gap-2.5 rounded-2xl border border-white/80 bg-white/95 px-4 py-3 text-sm font-bold text-slate-800 shadow-[0_12px_35px_rgba(15,23,42,0.2)] backdrop-blur transition hover:-translate-y-0.5 hover:bg-white"
+            className="flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white/95 px-3 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur transition hover:bg-white hover:text-emerald-700"
           >
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><PenTool className="h-4 w-4" /></span>
+            <PenTool className="h-3.5 w-3.5 text-emerald-700" />
             Digitasi
-            <Plus className="ml-1 h-4 w-4 text-slate-400" />
           </button>
-        ) : (
+        )) : (
           <section className="max-h-[calc(100vh-7rem)] w-[360px] overflow-hidden rounded-2xl border border-white/70 bg-white/95 shadow-[0_18px_55px_rgba(15,23,42,0.24)] backdrop-blur-xl">
             <header className="flex items-start justify-between border-b border-slate-100 bg-gradient-to-r from-emerald-50 to-white px-4 py-3.5">
               <div>

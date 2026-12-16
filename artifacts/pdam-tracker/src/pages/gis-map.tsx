@@ -71,6 +71,7 @@ import {
   MapPin,
   Navigation,
   Compass,
+  PenTool,
   Filter,
   Eye,
   EyeOff,
@@ -1588,6 +1589,13 @@ export default function GisMap() {
   const [digitasiMap, setDigitasiMap] = useState<any>(null);
   const [digitasiFeature, setDigitasiFeature] = useState<any>(null);
   const [digitasiPanelOpen, setDigitasiPanelOpen] = useState(false);
+  const ubahDigitasiPanel = useCallback((opened: boolean) => {
+    setDigitasiPanelOpen(opened);
+    if (opened) {
+      setQgisLayerActive(true);
+      setActiveGisTool(null);
+    }
+  }, []);
   const [digitasiEditMode, setDigitasiEditMode] = useState(false);
   const [activeGisTool, setActiveGisTool] = useState<AlatGis | null>(null);
   const [printPrefill, setPrintPrefill] = useState<{ title?: string; subtitle?: string } | null>(null);
@@ -3393,6 +3401,19 @@ export default function GisMap() {
         >
           {showLegend ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
         </Button>
+
+        {user?.role === 'admin' && !user.tamu && (
+          <Button
+            variant={digitasiPanelOpen ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => ubahDigitasiPanel(!digitasiPanelOpen)}
+            className={`hidden lg:inline-flex w-8.5 h-8.5 p-0 rounded-lg ${digitasiPanelOpen ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-[#e4e4e7] dark:border-zinc-700 bg-white dark:bg-zinc-900'}`}
+            title={digitasiPanelOpen ? 'Tutup digitasi' : 'Digitasi (gambar & ubah objek)'}
+            aria-label="Digitasi"
+          >
+            <PenTool className={`w-4 h-4 ${digitasiPanelOpen ? '' : 'text-emerald-700 dark:text-emerald-400'}`} />
+          </Button>
+        )}
       </div>
 
       {/* ── Empty State Notice only if selected kecamatan has NO data ── */}
@@ -4298,13 +4319,8 @@ export default function GisMap() {
               onReload={reloadQgisForTable}
               onEditModeChange={setDigitasiEditMode}
               forceDisableTools={activeGisTool !== null}
-              onPanelOpenChange={(opened) => {
-                setDigitasiPanelOpen(opened);
-                if (opened) {
-                  setQgisLayerActive(true);
-                  setActiveGisTool(null);
-                }
-              }}
+              open={digitasiPanelOpen}
+              onPanelOpenChange={ubahDigitasiPanel}
             />
           ) : null}
         </div>
