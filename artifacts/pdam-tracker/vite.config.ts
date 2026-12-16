@@ -79,6 +79,7 @@ function localApiPlugin() {
 
 const rawPort = process.env.PORT || '5000';
 const port = Number(rawPort);
+const localApiTarget = process.env.PDAM_LOCAL_GIS_API;
 
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
@@ -91,7 +92,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    localApiPlugin(),
+    ...(localApiTarget ? [] : [localApiPlugin()]),
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined
       ? [
@@ -135,6 +136,7 @@ export default defineConfig({
     hmr: {
       overlay: false,
     },
+    proxy: localApiTarget ? { '/api': { target: localApiTarget, changeOrigin: true } } : undefined,
     fs: {
       strict: true,
     },

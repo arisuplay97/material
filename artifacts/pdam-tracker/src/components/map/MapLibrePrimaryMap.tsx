@@ -106,6 +106,8 @@ export interface MapLibrePrimaryMapProps {
   onSelectCustomer: (c: Pelanggan) => void;
   onMetricsUpdate?: (metrics: MapPerformanceMetrics) => void;
   getFeatureLayerKey: (feature: any) => string;
+  onMapReady?: (map: maplibregl.Map | null) => void;
+  onFeatureClick?: (feature: any) => void;
 }
 
 // Strict boundary for Pulau Lombok, NTB in MapLibre [ [west, south], [east, north] ] ([lng, lat])
@@ -489,6 +491,8 @@ export default function MapLibrePrimaryMap({
   onSelectCustomer,
   onMetricsUpdate,
   getFeatureLayerKey,
+  onMapReady,
+  onFeatureClick,
 }: MapLibrePrimaryMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instantCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -756,6 +760,7 @@ export default function MapLibrePrimaryMap({
       for (const f of qgisData.features) {
         const gt = f?.geometry?.type;
         if (gt === 'Polygon' || gt === 'MultiPolygon') {
+          if (f.properties?._tabel === 'gis_area') continue;
           polyFeatures.push({
             type: 'Feature',
             geometry: f.geometry,
@@ -794,11 +799,35 @@ export default function MapLibrePrimaryMap({
     };
   }, [selectedKecamatan, displayedWilayahList, qgisData]);
 
+  const gisAreaGeoJson = useMemo(() => {
+    const colors: Record<string, string> = {
+      zona: '#059669',
+      wilayah: '#2563EB',
+      kecamatan: '#64748B',
+      spam: '#7C3AED',
+      aset: '#EA580C',
+    };
+    return {
+      type: 'FeatureCollection' as const,
+      features: (Array.isArray(qgisData?.features) ? qgisData.features : [])
+        .filter((feature: any) => feature?.properties?._tabel === 'gis_area')
+        .map((feature: any) => ({
+          ...feature,
+          properties: {
+            ...feature.properties,
+            _areaColor: safeColor(feature.properties?.warna, colors[feature.properties?.jenis] || '#059669'),
+          },
+        })),
+    };
+  }, [qgisData]);
+
   // ── 4. Bangun GeoJSON Jaringan Pipa & Aksesoris (QGIS) ──
   const onSorotSumberRef = useRef(onSorotSumber);
   onSorotSumberRef.current = onSorotSumber;
   const onKlikValveRef = useRef(onKlikValve);
   onKlikValveRef.current = onKlikValve;
+  const onFeatureClickRef = useRef(onFeatureClick);
+  onFeatureClickRef.current = onFeatureClick;
 
   const { qgisPipesGeoJson, qgisValvesGeoJson } = useMemo(() => {
     const pipeFeatures: any[] = [];
@@ -916,6 +945,7 @@ export default function MapLibrePrimaryMap({
     centroidsGeoJson,
     qgisPipesGeoJson,
     qgisValvesGeoJson,
+    gisAreaGeoJson,
     selectedKecamatan,
     filters,
     onlyAnomaly,
@@ -935,6 +965,7 @@ export default function MapLibrePrimaryMap({
       centroidsGeoJson,
       qgisPipesGeoJson,
       qgisValvesGeoJson,
+      gisAreaGeoJson,
       selectedKecamatan,
       filters,
       onlyAnomaly,
@@ -1177,6 +1208,50 @@ export default function MapLibrePrimaryMap({
             'text-halo-color': '#ffffff',
             'text-halo-width': 1.8,
           },
+        });
+      }
+
+      if (!map.getSource('pdam-gis-area-source')) {
+        map.addSource('pdam-gis-area-source', { type: 'geojson', data: state.gisAreaGeoJson as any });
+      }
+      if (!map.getLayer('pdam-gis-area-fill')) {
+        map.addLayer({
+          id: 'pdam-gis-area-fill',
+          type: 'fill',
+          source: 'pdam-gis-area-source',
+          layout: { visibility: state.qgisLayerActive ? 'visible' : 'none' },
+          paint: { 'fill-color': ['coalesce', ['get', '_areaColor'], '#059669'], 'fill-opacity': 0.18 },
+        });
+      }
+      if (!map.getLayer('pdam-gis-area-outline')) {
+        map.addLayer({
+          id: 'pdam-gis-area-outline',
+          type: 'line',
+          source: 'pdam-gis-area-source',
+          layout: { visibility: state.qgisLayerActive ? 'visible' : 'none', 'line-join': 'round' },
+          paint: {
+            'line-color': ['coalesce', ['get', '_areaColor'], '#059669'],
+            'line-width': 1.7,
+            'line-dasharray': ['case', ['==', ['get', 'jenis'], 'kecamatan'], ['literal', [3, 2]], ['literal', [1, 0]]],
+            'line-opacity': 0.95,
+          },
+        });
+      }
+      if (!map.getLayer('pdam-gis-area-label')) {
+        map.addLayer({
+          id: 'pdam-gis-area-label',
+          type: 'symbol',
+          source: 'pdam-gis-area-source',
+          minzoom: 13,
+          layout: {
+            visibility: state.qgisLayerActive ? 'visible' : 'none',
+            'text-field': ['coalesce', ['get', 'nama'], ['get', 'kode']],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': 11,
+            'text-anchor': 'center',
+            'text-allow-overlap': false,
+          },
+          paint: { 'text-color': ['coalesce', ['get', '_areaColor'], '#059669'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
         });
       }
 
@@ -1499,6 +1574,7 @@ export default function MapLibrePrimaryMap({
 
       map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
       mapRef.current = map;
+      onMapReady?.(map);
 
       const hoverPopup = new maplibregl.Popup({
         closeButton: false,
@@ -1561,6 +1637,7 @@ export default function MapLibrePrimaryMap({
         'pdam-customers-clusters',
         'pdam-qgis-valves-circle',
         'pdam-qgis-pipes-line',
+        'pdam-gis-area-fill',
       ];
 
       map.on('mousemove', (e: any) => {
@@ -1579,6 +1656,14 @@ export default function MapLibrePrimaryMap({
         const topFeature = features[0];
         const layerId = topFeature.layer.id;
         const props = topFeature.properties || {};
+
+        if (layerId === 'pdam-gis-area-fill') {
+          hoverPopup
+            .setLngLat(e.lngLat)
+            .setHTML(`<div style="font-size:11px;line-height:1.35"><strong>${escapeHtml(String(props.nama || 'Area'))}</strong><br/><span style="color:#64748b">${escapeHtml(String(props.jenis || 'Area'))}${props.kode ? ` • ${escapeHtml(String(props.kode))}` : ''}</span></div>`)
+            .addTo(map);
+          return;
+        }
 
         // Hover pada Titik Pelanggan
         if (
@@ -1671,6 +1756,44 @@ export default function MapLibrePrimaryMap({
         const layerId = topFeature.layer.id;
         const props = topFeature.properties || {};
 
+        if (layerId === 'pdam-gis-area-fill') {
+          const feature = { type: 'Feature', geometry: topFeature.geometry, properties: props };
+          onFeatureClickRef.current?.(feature);
+          const fields: [string, unknown][] = [
+            ['Jenis', props.jenis],
+            ['Nama', props.nama],
+            ['Kode', props.kode],
+            ['Valve', props.valve_id],
+            ['Bak', props.bak_id],
+            ['Wilayah', props.kode_wilayah],
+            ['Kecamatan', props.kode_kecamatan],
+            ['SPAM', props.spam],
+            ['Luas', props.luas_m2 == null ? null : `${Number(props.luas_m2).toLocaleString('id-ID', { maximumFractionDigits: 0 })} m² · ${(Number(props.luas_m2) / 10000).toLocaleString('id-ID', { maximumFractionDigits: 2 })} ha`],
+            ['Keliling', props.keliling_m == null ? null : `${Number(props.keliling_m).toLocaleString('id-ID', { maximumFractionDigits: 0 })} m`],
+          ];
+          const rows = fields
+            .filter(([, value]) => value !== null && value !== undefined && value !== '')
+            .map(([label, value]) => `<div style="display:flex;justify-content:space-between;gap:16px;padding:4px 0;border-bottom:1px solid #e2e8f0"><span style="color:#64748b">${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong></div>`)
+            .join('');
+          const actions = props._tabel === 'gis_area' && onFeatureClickRef.current
+            ? '<button data-edit-attribute="1" style="width:100%;margin-top:10px;padding:7px;border:0;border-radius:7px;background:#0f766e;color:white;font-weight:700;cursor:pointer">Ubah atribut</button>'
+            : props._tabel
+              ? '<div style="margin-top:10px;color:#64748b;font-size:11px">Perlu akses Master untuk mengubah atribut</div>'
+              : '<div style="margin-top:10px;color:#64748b;font-size:11px">Hanya bisa diedit dari QGIS</div>';
+          const popup = new maplibregl.Popup({ closeButton: true, maxWidth: '310px', className: 'gis-area-popup' })
+            .setLngLat(e.lngLat)
+            .setHTML(`<div style="font:12px system-ui,sans-serif;min-width:210px;padding:4px"><strong style="font-size:14px">${escapeHtml(String(props.nama || 'Area'))}</strong><div style="margin:8px 0">${rows}</div>${actions}</div>`)
+            .addTo(map);
+          popup.once('open', () => {
+            popup.getElement()?.querySelector('[data-edit-attribute]')?.addEventListener('click', () => {
+              onFeatureClickRef.current?.({ ...feature, properties: { ...props, _aksi: 'atribut' } });
+              popup.remove();
+            });
+          });
+          clickPopupRef.current = popup;
+          return;
+        }
+
         // 1. Klik Klaster -> Perbesar (Expand Cluster)
         if (layerId === 'pdam-customers-clusters') {
           const clusterId = props.cluster_id;
@@ -1707,6 +1830,8 @@ export default function MapLibrePrimaryMap({
 
         // 3. Klik Pipa atau Valve QGIS -> Tampilkan Tabel Atribut Lengkap
         if (layerId === 'pdam-qgis-valves-circle' || layerId === 'pdam-qgis-pipes-line') {
+          const feature = { type: 'Feature', geometry: topFeature.geometry, properties: props };
+          onFeatureClickRef.current?.(feature);
           const isPoint = layerId === 'pdam-qgis-valves-circle';
           // Klik reservoir atau BPT menyorot pipa yang kolom sumbernya menunjuk ke titik itu; klik lagi mematikannya.
           if (isPoint && (props._kat === 'reservoir' || props._kat === 'bpt')) {
@@ -1755,6 +1880,9 @@ export default function MapLibrePrimaryMap({
               <table style="width: 100%; border-collapse: collapse; margin-bottom: 6px;">
                 ${tableRows}
               </table>
+              ${props._tabel && onFeatureClickRef.current
+                ? '<button data-edit-attribute="1" style="width:100%;margin-bottom:8px;padding:7px;border:0;border-radius:7px;background:#0f766e;color:white;font-weight:700;cursor:pointer">Ubah atribut</button>'
+                : `<div style="margin-bottom:8px;color:#64748b;font-size:10px">${props._tabel ? 'Perlu akses Master untuk mengubah atribut' : 'Hanya bisa diedit dari QGIS'}</div>`}
               <div style="font-size: 9px; color: #94a3b8; text-align: right; font-style: italic;">
                 Sumber: Database GIS Kantor
               </div>
@@ -1769,6 +1897,14 @@ export default function MapLibrePrimaryMap({
             .setLngLat(e.lngLat)
             .setHTML(html)
             .addTo(map);
+          if (props._tabel) {
+            clickPopupRef.current.once('open', () => {
+              clickPopupRef.current?.getElement()?.querySelector('[data-edit-attribute]')?.addEventListener('click', () => {
+                onFeatureClickRef.current?.({ ...feature, properties: { ...props, _aksi: 'atribut' } });
+                clickPopupRef.current?.remove();
+              });
+            });
+          }
         }
       });
     };
@@ -1794,6 +1930,7 @@ export default function MapLibrePrimaryMap({
         mapRef.current.remove();
         mapRef.current = null;
       }
+      onMapReady?.(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1956,7 +2093,9 @@ export default function MapLibrePrimaryMap({
 
     const valveSrc = map.getSource('pdam-qgis-valves-source') as maplibregl.GeoJSONSource | undefined;
     if (valveSrc) valveSrc.setData(qgisValvesGeoJson as any);
-  }, [qgisPipesGeoJson, qgisValvesGeoJson]);
+    const areaSrc = map.getSource('pdam-gis-area-source') as maplibregl.GeoJSONSource | undefined;
+    if (areaSrc) areaSrc.setData(gisAreaGeoJson as any);
+  }, [qgisPipesGeoJson, qgisValvesGeoJson, gisAreaGeoJson]);
 
   // ── Update Visibilitas & Filter `hiddenLayers` pada Layer QGIS ──
   useEffect(() => {
@@ -1987,6 +2126,9 @@ export default function MapLibrePrimaryMap({
     if (map.getLayer('pdam-qgis-valves-icon')) {
       map.setLayoutProperty('pdam-qgis-valves-icon', 'visibility', vis);
       map.setFilter('pdam-qgis-valves-icon', filterIkonReservoir(hiddenArr));
+    }
+    for (const id of ['pdam-gis-area-fill', 'pdam-gis-area-outline', 'pdam-gis-area-label']) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
     }
   }, [qgisLayerActive, hiddenLayers]);
 

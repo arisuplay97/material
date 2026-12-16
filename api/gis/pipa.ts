@@ -1,5 +1,6 @@
 import { neon } from '@neondatabase/serverless';
-import { publicDbError, requireUser } from '../_lib/auth.js';
+import { getQuery, publicDbError, requireUser } from '../_lib/auth.js';
+import { ensureGisTables } from '../_lib/gis-schema.js';
 
 function teks(v: unknown): string | undefined {
   const s = String(v ?? '').trim();
@@ -75,26 +76,21 @@ function atributValve(info: Record<string, unknown> | null | undefined): Record<
   return hasil;
 }
 
-export default async function handler(req: any, res: any) {
-
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) {
-    return res.status(200).json({
-      type: 'FeatureCollection',
-      name: 'Jaringan_Pipa_Fallback',
-      features: [],
-      error: 'DATABASE_URL belum dikonfigurasi di Environment Variables.',
-    });
+export async function handleGisPipa(req: any, res: any, sql: any, sessionUser: any) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'GET' && sessionUser.tamu) {
+    return res.status(403).json({ ok: false, error: 'Akses cepat tidak memiliki akses ke jaringan GIS.' });
   }
-
-  // Wajib login; menulis data hanya untuk akun dengan akses Master & database.
-  const sessionUser = await requireUser(req, res, neon(databaseUrl), req.method === 'POST' ? { module: 'master' } : {});
-  if (!sessionUser) return;
 
   // Handle POST: Upload GeoJSON directly to Neon database
   if (req.method === 'POST') {
     try {
-      const sql = neon(databaseUrl);
+      await ensureGisTables(sql);
+      if (getQuery(req).ganti !== '1') {
+        return res.status(400).json({
+          error: 'Penggantian seluruh jaringan memerlukan konfirmasi. Kirim ulang dengan parameter ganti=1.',
+        });
+      }
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
       const features = Array.isArray(body?.features) ? body.features : [];
 
@@ -296,7 +292,7 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const sql = neon(databaseUrl);
+    await ensureGisTables(sql);
 
     // Periksa tabel apa saja yang tersedia di Neon
     const tableCheck = await sql.query(`
@@ -305,7 +301,7 @@ export default async function handler(req: any, res: any) {
       WHERE table_schema = 'public' 
         AND table_name IN (
           'existing', 'gis_pipa', 'valve', 'airvalve', 'washout', 
-          'reservoir', 'ipa', 'bpt', 'air_baku', 'dop', 'Manometer', 'gis_aksesoris'
+          'reservoir', 'ipa', 'bpt', 'air_baku', 'dop', 'Manometer', 'gis_aksesoris', 'gis_area'
         )
     `);
 
@@ -376,7 +372,8 @@ export default async function handler(req: any, res: any) {
           },
         });
       }
-    } else if (availableTables.has('gis_pipa')) {
+    }
+    if (availableTables.has('gis_pipa')) {
       const pipeRows = await sql.query(`
         SELECT 
           id,
@@ -391,6 +388,8 @@ export default async function handler(req: any, res: any) {
           tahun_pasang,
           zona_dma,
           sumber_air,
+          updated_at,
+          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at_version,
           to_jsonb(g)->'atribut' as atribut,
           ST_AsGeoJSON(geom)::json as geometry
         FROM gis_pipa g
@@ -417,6 +416,42 @@ export default async function handler(req: any, res: any) {
             spam: teks(r.atribut?.spam) ?? '-',
             ...(teks(r.atribut?.diameter) ? { diameter_asli: r.atribut.diameter } : {}),
             layer_source: 'gis_pipa.geojson',
+            _tabel: 'gis_pipa',
+            diubah_pada: r.updated_at_version || (r.updated_at ? new Date(r.updated_at).toISOString() : null),
+          },
+        });
+      }
+    }
+
+    if (availableTables.has('gis_area')) {
+      const areaRows = await sql.query(`
+        SELECT id, jenis, kode, nama, valve_id, bak_id, kode_wilayah, kode_kecamatan,
+          spam, warna, luas_m2, keliling_m, atribut, updated_at,
+          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at_version,
+          ST_AsGeoJSON(geom)::json AS geometry
+        FROM gis_area WHERE geom IS NOT NULL
+      `);
+      for (const r of areaRows || []) {
+        allFeatures.push({
+          type: 'Feature',
+          geometry: r.geometry,
+          properties: {
+            ...(r.atribut || {}),
+            id: r.id,
+            _tabel: 'gis_area',
+            jenis: r.jenis,
+            kode: r.kode,
+            nama: r.nama,
+            valve_id: r.valve_id,
+            bak_id: r.bak_id,
+            kode_wilayah: r.kode_wilayah,
+            kode_kecamatan: r.kode_kecamatan,
+            spam: r.spam,
+            warna: r.warna,
+            luas_m2: r.luas_m2,
+            keliling_m: r.keliling_m,
+            diubah_pada: r.updated_at_version || (r.updated_at ? new Date(r.updated_at).toISOString() : null),
+            layer_source: 'gis_area',
           },
         });
       }
@@ -436,7 +471,10 @@ export default async function handler(req: any, res: any) {
           COALESCE(kondisi, 'Baik') as kondisi,
           COALESCE(NULLIF(regexp_replace(diameter::text, '[^0-9.]', '', 'g'), '')::numeric, 100) as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          (to_jsonb(v) - 'geom') as info
+          (to_jsonb(v) - 'geom') as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM valve v WHERE geom IS NOT NULL
       `);
     }
@@ -452,7 +490,10 @@ export default async function handler(req: any, res: any) {
           COALESCE(kondisi, 'Baik') as kondisi,
           COALESCE(NULLIF(regexp_replace(dimensi_av::text, '[^0-9.]', '', 'g'), '')::numeric, 50) as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM airvalve WHERE geom IS NOT NULL
       `);
     }
@@ -468,7 +509,10 @@ export default async function handler(req: any, res: any) {
           'Baik' as kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM washout WHERE geom IS NOT NULL
       `);
     }
@@ -484,7 +528,10 @@ export default async function handler(req: any, res: any) {
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM reservoir WHERE geom IS NOT NULL
       `);
     }
@@ -500,7 +547,10 @@ export default async function handler(req: any, res: any) {
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM ipa WHERE geom IS NOT NULL
       `);
     }
@@ -516,7 +566,10 @@ export default async function handler(req: any, res: any) {
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM bpt WHERE geom IS NOT NULL
       `);
     }
@@ -532,7 +585,10 @@ export default async function handler(req: any, res: any) {
           COALESCE(kondisi, 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM air_baku WHERE geom IS NOT NULL
       `);
     }
@@ -548,7 +604,10 @@ export default async function handler(req: any, res: any) {
           'Baik' as kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM dop WHERE geom IS NOT NULL
       `);
     }
@@ -564,7 +623,10 @@ export default async function handler(req: any, res: any) {
           COALESCE("Kondisi", 'Baik') as kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          NULL::jsonb as info
+          NULL::jsonb as info,
+          NULL::timestamptz AS updated_at,
+          NULL::text AS updated_at_version,
+          NULL::text AS _tabel
         FROM "Manometer" WHERE geom IS NOT NULL
       `);
     }
@@ -580,7 +642,10 @@ export default async function handler(req: any, res: any) {
           kondisi,
           NULL::numeric as diameter_mm,
           ST_AsGeoJSON(geom)::json as geometry,
-          to_jsonb(g)->'atribut' as info
+          to_jsonb(g)->'atribut' as info,
+          g.updated_at,
+          to_char(g.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at_version,
+          'gis_aksesoris'::text AS _tabel
         FROM gis_aksesoris g WHERE geom IS NOT NULL
       `);
     }
@@ -601,6 +666,7 @@ export default async function handler(req: any, res: any) {
             diameter_mm: a.diameter_mm ?? (a.info ? diameterMm(a.info) : null),
             ...atributValve(a.info),
             layer_source: a.kategori ? `${a.kategori}.geojson` : 'valve.geojson',
+            ...(a._tabel ? { _tabel: a._tabel, diubah_pada: a.updated_at_version || (a.updated_at ? new Date(a.updated_at).toISOString() : null) } : {}),
           },
         });
       }
@@ -656,4 +722,21 @@ export default async function handler(req: any, res: any) {
       error: publicDbError(err),
     });
   }
+}
+
+export default async function handler(req: any, res: any) {
+  res.setHeader('Cache-Control', 'no-store');
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    return res.status(200).json({
+      type: 'FeatureCollection',
+      name: 'Jaringan_Pipa_Fallback',
+      features: [],
+      error: 'DATABASE_URL belum dikonfigurasi di Environment Variables.',
+    });
+  }
+  const sql = neon(databaseUrl);
+  const sessionUser = await requireUser(req, res, sql, req.method === 'POST' ? { module: 'master' } : {});
+  if (!sessionUser) return;
+  return handleGisPipa(req, res, sql, sessionUser);
 }

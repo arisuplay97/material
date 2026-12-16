@@ -16,6 +16,7 @@ import { escapeHtml, safeColor } from '@/lib/escape';
 import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/lib/privacy';
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
 import MapLibrePrimaryMap, { MapPerformanceMetrics, kunciTitik, daftarSetitikHtml } from '@/components/map/MapLibrePrimaryMap';
+import { DigitasiPanel } from '@/components/map/DigitasiPanel';
 import { toast } from 'sonner';
 import { muatJaringanCloud } from '@/lib/jaringanCloud';
 import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
@@ -90,6 +91,16 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Switch } from '@/components/ui/switch';
 
 // Strict boundary for Pulau Lombok, NTB (Lombok bounds lock)
@@ -328,6 +339,7 @@ interface QgisVectorLayerProps {
   data: any;
   hiddenLayers?: Set<string>;
   layerColors?: Record<string, string>;
+  sorotSumber?: string | null;
 }
 
 export interface QgisLayerItem {
@@ -536,7 +548,14 @@ export function getFeatureLayerKey(feature: any): string {
   return 'area_dma.geojson';
 }
 
-function QgisVectorLayer({ active, data, hiddenLayers, layerColors }: QgisVectorLayerProps) {
+function skalaLebarPipa(zoom: number) {
+  if (zoom <= 10) return 0.45;
+  if (zoom <= 14) return 0.45 + (zoom - 10) * 0.075;
+  if (zoom < 17) return 0.75 + (zoom - 14) * (0.25 / 3);
+  return 1;
+}
+
+function QgisVectorLayer({ active, data, hiddenLayers, layerColors, sorotSumber }: QgisVectorLayerProps) {
   const map = useMap();
   const layerRef = useRef<L.GeoJSON | null>(null);
 
@@ -558,7 +577,36 @@ function QgisVectorLayer({ active, data, hiddenLayers, layerColors }: QgisVector
       layerRef.current = null;
     }
 
+    let updatePipeStyles: (() => void) | null = null;
     try {
+      const pipeLayers: Array<{ layer: L.Polyline; feature: any }> = [];
+      const stylePipe = (feature: any, zoom: number) => {
+        const props = feature?.properties || {};
+        const layerKey = getFeatureLayerKey(feature);
+        const customColor = layerColors?.[layerKey];
+        const rawKat = getProp(props, ['kategori', 'category', 'fungsi', 'jenis', 'kelas', 'type']) || '';
+        const kategori = String(rawKat).toLowerCase();
+        const rawDiam = getProp(props, ['diameter_mm', 'diameter', 'diam', 'dia', 'dn', 'ukuran', 'd_mm', 'size', 'dim']) || 100;
+        const diam = Number(String(rawDiam).replace(/[^\d.-]/g, '')) || 100;
+        let color = customColor || '#2563EB';
+        let baseWeight = 2;
+        if (kategori.includes('transmisi') || diam >= 200) {
+          if (!customColor) color = '#E11D48';
+          baseWeight = 3;
+        } else if (kategori.includes('retikulasi') || diam <= 90) {
+          if (!customColor) color = '#0284C7';
+          baseWeight = 1.3;
+        }
+        const sumber = getProp(props, ['sumber_air', 'sumber']);
+        const disorot = sorotSumber !== null && sorotSumber !== undefined && sumberCocok(sorotSumber, sumber);
+        return {
+          color,
+          weight: (disorot ? baseWeight + 1.5 : baseWeight) * skalaLebarPipa(zoom),
+          opacity: sorotSumber == null ? 0.92 : disorot ? 1 : 0.12,
+          lineCap: 'round' as const,
+          lineJoin: 'round' as const,
+        };
+      };
       const geoLayer = L.geoJSON(data, {
         filter: (feature: any) => {
           // Abaikan Polygon (kotak area DMA / batas zona) agar peta bersih fokus ke jalur pipa & valve
@@ -582,37 +630,7 @@ function QgisVectorLayer({ active, data, hiddenLayers, layerColors }: QgisVector
           const customColor = layerColors?.[layerKey];
 
           if (geomType === 'LineString' || geomType === 'MultiLineString') {
-            const rawKat = getProp(props, ['kategori', 'category', 'fungsi', 'jenis', 'kelas', 'type']) || '';
-            const kategori = String(rawKat).toLowerCase();
-            const rawDiam = getProp(props, ['diameter_mm', 'diameter', 'diam', 'dia', 'dn', 'ukuran', 'd_mm', 'size', 'dim']) || 100;
-            const diam = Number(String(rawDiam).replace(/[^\d.-]/g, '')) || 100;
-
-            let color = customColor || '#2563EB'; // Royal Blue default
-            let weight = 3.5;
-
-            if (!customColor) {
-              if (kategori.includes('transmisi') || diam >= 200) {
-                color = '#E11D48'; // Rose/Red untuk transmisi pipa besar
-                weight = 4.5;
-              } else if (kategori.includes('retikulasi') || diam <= 90) {
-                color = '#0284C7'; // Sky Blue untuk pipa retikulasi perumahan
-                weight = 2.5;
-              }
-            } else {
-              if (kategori.includes('transmisi') || diam >= 200) {
-                weight = 4.5;
-              } else if (kategori.includes('retikulasi') || diam <= 90) {
-                weight = 2.5;
-              }
-            }
-
-            return {
-              color,
-              weight,
-              opacity: 0.9,
-              lineCap: 'round',
-              lineJoin: 'round',
-            };
+            return stylePipe(feature, map.getZoom());
           }
 
           if (geomType === 'Polygon' || geomType === 'MultiPolygon') {
@@ -673,6 +691,12 @@ function QgisVectorLayer({ active, data, hiddenLayers, layerColors }: QgisVector
         },
 
         onEachFeature: (feature: any, layer: L.Layer) => {
+          if (
+            (feature?.geometry?.type === 'LineString' || feature?.geometry?.type === 'MultiLineString') &&
+            'setStyle' in layer
+          ) {
+            pipeLayers.push({ layer: layer as L.Polyline, feature });
+          }
           // Hilangkan outline hitam browser saat diklik
           layer.on('click', (e: any) => {
             try {
@@ -754,11 +778,19 @@ function QgisVectorLayer({ active, data, hiddenLayers, layerColors }: QgisVector
 
       geoLayer.addTo(map);
       layerRef.current = geoLayer;
+      updatePipeStyles = () => {
+        const zoom = map.getZoom();
+        for (const item of pipeLayers) {
+          item.layer.setStyle(stylePipe(item.feature, zoom));
+        }
+      };
+      map.on('zoomend', updatePipeStyles);
     } catch (err) {
       console.warn('Gagal memuat layer QGIS di Leaflet:', err);
     }
 
     return () => {
+      if (updatePipeStyles) map.off('zoomend', updatePipeStyles);
       if (layerRef.current) {
         try {
           map.removeLayer(layerRef.current);
@@ -766,7 +798,7 @@ function QgisVectorLayer({ active, data, hiddenLayers, layerColors }: QgisVector
         layerRef.current = null;
       }
     };
-  }, [active, data, map, hiddenLayers, layerColors]);
+  }, [active, data, map, hiddenLayers, layerColors, sorotSumber]);
 
   return null;
 }
@@ -1320,6 +1352,7 @@ export default function GisMap() {
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
   const [legendTab, setLegendTab] = useState<'pipa' | 'valve' | 'wilayah'>('pipa');
+  const tabLegenda = user?.tamu ? 'wilayah' : legendTab;
   const [warnaPipa, setWarnaPipa] = useState<ModeWarnaPipa>('bawaan');
   const [sorotSumber, setSorotSumber] = useState<string | null>(null);
   const handleSorotSumber = useCallback((nama: string) => {
@@ -1436,6 +1469,10 @@ export default function GisMap() {
   );
   const [qgisAutoSync, setQgisAutoSync] = useState<boolean>(true);
   const [qgisData, setQgisData] = useState<any>(null);
+  const [digitasiMap, setDigitasiMap] = useState<any>(null);
+  const [digitasiFeature, setDigitasiFeature] = useState<any>(null);
+  const qgisMapData = user && !user.tamu ? qgisData : null;
+  const qgisMapActive = Boolean(user && !user.tamu && qgisLayerActive);
 
   // Bak yang dikaitkan ke titik reservoir tampil di titik itu; sisanya digambar di koordinat Master.
   const bakDiPeta = useMemo(() => {
@@ -1443,7 +1480,7 @@ export default function GisMap() {
     const sumber: TitikBak[] = [];
     const reservoir = new Map<string, { warna: string; html: string }>();
     const adaDiPeta = new Set<string>();
-    for (const f of Array.isArray(qgisData?.features) ? qgisData.features : []) {
+    for (const f of Array.isArray(qgisMapData?.features) ? qgisMapData.features : []) {
       const p = f?.properties || {};
       if (f?.geometry?.type === 'Point' && getAccessoryMeta(p).category === 'reservoir') {
         adaDiPeta.add(kunciNama(p.nama_aksesoris ?? p.nama));
@@ -1455,23 +1492,27 @@ export default function GisMap() {
       else if (b.lat !== null && b.lng !== null) sumber.push({ lat: b.lat, lng: b.lng, nama: b.nama, warna: b.warna, html: b.html });
     }
     return { sumber, reservoir };
-  }, [distribusiPeta, qgisData]);
+  }, [distribusiPeta, qgisMapData]);
   const [qgisLastSyncTime, setQgisLastSyncTime] = useState<string>('');
   const [qgisStats, setQgisStats] = useState<{ pipes: number; valves: number; dma: number }>({ pipes: 0, valves: 0, dma: 0 });
   const [showQgisModal, setShowQgisModal] = useState<boolean>(false);
   const [qgisLoading, setQgisLoading] = useState<boolean>(false);
+  const [showReplaceConfirm, setShowReplaceConfirm] = useState(false);
+  const [replacePayload, setReplacePayload] = useState<any | null>(null);
+  const replacePrompted = useRef(false);
 
   const [qgisSource, setQgisSource] = useState<string>('PostgreSQL / PostGIS');
 
   // Fetch QGIS data from PostGIS API first, with seamless fallback to public/qgis/jaringan_pipa.geojson
   const fetchQgisData = useCallback(async (isManual = false) => {
+    if (!user || user.tamu) return;
     try {
       if (isManual) setQgisLoading(true);
       let json: any = null;
       let activeSource = 'PostgreSQL / PostGIS Server';
 
-      let isDbConnected = false;
       let dbEmptyNotice = '';
+      let dbWasEmpty = false;
 
       // Cek apakah ada file GeoJSON yang sebelumnya diunggah oleh pengguna di browser ini
       let localGeoJson: any = null;
@@ -1486,7 +1527,6 @@ export default function GisMap() {
         const dbJson = await muatJaringanCloud();
         if (dbJson) {
           if (Array.isArray(dbJson.features)) {
-            isDbConnected = true;
             if (dbJson.features.length > 0) {
               json = dbJson;
               activeSource = 'PostgreSQL / PostGIS (Neon Cloud)';
@@ -1496,6 +1536,7 @@ export default function GisMap() {
               toast.error(dbEmptyNotice, { id: 'qgis-db-error', duration: 8000 });
             } else {
               dbEmptyNotice = dbJson.notice || 'Tabel Neon terhubung, namun data fitur pipa & aksesoris masih 0 baris.';
+              dbWasEmpty = true;
             }
           }
         }
@@ -1505,12 +1546,10 @@ export default function GisMap() {
       if (!json && localGeoJson && Array.isArray(localGeoJson.features) && localGeoJson.features.length > 0) {
         json = localGeoJson;
         activeSource = 'File QGIS Unggahan Anda (Tersimpan Lokal)';
-        if (isDbConnected) {
-          fetch('/api/gis/pipa', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(localGeoJson),
-          }).catch(() => {});
+        if (dbWasEmpty && can('master') && !replacePrompted.current) {
+          replacePrompted.current = true;
+          setReplacePayload(localGeoJson);
+          setShowReplaceConfirm(true);
         }
       }
 
@@ -1529,7 +1568,7 @@ export default function GisMap() {
       }
 
       if (!json) {
-        if (isDbConnected && dbEmptyNotice) {
+        if (dbEmptyNotice) {
           setQgisSource('PostgreSQL / PostGIS (Neon Cloud)');
           setQgisStats({ pipes: 0, valves: 0, dma: 0 });
           if (isManual) {
@@ -1568,25 +1607,37 @@ export default function GisMap() {
     } finally {
       if (isManual) setQgisLoading(false);
     }
-  }, []);
+  }, [can, user]);
 
   // Initial QGIS data load
   useEffect(() => {
+    if (!user || user.tamu) return;
     fetchQgisData(false);
-  }, [fetchQgisData]);
+  }, [fetchQgisData, user]);
 
-  // Realtime Polling (checks every 5 seconds if enabled)
+  // Realtime polling is only for signed-in users; guests must not wake the GIS database.
   useEffect(() => {
-    if (!qgisAutoSync) return;
+    if (!user || user.tamu || !qgisAutoSync) return;
     // Pemeriksaan berkala cukup tiap 2 menit dan hanya saat tab terlihat; tiap pemeriksaan membangunkan database.
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') fetchQgisData(false);
     }, 120000);
     return () => clearInterval(interval);
-  }, [qgisAutoSync, fetchQgisData]);
+  }, [qgisAutoSync, fetchQgisData, user]);
+
+  useEffect(() => {
+    if (!user?.tamu) return;
+    setQgisData(null);
+    setQgisLayerActive(false);
+    setQgisStats({ pipes: 0, valves: 0, dma: 0 });
+    setQgisLastSyncTime('');
+    setShowQgisModal(false);
+    setReplacePayload(null);
+  }, [user?.tamu]);
 
   // Handle multi-file GeoJSON upload & smart layer merging (Pipa + Valve + Aksesoris)
   const handleProcessGeoJsonFiles = async (inputFiles: FileList | File[] | File) => {
+    if (!user || user.tamu) return;
     const fileList: File[] = (inputFiles instanceof File) 
       ? [inputFiles] 
       : Array.from(inputFiles as any);
@@ -1602,6 +1653,7 @@ export default function GisMap() {
       const fileNames: string[] = [];
       let totalPipes = 0;
       let totalValves = 0;
+      let totalPolygons = 0;
 
       for (const file of fileList) {
         const text = await file.text();
@@ -1620,6 +1672,10 @@ export default function GisMap() {
         });
 
         const filePoints = features.filter((f: any) => f?.geometry?.type === 'Point');
+        const filePolygons = features.filter((f: any) =>
+          f?.geometry?.type === 'Polygon' || f?.geometry?.type === 'MultiPolygon',
+        );
+        totalPolygons += filePolygons.length;
 
         // Jika file membawa garis pipa (misal: existing.geojson), perbarui layer pipa
         if (fileLines.length > 0) {
@@ -1663,6 +1719,11 @@ export default function GisMap() {
 
         fileNames.push(file.name);
       }
+
+      if (totalPolygons > 0) {
+        toast.info(`Berkas berisi ${totalPolygons} polygon. Polygon tidak disimpan lewat unggah pipa — gunakan Digitasi → Unggah area.`);
+      }
+      if (totalPipes === 0 && totalValves === 0) return;
 
       if (currentFeatures.length === 0) {
         toast.error('Tidak ada fitur spasial yang berhasil diekstrak.');
@@ -1710,27 +1771,9 @@ export default function GisMap() {
 
       toast.success(`Berhasil memuat ${fileNames.length} file layer (${pipes} pipa, ${valves} aksesoris)`);
       setShowQgisModal(false);
-
-      // 2. Unggah data gabungan ke Neon Cloud DB agar tersinkron ke SEMUA device & laptop lain
-      fetch('/api/gis/pipa', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(combinedCollection),
-      })
-        .then(async (r) => {
-          const resJson = await r.json().catch(() => ({}));
-          if (!r.ok) {
-            toast.error(`Gagal menyimpan ke database: ${resJson.error || `kode ${r.status}`}. Data hanya tampil di perangkat ini.`, { duration: 10000 });
-            return;
-          }
-          if (resJson.savedCount) {
-            toast.success(`Tersinkron ke Cloud Neon (${resJson.savedCount} fitur). Semua device sekarang menampilkan data ini!`, { duration: 5000 });
-          }
-          if (Array.isArray(resJson.kodeGanda) && resJson.kodeGanda.length > 0) {
-            toast.warning(`Kode dipakai lebih dari satu titik: ${resJson.kodeGanda.join(', ')}`, { duration: 10000 });
-          }
-        })
-        .catch(() => toast.error('Gagal menyimpan ke database. Data hanya tampil di perangkat ini.', { duration: 10000 }));
+      replacePrompted.current = true;
+      setReplacePayload(combinedCollection);
+      setShowReplaceConfirm(true);
     } catch (err: any) {
       console.error('Error memproses file GeoJSON:', err);
       toast.error('Gagal membaca file: ' + (err?.message || 'Format tidak sesuai'));
@@ -2377,6 +2420,20 @@ export default function GisMap() {
   };
 
   const selectedKecamatanObj = KECAMATAN_LIST.find((k) => k.kode === selectedKecamatan);
+  const filterPelanggan = useMemo(() => {
+    const bagian: string[] = [];
+    if (selectedKecamatan !== 'all') bagian.push(selectedKecamatanObj?.nama || `kecamatan-${selectedKecamatan}`);
+    if (filters.wilayah && filters.wilayah !== 'all') {
+      const kode = filters.wilayah.split(',').map((item) => item.trim()).filter(Boolean);
+      const nama = kode.map((item) => wilayahList.find((wilayah) => wilayah.kode === item)?.nama).filter(Boolean);
+      bagian.push(nama.length === 1 && nama[0] ? nama[0] : `${kode.length}-wilayah`);
+    }
+    if (filters.golongan !== 'all') bagian.push(`golongan-${filters.golongan}`);
+    if (filters.status !== 'all') bagian.push(`status-${filters.status}`);
+    if (filters.quality !== 'all') bagian.push(`kualitas-${filters.quality}`);
+    if (onlyAnomaly && filters.quality !== 'anomaly') bagian.push('anomali');
+    return bagian.join('_') || 'semua';
+  }, [selectedKecamatan, selectedKecamatanObj, filters.wilayah, filters.golongan, filters.status, filters.quality, onlyAnomaly, wilayahList]);
   const userCanSeePII = canSeePII(user?.role);
 
   return (
@@ -2583,7 +2640,7 @@ export default function GisMap() {
           </Select>
 
           {/* QGIS Live Sync Control Group */}
-          <div className="flex items-center bg-white dark:bg-zinc-900 border border-[#e4e4e7] dark:border-zinc-700 rounded-lg p-0.5 h-8 shrink-0">
+          {user && !user.tamu && <div className="flex items-center bg-white dark:bg-zinc-900 border border-[#e4e4e7] dark:border-zinc-700 rounded-lg p-0.5 h-8 shrink-0">
             <button
               type="button"
               onClick={() => setQgisLayerActive(!qgisLayerActive)}
@@ -2621,7 +2678,7 @@ export default function GisMap() {
             >
               <Radio className="w-3 h-3" />
             </button>
-          </div>
+          </div>}
 
           {/* Toggle Titik Pelanggan */}
           <Button
@@ -3276,12 +3333,12 @@ export default function GisMap() {
             <span className="font-heading font-semibold text-xs text-foreground shrink-0">
               Legenda GIS
             </span>
-            <div className="flex items-center bg-muted/70 rounded-md p-0.5 border border-border">
+            {!user?.tamu && <div className="flex items-center bg-muted/70 rounded-md p-0.5 border border-border">
               <button
                 type="button"
                 onClick={() => setLegendTab('pipa')}
                 className={`px-2 py-0.5 rounded-[4px] text-[10px] font-medium transition-all cursor-pointer ${
-                  legendTab === 'pipa'
+                  tabLegenda === 'pipa'
                     ? 'bg-card text-primary shadow-2xs font-semibold'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
@@ -3292,7 +3349,7 @@ export default function GisMap() {
                 type="button"
                 onClick={() => setLegendTab('valve')}
                 className={`px-2 py-0.5 rounded-[4px] text-[10px] font-medium transition-all cursor-pointer ${
-                  legendTab === 'valve'
+                  tabLegenda === 'valve'
                     ? 'bg-card text-primary shadow-2xs font-semibold'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
@@ -3303,18 +3360,18 @@ export default function GisMap() {
                 type="button"
                 onClick={() => setLegendTab('wilayah')}
                 className={`px-2 py-0.5 rounded-[4px] text-[10px] font-medium transition-all cursor-pointer ${
-                  legendTab === 'wilayah'
+                  tabLegenda === 'wilayah'
                     ? 'bg-card text-primary shadow-2xs font-semibold'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
                 Wilayah
               </button>
-            </div>
+            </div>}
           </div>
 
           {/* TAB 1: Jaringan pipa */}
-          {legendTab === 'pipa' && (
+          {tabLegenda === 'pipa' && (
             <div className="flex-1 overflow-y-auto p-2.5 space-y-2 text-xs">
               {ringkasJaringan.ruas === 0 ? (
                 <div className="p-3 text-center rounded-xl bg-muted/30 border border-dashed border-border/60">
@@ -3367,9 +3424,9 @@ export default function GisMap() {
                   <ul className="space-y-1">
                     {warnaPipa === 'bawaan' || mapEngine !== 'maplibre'
                       ? ([
-                          { kelas: 'transmisi' as const, label: 'Transmisi', ket: 'Ø 200 mm ke atas', warna: '#E11D48', tebal: 4, d: ringkasJaringan.kelas.transmisi },
-                          { kelas: 'distribusi' as const, label: 'Distribusi', ket: 'Ø di atas 90 sampai di bawah 200 mm', warna: '#2563EB', tebal: 3, d: ringkasJaringan.kelas.distribusi },
-                          { kelas: 'retikulasi' as const, label: 'Retikulasi', ket: 'Ø 90 mm ke bawah', warna: '#0284C7', tebal: 2, d: ringkasJaringan.kelas.retikulasi },
+                          { kelas: 'transmisi' as const, label: 'Transmisi', ket: 'Ø 200 mm ke atas', warna: '#E11D48', tebal: 3, d: ringkasJaringan.kelas.transmisi },
+                          { kelas: 'distribusi' as const, label: 'Distribusi', ket: 'Ø di atas 90 sampai di bawah 200 mm', warna: '#2563EB', tebal: 2, d: ringkasJaringan.kelas.distribusi },
+                          { kelas: 'retikulasi' as const, label: 'Retikulasi', ket: 'Ø 90 mm ke bawah', warna: '#0284C7', tebal: 1.3, d: ringkasJaringan.kelas.retikulasi },
                         ]).map((k) => {
                           const kunci = kunciBarisPipa('bawaan', k.kelas, '');
                           const warna = mapEngine === 'maplibre' ? warnaBaris[kunci] ?? k.warna : k.warna;
@@ -3440,7 +3497,7 @@ export default function GisMap() {
           )}
 
           {/* TAB 2: Valve, reservoir, dan titik lain */}
-          {legendTab === 'valve' && (
+          {tabLegenda === 'valve' && (
             <div className="flex-1 overflow-y-auto p-2.5 space-y-2 text-xs">
               {ringkasJaringan.titik.length === 0 ? (
                 <div className="p-3 text-center rounded-xl bg-muted/30 border border-dashed border-border/60">
@@ -3540,7 +3597,7 @@ export default function GisMap() {
           )}
 
           {/* TAB 3: Wilayah Pelanggan */}
-          {legendTab === 'wilayah' && (
+          {tabLegenda === 'wilayah' && (
             <>
               <div className="p-1.5 text-[10px] text-muted-foreground border-b border-border/50 bg-muted/10 font-mono px-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-1.5 truncate">
@@ -3748,8 +3805,8 @@ export default function GisMap() {
             isTilted={isTilted}
             showCustomerPoints={showCustomerPoints}
             showBoundaries={showBoundaries}
-            qgisLayerActive={qgisLayerActive}
-            qgisData={qgisData}
+            qgisLayerActive={qgisMapActive}
+            qgisData={qgisMapData}
             hiddenLayers={hiddenLayers}
             layerColors={layerColors}
             targetPoint={targetPoint}
@@ -3760,7 +3817,23 @@ export default function GisMap() {
             onSelectCustomer={handleKlikTitik}
             onMetricsUpdate={setPerfMetrics}
             getFeatureLayerKey={getFeatureLayerKey}
+            onMapReady={setDigitasiMap}
+            onFeatureClick={user?.role === 'admin' && !user.tamu ? setDigitasiFeature : undefined}
           />
+          {user?.role === 'admin' && !user.tamu ? (
+            <DigitasiPanel
+              map={digitasiMap}
+              features={Array.isArray(qgisMapData?.features) ? qgisMapData.features : []}
+              featureClick={digitasiFeature}
+              onFeatureClickHandled={() => setDigitasiFeature(null)}
+              pelanggan={filteredCustomers}
+              customerFilterLabel={filterPelanggan}
+              wilayah={wilayahList}
+              valves={(distribusi?.valves ?? []).map((item: any) => ({ id: item.id, nama: item.nama_aksesoris || item.nama }))}
+              bak={(distribusi?.bak ?? []).map((item: any) => ({ id: item.id, nama: item.nama_bak || item.nama }))}
+              onReload={() => fetchQgisData(true)}
+            />
+          ) : null}
         </div>
       ) : (
         <div
@@ -3814,10 +3887,11 @@ export default function GisMap() {
 
               {/* ── QGIS Realtime Pipeline & Accessories Layer ── */}
               <QgisVectorLayer
-                active={qgisLayerActive}
-                data={qgisData}
+                active={qgisMapActive}
+                data={qgisMapData}
                 hiddenLayers={hiddenLayers}
                 layerColors={layerColors}
+                sorotSumber={sorotSumber}
               />
 
               {showCustomerPoints && (
@@ -3837,7 +3911,7 @@ export default function GisMap() {
       )}
 
       {/* ── Modal Dialog: QGIS Realtime Hub ── */}
-      <Dialog open={showQgisModal} onOpenChange={setShowQgisModal}>
+      <Dialog open={Boolean(user && !user.tamu && showQgisModal)} onOpenChange={setShowQgisModal}>
         <DialogContent className="sm:max-w-lg rounded-2xl border-border bg-card p-6 shadow-2xl">
           <DialogHeader className="space-y-1.5 pb-3 border-b border-border">
             <div className="flex items-center gap-2">
@@ -4039,6 +4113,51 @@ export default function GisMap() {
           </div>
         </DialogContent>
       </Dialog>
+      <AlertDialog open={Boolean(user && !user.tamu && showReplaceConfirm)} onOpenChange={(open) => {
+        setShowReplaceConfirm(open);
+        if (!open) setReplacePayload(null);
+      }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Ganti seluruh data jaringan?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Ini akan mengganti SELURUH pipa dan aksesoris di database, termasuk hasil digitasi dan editan QGIS. Lanjutkan?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setReplacePayload(null)}>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={async () => {
+                const payload = replacePayload;
+                setShowReplaceConfirm(false);
+                setReplacePayload(null);
+                if (!payload) return;
+                try {
+                  const response = await fetch('/api/gis/pipa?ganti=1', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                  });
+                  const result = await response.json().catch(() => ({}));
+                  if (!response.ok) {
+                    toast.error(`Gagal menyimpan ke database: ${result.error || `kode ${response.status}`}. Data hanya tampil di perangkat ini.`, { duration: 10000 });
+                    return;
+                  }
+                  toast.success(`Tersinkron ke Cloud Neon (${result.savedCount || 0} fitur).`);
+                  if (Array.isArray(result.kodeGanda) && result.kodeGanda.length > 0) {
+                    toast.warning(`Kode dipakai lebih dari satu titik: ${result.kodeGanda.join(', ')}`, { duration: 10000 });
+                  }
+                  await fetchQgisData(true);
+                } catch {
+                  toast.error('Gagal menyimpan ke database. Data hanya tampil di perangkat ini.', { duration: 10000 });
+                }
+              }}
+            >
+              Ya, ganti seluruh data
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
