@@ -21,6 +21,7 @@ import { AlatGisDock, type AlatGis } from '@/components/map/AlatGisDock';
 import AttributeTablePanel from '@/components/map/AttributeTablePanel';
 import { MeasureTool } from '@/components/map/MeasureTool';
 import { LayerManagerPanel } from '@/components/map/LayerManagerPanel';
+import { PrintLayoutDialog } from '@/components/map/PrintLayoutDialog';
 import {
   AREA_LAYER_TYPES,
   DEFAULT_LAYER_SETTINGS,
@@ -34,6 +35,7 @@ import {
   type LayerSettings,
   type LayerVisibilityTarget,
 } from '@/lib/layerManager';
+import type { ItemLegendaCetak } from '@/lib/cetakPeta';
 import { toast } from 'sonner';
 import { muatJaringanCloud } from '@/lib/jaringanCloud';
 import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
@@ -187,6 +189,10 @@ const BASEMAPS = {
     attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar',
   },
 };
+const OPSI_BASEMAP_CETAK = Object.entries(BASEMAPS).map(([key, basemap]) => ({
+  key,
+  label: basemap.name,
+}));
 
 // Fix Leaflet marker asset paths
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -1500,6 +1506,7 @@ export default function GisMap() {
   const [digitasiPanelOpen, setDigitasiPanelOpen] = useState(false);
   const [digitasiEditMode, setDigitasiEditMode] = useState(false);
   const [activeGisTool, setActiveGisTool] = useState<AlatGis | null>(null);
+  const [printPrefill, setPrintPrefill] = useState<{ title?: string; subtitle?: string } | null>(null);
   useEffect(() => {
     try {
       localStorage.setItem(LAYER_MANAGER_STORAGE_KEY, JSON.stringify({
@@ -1764,9 +1771,13 @@ export default function GisMap() {
   }, [can, user]);
 
   const pilihAlatGis = useCallback((tool: AlatGis) => {
+    setPrintPrefill(null);
     setActiveGisTool((active) => active === tool ? null : tool);
   }, []);
-  const tutupAlatGis = useCallback(() => setActiveGisTool(null), []);
+  const tutupAlatGis = useCallback(() => {
+    setActiveGisTool(null);
+    setPrintPrefill(null);
+  }, []);
   const reloadQgisForTable = useCallback(async () => {
     await fetchQgisData(true);
   }, [fetchQgisData]);
@@ -2277,6 +2288,87 @@ export default function GisMap() {
       (w: WilayahAcuan) => w.kodeKecamatan === selectedKecamatan || w.kode.startsWith(selectedKecamatan)
     );
   }, [wilayahList, selectedKecamatan]);
+
+  const printLegendItems = useMemo<ItemLegendaCetak[]>(() => {
+    const items: ItemLegendaCetak[] = [];
+    if (visibleLayerGroups.pelanggan) {
+      if (colorBy === 'distribusi') {
+        for (const tingkat of ['normal', 'waspada', 'terganggu'] as const) {
+          items.push({
+            label: `Pelanggan ${TINGKAT_LABEL[tingkat].toLowerCase()}`,
+            warna: TINGKAT_WARNA[tingkat],
+            bentuk: 'titik',
+          });
+        }
+        items.push({ label: 'Di luar zona', warna: WARNA_LUAR_ZONA, bentuk: 'titik' });
+      } else if (colorBy === 'status') {
+        items.push(
+          { label: 'Aktif', warna: '#10B981', bentuk: 'titik' },
+          { label: 'Nonaktif', warna: '#F59E0B', bentuk: 'titik' },
+          { label: 'Putus', warna: '#EF4444', bentuk: 'titik' },
+          { label: 'Status lain', warna: '#3B6EA8', bentuk: 'titik' },
+        );
+      } else if (colorBy === 'spam' && perkiraanPelanggan) {
+        for (const spam of perkiraanPelanggan.legenda.slice(0, 20)) {
+          items.push({ label: spam.nama, warna: spam.warna, bentuk: 'titik' });
+        }
+        items.push({ label: 'Di luar zona', warna: WARNA_LUAR_ZONA, bentuk: 'titik' });
+      } else {
+        for (const wilayah of displayedWilayahList.slice(0, 20)) {
+          items.push({ label: wilayah.nama, warna: wilayah.warna || '#3B6EA8', bentuk: 'titik' });
+        }
+      }
+    }
+    if (visibleLayerGroups.pipa) {
+      if (warnaPipa === 'bawaan') {
+        for (const baris of [
+          { kelas: 'transmisi' as const, label: 'Transmisi', warna: '#E11D48' },
+          { kelas: 'distribusi' as const, label: 'Distribusi', warna: '#2563EB' },
+          { kelas: 'retikulasi' as const, label: 'Retikulasi', warna: '#0284C7' },
+        ]) {
+          const kunci = kunciBarisPipa('bawaan', baris.kelas, '');
+          if (!barisSembunyi.has(kunci)) {
+            items.push({ label: baris.label, warna: warnaBaris[kunci] ?? baris.warna, bentuk: 'garis' });
+          }
+        }
+      } else {
+        for (const baris of ringkasJaringan.legenda) {
+          const kunci = kunciBarisPipa(warnaPipa, 'distribusi', baris.label === LABEL_TANPA_DATA ? '' : baris.label);
+          if (!barisSembunyi.has(kunci)) {
+            items.push({ label: baris.label, warna: warnaBaris[kunci] ?? baris.warna, bentuk: 'garis' });
+          }
+        }
+      }
+    }
+    if (visibleLayerGroups.aksesoris) {
+      for (const titik of ringkasJaringan.titik) {
+        const kunci = kunciBarisTitik(titik.kategori);
+        if (!barisSembunyi.has(kunci)) {
+          items.push({ label: titik.label, warna: warnaBaris[kunci] ?? titik.warna, bentuk: 'titik' });
+        }
+      }
+    }
+    for (const area of AREA_LAYER_TYPES) {
+      if (visibleLayerGroups.area[area.id]) {
+        items.push({ label: area.label, warna: layerColors[area.id] ?? area.color, bentuk: 'kotak' });
+      }
+    }
+    if (visibleLayerGroups.batas) {
+      items.push({ label: 'Batas kecamatan', warna: '#64748B', bentuk: 'garis' });
+    }
+    return items;
+  }, [
+    barisSembunyi,
+    colorBy,
+    displayedWilayahList,
+    layerColors,
+    perkiraanPelanggan,
+    ringkasJaringan.legenda,
+    ringkasJaringan.titik,
+    visibleLayerGroups,
+    warnaBaris,
+    warnaPipa,
+  ]);
 
   // Trigger pulse helper
   const triggerPulse = useCallback((lat: number, lng: number) => {
@@ -4014,6 +4106,19 @@ export default function GisMap() {
                   map={digitasiMap}
                   onClose={tutupAlatGis}
                   onReload={reloadQgisForTable}
+                />
+              )}
+              {activeGisTool === 'print' && (
+                <PrintLayoutDialog
+                  map={digitasiMap}
+                  authorName={user?.name}
+                  legendItems={printLegendItems}
+                  basemapKey={basemapKey}
+                  basemapOptions={OPSI_BASEMAP_CETAK}
+                  onBasemapChange={changeBasemap}
+                  onClose={tutupAlatGis}
+                  initialTitle={printPrefill?.title}
+                  initialSubtitle={printPrefill?.subtitle}
                 />
               )}
             </>
