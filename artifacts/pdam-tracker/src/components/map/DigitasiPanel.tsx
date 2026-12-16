@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { KECAMATAN_LIST } from '@/services/pdamDataService';
 import { validateGeometry, type TabelDigitasi } from '@/lib/digitasi';
+import { requestGisEdit } from '@/lib/gisEditClient';
 import { mapDbfFieldNames } from '@/lib/dbf-fields';
 import { generateAreaKml } from '@/lib/kml';
 import { measureGeometri } from '@/lib/geodesic-metrics';
@@ -192,9 +193,10 @@ export interface DigitasiPanelProps {
   onCloseFeaturePopup?: () => void;
   onPanelOpenChange?: (opened: boolean) => void;
   onEditModeChange?: (editing: boolean) => void;
+  forceDisableTools?: boolean;
 }
 
-export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandled, pelanggan, customerFilterLabel, wilayah, valves, bak, onReload, onCloseFeaturePopup, onPanelOpenChange, onEditModeChange }: DigitasiPanelProps) {
+export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandled, pelanggan, customerFilterLabel, wilayah, valves, bak, onReload, onCloseFeaturePopup, onPanelOpenChange, onEditModeChange, forceDisableTools = false }: DigitasiPanelProps) {
   const [opened, setOpened] = useState(false);
   const [mode, setMode] = useState<ModeDigitasi>(null);
   const [drawReady, setDrawReady] = useState(false);
@@ -364,7 +366,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
   }, []);
 
   useEffect(() => {
-    if (!opened || !map || drawRef.current) return;
+    if (!opened || forceDisableTools || !map || drawRef.current) return;
     let active = true;
     Promise.all([import('terra-draw'), import('terra-draw-maplibre-gl-adapter')])
       .then(([terra, adapter]) => {
@@ -446,7 +448,19 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
         setDrawReady(false);
       }
     };
-  }, [opened, map, finishDrawing]);
+  }, [opened, forceDisableTools, map, finishDrawing]);
+
+  useEffect(() => {
+    if (!forceDisableTools) return;
+    setMode(null);
+    setFormFeature(null);
+    setGeometryEditFeature(null);
+    setSplitArea(null);
+    setLiveMeasure(null);
+    setMergeIds([]);
+    setMainMergeId(null);
+    setConfirmGabung(false);
+  }, [forceDisableTools]);
 
   useEffect(() => {
     onEditModeChange?.(opened && mode === 'edit');
@@ -554,14 +568,9 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
   }, [featureClick, klikFitur, onFeatureClickHandled]);
 
   async function kirim(body: Record<string, unknown>) {
-    const response = await fetch('/api/gis/edit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      if (response.status === 409) {
+    const { ok, status, result } = await requestGisEdit(body);
+    if (!ok) {
+      if (status === 409) {
         toast.error(result.error || 'Objek sudah berubah. Peta dimuat ulang.');
         await onReloadRef.current();
       } else {

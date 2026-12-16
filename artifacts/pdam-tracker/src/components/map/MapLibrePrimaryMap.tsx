@@ -833,6 +833,12 @@ export default function MapLibrePrimaryMap({
   const suppressGisPopupsRef = useRef(suppressGisPopups);
   suppressGisPopupsRef.current = suppressGisPopups;
 
+  useEffect(() => {
+    if (!suppressGisPopups) return;
+    clickPopupRef.current?.remove();
+    hoverTooltipRef.current?.remove();
+  }, [suppressGisPopups]);
+
   const { qgisPipesGeoJson, qgisValvesGeoJson } = useMemo(() => {
     const pipeFeatures: any[] = [];
     const valveFeatures: any[] = [];
@@ -1646,6 +1652,11 @@ export default function MapLibrePrimaryMap({
 
       map.on('mousemove', (e: any) => {
         if (!styleReadyRef.current) return;
+        if (suppressGisPopupsRef.current) {
+          map.getCanvas().style.cursor = '';
+          hoverPopup.remove();
+          return;
+        }
         const availableLayers = interactiveLayers.filter((id) => Boolean(map.getLayer(id)));
         if (availableLayers.length === 0) return;
 
@@ -1760,10 +1771,12 @@ export default function MapLibrePrimaryMap({
         const layerId = topFeature.layer.id;
         const props = topFeature.properties || {};
 
+        if (suppressGisPopupsRef.current && layerId.startsWith('pdam-customers-')) return;
+
         if (layerId === 'pdam-gis-area-fill') {
           const feature = { type: 'Feature', geometry: topFeature.geometry, properties: props };
           onFeatureClickRef.current?.(feature);
-          if (suppressGisPopupsRef.current && props._tabel) return;
+          if (suppressGisPopupsRef.current) return;
           const fields: [string, unknown][] = [
             ['Jenis', props.jenis],
             ['Nama', props.nama],
@@ -1837,7 +1850,7 @@ export default function MapLibrePrimaryMap({
         if (layerId === 'pdam-qgis-valves-circle' || layerId === 'pdam-qgis-pipes-line') {
           const feature = { type: 'Feature', geometry: topFeature.geometry, properties: props };
           onFeatureClickRef.current?.(feature);
-          if (suppressGisPopupsRef.current && props._tabel) return;
+          if (suppressGisPopupsRef.current) return;
           const isPoint = layerId === 'pdam-qgis-valves-circle';
           // Klik reservoir atau BPT menyorot pipa yang kolom sumbernya menunjuk ke titik itu; klik lagi mematikannya.
           if (isPoint && (props._kat === 'reservoir' || props._kat === 'bpt')) {

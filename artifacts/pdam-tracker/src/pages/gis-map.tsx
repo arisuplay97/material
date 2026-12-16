@@ -17,6 +17,8 @@ import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/li
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
 import MapLibrePrimaryMap, { MapPerformanceMetrics, kunciTitik, daftarSetitikHtml } from '@/components/map/MapLibrePrimaryMap';
 import { DigitasiPanel } from '@/components/map/DigitasiPanel';
+import { AlatGisDock, type AlatGis } from '@/components/map/AlatGisDock';
+import AttributeTablePanel from '@/components/map/AttributeTablePanel';
 import { toast } from 'sonner';
 import { muatJaringanCloud } from '@/lib/jaringanCloud';
 import { PanelValvePeta, ValvePetaDipilih } from '@/components/distribusi/PanelValvePeta';
@@ -1473,8 +1475,13 @@ export default function GisMap() {
   const [digitasiFeature, setDigitasiFeature] = useState<any>(null);
   const [digitasiPanelOpen, setDigitasiPanelOpen] = useState(false);
   const [digitasiEditMode, setDigitasiEditMode] = useState(false);
+  const [activeGisTool, setActiveGisTool] = useState<AlatGis | null>(null);
   const qgisMapData = user && !user.tamu ? qgisData : null;
   const qgisMapActive = Boolean(user && !user.tamu && qgisLayerActive);
+  const qgisFeatureList = useMemo(
+    () => Array.isArray(qgisMapData?.features) ? qgisMapData.features : [],
+    [qgisMapData],
+  );
 
   // Bak yang dikaitkan ke titik reservoir tampil di titik itu; sisanya digambar di koordinat Master.
   const bakDiPeta = useMemo(() => {
@@ -1610,6 +1617,14 @@ export default function GisMap() {
       if (isManual) setQgisLoading(false);
     }
   }, [can, user]);
+
+  const pilihAlatGis = useCallback((tool: AlatGis) => {
+    setActiveGisTool((active) => active === tool ? null : tool);
+  }, []);
+  const tutupAlatGis = useCallback(() => setActiveGisTool(null), []);
+  const reloadQgisForTable = useCallback(async () => {
+    await fetchQgisData(true);
+  }, [fetchQgisData]);
 
   // Initial QGIS data load
   useEffect(() => {
@@ -3328,7 +3343,7 @@ export default function GisMap() {
       )}
 
       {/* ── Interactive GIS Legend Card (Kumo Panel) ── */}
-      {showLegend && !selectedCustomer && !digitasiPanelOpen && (
+      {showLegend && !selectedCustomer && !digitasiPanelOpen && activeGisTool !== 'table' && (
         <Card className="absolute bottom-3 right-2.5 sm:bottom-5 sm:right-3 z-[25] w-72 sm:w-80 max-h-[380px] sm:max-h-[460px] rounded-lg border border-border bg-card shadow-lg flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2">
           {/* Header with Tab Switcher */}
           <div className="px-3 py-2 border-b border-border flex items-center justify-between bg-muted/30 gap-1">
@@ -3670,7 +3685,7 @@ export default function GisMap() {
         </Card>
       )}
 
-      {mapEngine === 'maplibre' && colorBy === 'spam' && (
+      {mapEngine === 'maplibre' && colorBy === 'spam' && activeGisTool !== 'table' && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12.5px] text-[#18181b] dark:text-zinc-100">
           <span className="font-medium">SPAM pelanggan (perkiraan dari pipa terdekat)</span>
           {perkiraanPelanggan ? (
@@ -3706,7 +3721,7 @@ export default function GisMap() {
         </div>
       )}
 
-      {mapEngine === 'maplibre' && colorBy !== 'spam' && (colorBy === 'distribusi' || (distribusiPeta && bakDiPeta.sumber.length + distribusiPeta.titikSumber.length > 0)) && (
+      {mapEngine === 'maplibre' && colorBy !== 'spam' && activeGisTool !== 'table' && (colorBy === 'distribusi' || (distribusiPeta && bakDiPeta.sumber.length + distribusiPeta.titikSumber.length > 0)) && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] rounded-xl border border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[#18181b] dark:text-zinc-100">
           {colorBy === 'distribusi' && (
             <>
@@ -3820,13 +3835,28 @@ export default function GisMap() {
             onMetricsUpdate={setPerfMetrics}
             getFeatureLayerKey={getFeatureLayerKey}
             onMapReady={setDigitasiMap}
-            onFeatureClick={user?.role === 'admin' && !user.tamu ? setDigitasiFeature : undefined}
-            suppressGisPopups={digitasiEditMode}
+            onFeatureClick={user?.role === 'admin' && !user.tamu && !activeGisTool ? setDigitasiFeature : undefined}
+            suppressGisPopups={digitasiEditMode || activeGisTool === 'measure' || activeGisTool === 'impact'}
           />
+          {user?.role === 'admin' && !user.tamu && (
+            <>
+              <AlatGisDock activeTool={activeGisTool} onSelect={pilihAlatGis} />
+              {activeGisTool === 'table' && (
+                <AttributeTablePanel
+                  open
+                  features={qgisFeatureList}
+                  customers={filteredCustomers}
+                  map={digitasiMap}
+                  onClose={tutupAlatGis}
+                  onReload={reloadQgisForTable}
+                />
+              )}
+            </>
+          )}
           {user?.role === 'admin' && !user.tamu ? (
             <DigitasiPanel
               map={digitasiMap}
-              features={Array.isArray(qgisMapData?.features) ? qgisMapData.features : []}
+              features={qgisFeatureList}
               featureClick={digitasiFeature}
               onFeatureClickHandled={() => setDigitasiFeature(null)}
               pelanggan={filteredCustomers}
@@ -3834,11 +3864,15 @@ export default function GisMap() {
               wilayah={wilayahList}
               valves={(distribusi?.valves ?? []).map((item: any) => ({ id: item.id, nama: item.nama_aksesoris || item.nama }))}
               bak={(distribusi?.bak ?? []).map((item: any) => ({ id: item.id, nama: item.nama_bak || item.nama }))}
-              onReload={() => fetchQgisData(true)}
+              onReload={reloadQgisForTable}
               onEditModeChange={setDigitasiEditMode}
+              forceDisableTools={activeGisTool !== null}
               onPanelOpenChange={(opened) => {
                 setDigitasiPanelOpen(opened);
-                if (opened) setQgisLayerActive(true);
+                if (opened) {
+                  setQgisLayerActive(true);
+                  setActiveGisTool(null);
+                }
               }}
             />
           ) : null}
