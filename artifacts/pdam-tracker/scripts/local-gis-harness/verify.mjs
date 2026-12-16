@@ -349,9 +349,24 @@ async function testMerge() {
   assert.equal(rejected.data.error, 'Area yang digabung harus memiliki jenis yang sama.');
 }
 
+async function testImpactFixture() {
+  const result = await request('/api/gis/pipa');
+  expectStatus(result, 200, 'network-impact demo fixture');
+  const features = result.data.features ?? [];
+  const pipes = features.filter((feature) =>
+    String(feature.properties?.kode_pipa ?? '').startsWith('DEMO-IMPACT-P'));
+  const accessories = features.filter((feature) =>
+    String(feature.properties?.kode_aksesoris ?? '').startsWith('DEMO-IMPACT-'));
+  assert.equal(pipes.length, 7, 'network-impact fixture has seven connected pipes');
+  assert.equal(accessories.length, 4, 'network-impact fixture has a reservoir and three valves');
+  assert.equal(accessories.filter((feature) => feature.properties?.kategori === 'valve').length, 3);
+  assert.equal(accessories.filter((feature) => feature.properties?.kategori === 'reservoir').length, 1);
+}
+
 async function run() {
   const health = await request('/health');
   expectOk(health, 'harness health');
+  await testImpactFixture();
 
   const metaBefore = await request('/api/gis/pipa?meta=1');
   expectStatus(metaBefore, 200, 'GIS metadata');

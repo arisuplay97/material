@@ -162,17 +162,37 @@ async function seed() {
       ('PIPA-LOCAL-01','Jalur Praya Utara','Distribusi','PVC',110,0,'Aktif','{"sumber_air":"WTP Praya"}'::jsonb,
         ST_GeomFromText('LINESTRING(116.260 -8.700,116.270 -8.700,116.280 -8.704)',4326)),
       ('PIPA-LOCAL-02','Jalur Praya Selatan','Retikulasi','HDPE',75,0,'Aktif','{"sumber_air":"WTP Praya"}'::jsonb,
-        ST_GeomFromText('LINESTRING(116.265 -8.712,116.275 -8.708,116.286 -8.710)',4326))
+        ST_GeomFromText('LINESTRING(116.265 -8.712,116.275 -8.708,116.286 -8.710)',4326)),
+      ('DEMO-IMPACT-P1','Jaringan demo dampak 1','Distribusi','PVC',110,0,'Aktif','{"demo":"analisis"}'::jsonb,
+        ST_GeomFromText('LINESTRING(116.250 -8.700,116.251 -8.700)',4326)),
+      ('DEMO-IMPACT-P2','Jaringan demo dampak 2','Distribusi','PVC',110,0,'Aktif','{"demo":"analisis"}'::jsonb,
+        ST_GeomFromText('LINESTRING(116.251 -8.700,116.252 -8.700)',4326)),
+      ('DEMO-IMPACT-P3','Jaringan demo dampak 3','Distribusi','PVC',110,0,'Aktif','{"demo":"analisis"}'::jsonb,
+        ST_GeomFromText('LINESTRING(116.252 -8.700,116.252 -8.701)',4326)),
+      ('DEMO-IMPACT-P4','Jaringan demo dampak 4','Distribusi','PVC',110,0,'Aktif','{"demo":"analisis"}'::jsonb,
+        ST_GeomFromText('LINESTRING(116.252 -8.701,116.251 -8.701)',4326)),
+      ('DEMO-IMPACT-P5','Jaringan demo dampak 5','Distribusi','PVC',110,0,'Aktif','{"demo":"analisis"}'::jsonb,
+        ST_GeomFromText('LINESTRING(116.251 -8.701,116.250 -8.700)',4326)),
+      ('DEMO-IMPACT-P6','Jaringan demo cabang 1','Distribusi','PVC',110,0,'Aktif','{"demo":"analisis"}'::jsonb,
+        ST_GeomFromText('LINESTRING(116.252 -8.700,116.253 -8.700)',4326)),
+      ('DEMO-IMPACT-P7','Jaringan demo cabang 2','Distribusi','PVC',110,0,'Aktif','{"demo":"analisis"}'::jsonb,
+        ST_GeomFromText('LINESTRING(116.253 -8.700,116.254 -8.700)',4326))
     ON CONFLICT (kode_pipa) DO UPDATE SET
-      nama_jalur=EXCLUDED.nama_jalur, geom=EXCLUDED.geom, atribut=EXCLUDED.atribut
+      nama_jalur=EXCLUDED.nama_jalur, kategori=EXCLUDED.kategori, material=EXCLUDED.material,
+      diameter_mm=EXCLUDED.diameter_mm, status=EXCLUDED.status, geom=EXCLUDED.geom, atribut=EXCLUDED.atribut
   `);
   await sql.query(`
     INSERT INTO gis_aksesoris (kode_aksesoris,nama_aksesoris,kategori,tipe,kondisi,geom)
     VALUES
       ('VAL-LOCAL-01','Valve Praya Utara','valve','Gate valve','Baik',ST_SetSRID(ST_MakePoint(116.270,-8.702),4326)),
-      ('VAL-LOCAL-02','Valve Praya Selatan','valve','Gate valve','Baik',ST_SetSRID(ST_MakePoint(116.280,-8.708),4326))
+      ('VAL-LOCAL-02','Valve Praya Selatan','valve','Gate valve','Baik',ST_SetSRID(ST_MakePoint(116.280,-8.708),4326)),
+      ('DEMO-IMPACT-RES','Reservoir demo jaringan','reservoir','Reservoir','Baik',ST_SetSRID(ST_MakePoint(116.250,-8.700),4326)),
+      ('DEMO-IMPACT-V1','Valve demo loop','valve','Gate valve','Baik',ST_SetSRID(ST_MakePoint(116.251,-8.700),4326)),
+      ('DEMO-IMPACT-V2','Valve demo cabang hulu','valve','Gate valve','Baik',ST_SetSRID(ST_MakePoint(116.253,-8.700),4326)),
+      ('DEMO-IMPACT-V3','Valve demo cabang hilir','valve','Gate valve','Baik',ST_SetSRID(ST_MakePoint(116.254,-8.700),4326))
     ON CONFLICT (kode_aksesoris) DO UPDATE SET
-      nama_aksesoris=EXCLUDED.nama_aksesoris, geom=EXCLUDED.geom
+      nama_aksesoris=EXCLUDED.nama_aksesoris, kategori=EXCLUDED.kategori, tipe=EXCLUDED.tipe,
+      kondisi=EXCLUDED.kondisi, geom=EXCLUDED.geom
   `);
   await sql.query(`DELETE FROM gis_area WHERE nama LIKE 'Harness %'`);
   await sql.query(`
@@ -185,7 +205,7 @@ async function seed() {
       ('kecamatan','K-LOCAL-01','Harness Kecamatan Praya','0702','07','#64748B','{"sumber":"lokal"}'::jsonb,
         ST_GeomFromText('MULTIPOLYGON(((116.283 -8.703,116.293 -8.703,116.293 -8.713,116.283 -8.713,116.283 -8.703)))',4326))
   `);
-  console.log('Seeded local PostGIS with pipes, accessories, and 3 areas near Praya.');
+  console.log('Seeded local PostGIS with pipes, accessories, areas, and the network-impact demo near Praya.');
 }
 
 function localRole(req) {

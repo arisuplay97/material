@@ -109,6 +109,7 @@ export interface PipaTempel {
   garis: number[][];
   spam: string;
   sumber: string;
+  idPipa?: string;
 }
 
 export interface Tempelan {

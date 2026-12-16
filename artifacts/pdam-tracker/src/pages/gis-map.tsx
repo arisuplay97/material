@@ -22,6 +22,7 @@ import AttributeTablePanel from '@/components/map/AttributeTablePanel';
 import { MeasureTool } from '@/components/map/MeasureTool';
 import { LayerManagerPanel } from '@/components/map/LayerManagerPanel';
 import { PrintLayoutDialog } from '@/components/map/PrintLayoutDialog';
+import { ImpactAnalysisPanel } from '@/components/map/ImpactAnalysisPanel';
 import {
   AREA_LAYER_TYPES,
   DEFAULT_LAYER_SETTINGS,
@@ -1772,6 +1773,7 @@ export default function GisMap() {
 
   const pilihAlatGis = useCallback((tool: AlatGis) => {
     setPrintPrefill(null);
+    if (tool === 'impact') setQgisLayerActive(true);
     setActiveGisTool((active) => active === tool ? null : tool);
   }, []);
   const tutupAlatGis = useCallback(() => {
@@ -2103,7 +2105,8 @@ export default function GisMap() {
         if (kelas !== 'transmisi') {
           const sumber = String(getProp(props, ['sumber_air', 'sumber']) ?? '');
           const garis: number[][][] = type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates;
-          for (const g of garis) if (Array.isArray(g) && g.length >= 2) tempel.push({ garis: g, spam, sumber });
+          const idPipa = String(getProp(props, ['id', 'kode_pipa', 'kode']) ?? '');
+          for (const g of garis) if (Array.isArray(g) && g.length >= 2) tempel.push({ garis: g, spam, sumber, idPipa });
         }
       } else if (type === 'Point') {
         const meta = getAccessoryMeta(props);
@@ -2159,6 +2162,15 @@ export default function GisMap() {
     if (!selectedCustomer || !t?.kaki || !pipa) return null;
     return { dari: [selectedCustomer.longitude, selectedCustomer.latitude] as [number, number], ke: t.kaki, pipa: pipa.garis };
   }, [selectedCustomer, perkiraanPelanggan, jaringanAset]);
+
+  const pipaPelanggan = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const [kode, link] of perkiraanPelanggan?.perKode ?? []) {
+      const pipeId = jaringanAset.tempel[link.pipa]?.idPipa;
+      if (pipeId) result.set(kode, pipeId);
+    }
+    return result;
+  }, [perkiraanPelanggan, jaringanAset]);
 
   const aset = useMemo(
     () => ringkasAset(jaringanAset.pipa, jaringanAset.titik, perkiraanPelanggan?.perSpam),
@@ -4106,6 +4118,20 @@ export default function GisMap() {
                   map={digitasiMap}
                   onClose={tutupAlatGis}
                   onReload={reloadQgisForTable}
+                />
+              )}
+              {(activeGisTool === 'impact' || activeGisTool === 'print') && (
+                <ImpactAnalysisPanel
+                  open={activeGisTool === 'impact'}
+                  map={digitasiMap}
+                  features={qgisFeatureList}
+                  customers={pelangganList}
+                  customerPipeIds={pipaPelanggan}
+                  onClose={tutupAlatGis}
+                  onPrint={(title) => {
+                    setPrintPrefill({ title, subtitle: 'Hasil analisis jaringan' });
+                    setActiveGisTool('print');
+                  }}
                 />
               )}
               {activeGisTool === 'print' && (

@@ -1799,6 +1799,7 @@ export default function MapLibrePrimaryMap({
         const layerId = topFeature.layer.id;
         const props = topFeature.properties || {};
 
+        if (suppressGisPopupsRef.current && !onFeatureClickRef.current) return;
         if (suppressGisPopupsRef.current && layerId.startsWith('pdam-customers-')) return;
 
         if (layerId === 'pdam-gis-area-fill') {
