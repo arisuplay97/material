@@ -179,7 +179,7 @@ const BASEMAPS = {
     name: 'Abu-Abu Terang (Esri Canvas - Cepat & Ringan)',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ',
-    maxNativeZoom: 13,
+    maxNativeZoom: 16,
   },
   cerah: {
     name: 'Peta Cerah (Humaniter - Cepat)',
