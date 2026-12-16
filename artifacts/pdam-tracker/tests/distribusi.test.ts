@@ -17,6 +17,7 @@ import {
   umurCatatanSumber,
   statusBak,
   statusSumber,
+  pelangganValve,
   type Bak,
   type DistribusiState,
   type Pembacaan,
@@ -117,6 +118,49 @@ test('diagnosa: hanya valve milik bak yang dihitung', () => {
   assert.deepEqual(d.valves.map((v) => v.valve.id), [1]);
 });
 
+test('pelangganValve: polygon mengambil hitungan unik dan valve lain memakai wilayah', () => {
+  const state: Pick<DistribusiState, 'zona' | 'areaValve' | 'pelangganAreaValve'> = {
+    zona: [
+      { kodeWilayah: 'W1', valveId: 1, isDemo: false },
+      { kodeWilayah: 'W2', valveId: 1, isDemo: false },
+      { kodeWilayah: 'W2', valveId: 2, isDemo: false },
+      { kodeWilayah: 'W3', valveId: 2, isDemo: false },
+      { kodeWilayah: 'W4', valveId: 3, isDemo: false },
+    ],
+    areaValve: [
+      { areaId: 10, valveId: 1, nama: 'Zona layanan A', jenis: 'zona', pelanggan: 50 },
+      { areaId: 11, valveId: 3, nama: 'Zona layanan kosong', jenis: 'zona', pelanggan: 0 },
+    ],
+    pelangganAreaValve: [{ valveId: 1, kodeWilayah: 'W1', jumlah: 50 }],
+  };
+  const hasil = pelangganValve(state, new Map([['W1', 100], ['W2', 20], ['W3', 15], ['W4', 80]]));
+
+  assert.deepEqual(hasil.get(1), {
+    sumber: 'area',
+    jumlah: 50,
+    perWilayah: new Map([['W1', 50]]),
+    areas: [{ areaId: 10, valveId: 1, nama: 'Zona layanan A', jenis: 'zona', pelanggan: 50 }],
+  });
+  assert.deepEqual(hasil.get(2), {
+    sumber: 'wilayah',
+    jumlah: 35,
+    perWilayah: new Map([['W2', 20], ['W3', 15]]),
+    areas: [],
+  });
+  assert.equal(hasil.get(3)?.sumber, 'area');
+  assert.equal(hasil.get(3)?.jumlah, 0);
+  assert.deepEqual(hasil.get(3)?.perWilayah, new Map());
+});
+
+test('pelangganValve: array polygon yang belum tersedia tetap memakai fallback wilayah', () => {
+  const hasil = pelangganValve(
+    { zona: [{ kodeWilayah: 'W1', valveId: 1, isDemo: false }] } as Pick<DistribusiState, 'zona' | 'areaValve' | 'pelangganAreaValve'>,
+    new Map([['W1', 7]]),
+  );
+  assert.equal(hasil.get(1)?.sumber, 'wilayah');
+  assert.equal(hasil.get(1)?.jumlah, 7);
+});
+
 test('produksiSumber: debit tetap satu hari = debit x 86,4', () => {
   const awal = new Date(2026, 0, 10).getTime();
   const p = produksiSumber(sumber, [debit(1, awal, 17.5)], awal, awal + 24 * JAM);
@@ -180,6 +224,8 @@ test('daftarSpam: bak dikelompokkan per nama SPAM, tanpa nama di urutan akhir', 
     valves: [],
     valvesArsip: [],
     zona: [],
+    areaValve: [],
+    pelangganAreaValve: [],
     pembacaan: [],
     valveInputs: [],
     pembacaanTerakhir: [],
@@ -268,6 +314,8 @@ test('simulasi valve dari peta: kaitan kode dan dampak pengandaian putaran ke zo
     valves: [v1, v2],
     valvesArsip: [],
     zona,
+    areaValve: [],
+    pelangganAreaValve: [],
     pembacaan: [], valveInputs: [],
     pembacaanTerakhir: [baca(1, 0, 3)],
     valveTerakhir: [catat(1, 1, 20), catat(2, 2, 20)],

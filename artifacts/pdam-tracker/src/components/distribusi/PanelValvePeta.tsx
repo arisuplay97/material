@@ -12,6 +12,7 @@ import {
   Valve,
   angka,
   kirimDistribusi,
+  pelangganValve,
   simulasiValve,
   waktuTeks,
 } from '@/lib/distribusi';
@@ -76,7 +77,11 @@ export function PanelValvePeta({
 
   const bak = valve ? state.bak.find((b) => b.id === valve.bakId) : undefined;
   const zona = sim?.sesudah.zona ?? (valve ? state.zona.filter((z) => z.valveId === valve.id).map((z) => z.kodeWilayah) : []);
-  const pelanggan = zona.reduce((n, k) => n + (jumlahPerWilayah.get(k) ?? 0), 0);
+  const hitunganPelanggan = useMemo(
+    () => (valve ? pelangganValve(state, jumlahPerWilayah).get(valve.id) : undefined),
+    [state, valve, jumlahPerWilayah],
+  );
+  const pelanggan = hitunganPelanggan?.jumlah ?? 0;
 
   const simpan = async () => {
     if (!valve || !sah || menyimpan) return;
@@ -170,7 +175,16 @@ export function PanelValvePeta({
                 <StatusDot tingkat={sim.sesudah.tingkat} label={TINGKAT_LABEL[sim.sesudah.tingkat]} />
               </div>
               <p className="mt-1.5 text-[12.5px]">{sim.sesudah.alasan}</p>
-              {zona.length > 0 ? (
+              {hitunganPelanggan?.sumber === 'area' ? (
+                <>
+                  <p className="mt-2 text-[13px] tabular-nums">
+                    <b className="font-semibold">{angka(pelanggan, 0)}</b> pelanggan di dalam <b className="font-semibold">{hitunganPelanggan.areas.length}</b> polygon layanan
+                  </p>
+                  <p className={cn('mt-0.5 text-[12px]', MUTED)}>
+                    {hitunganPelanggan.areas.map((area) => area.nama).join(', ')}
+                  </p>
+                </>
+              ) : zona.length > 0 ? (
                 <>
                   <p className="mt-2 text-[13px] tabular-nums">
                     <b className="font-semibold">{angka(pelanggan, 0)}</b> pelanggan di <b className="font-semibold">{zona.length}</b> wilayah

@@ -4354,7 +4354,7 @@ export default function GisMap() {
           ) : null}
           {user?.role === 'admin' && !user.tamu && areaPelanggan ? (
             <PelangganAreaPanel
-              area={areaPelanggan}
+              sumber={{ type: 'area', ...areaPelanggan }}
               onClose={() => setAreaPelanggan(null)}
               onSelectCustomer={(customer) => {
                 const point: [number, number] = [Number(customer.longitude), Number(customer.latitude)];

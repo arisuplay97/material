@@ -58,6 +58,7 @@ const vite = await createViteServer({
 const editModule = await vite.ssrLoadModule(path.join(apiDir, 'gis/edit.ts'));
 const pipaModule = await vite.ssrLoadModule(path.join(apiDir, 'gis/pipa.ts'));
 const schemaModule = await vite.ssrLoadModule(path.join(apiDir, '_lib/gis-schema.ts'));
+const distributionModule = await vite.ssrLoadModule(path.join(apiDir, 'distribusi.ts'));
 
 const master = {
   id: 1,
@@ -117,45 +118,9 @@ const wilayah = [
   { kode: '0702', nama: 'Praya Timur', kodeKecamatan: '07', namaKecamatan: 'Praya', warna: '#059669', centerLat: -8.709, centerLng: 116.285, totalPelanggan: 1 },
 ];
 
-const distribution = {
-  sumber: [],
-  sumberArsip: [],
-  sumberInputs: [],
-  sumberTerakhir: [],
-  bak: [{
-    id: 1,
-    nama: 'Bak Praya Lokal',
-    spam: 'SPAM Praya',
-    reservoirPeta: 'Reservoir Praya Lokal',
-    tinggi: 6,
-    luasDasar: 120,
-    batasBawah: 1,
-    batasAtas: 5.5,
-    satuanTekanan: 'bar',
-    targetTahan: 24,
-    lat: -8.703,
-    lng: 116.273,
-    isDemo: true,
-  }],
-  valves: [{
-    id: 1,
-    bakId: 1,
-    nama: 'Valve Praya Lokal',
-    putaranPenuh: 12,
-    ambangWaspada: 50,
-    kodePeta: 'VAL-LOCAL-01',
-    isDemo: true,
-  }],
-  valvesArsip: [],
-  zona: [],
-  pembacaan: [],
-  valveInputs: [],
-  pembacaanTerakhir: [],
-  valveTerakhir: [],
-};
-
 async function seed() {
   await schemaModule.ensureGisTables(sql);
+  await distributionModule.ensureTables(sql);
   await sql.query(`
     CREATE TABLE IF NOT EXISTS gis_pelanggan (
       id SERIAL PRIMARY KEY,
@@ -302,9 +267,36 @@ const server = createHttpServer(async (request, response) => {
     return json(response, 404, { ok: false, error: 'Aksi lokal tidak dikenal.' });
   }
   if (parsedUrl.pathname === '/api/distribusi') {
-    if (localRole(request).tamu) return json(response, 403, { ok: false, error: 'Akses cepat tidak memiliki akses ke data distribusi.' });
-    if (parsedUrl.searchParams.get('versi') === '1') return json(response, 200, { ok: true, versi: 'local-praya-v1' });
-    return json(response, 200, { ok: true, versi: 'local-praya-v1', ...distribution });
+    const user = localRole(request);
+    if (user.tamu || !user.modules.some((module) => ['distribusi', 'peta', 'master'].includes(module))) {
+      return json(response, 403, { ok: false, error: 'Akses cepat tidak memiliki akses ke data distribusi.' });
+    }
+    try {
+      if (parsedUrl.searchParams.has('pelanggan_valve')) {
+        const idText = parsedUrl.searchParams.get('pelanggan_valve') || '';
+        const valveId = /^-?\d+$/.test(idText) ? Number(idText) : NaN;
+        if (!Number.isSafeInteger(valveId) || valveId < 1) {
+          return json(response, 400, { ok: false, error: 'ID valve harus berupa bilangan bulat.' });
+        }
+        const limitText = parsedUrl.searchParams.get('limit');
+        const offsetText = parsedUrl.searchParams.get('offset');
+        const limit = limitText === null ? 100 : (/^\d+$/.test(limitText) ? Number(limitText) : NaN);
+        const offset = offsetText === null ? 0 : (/^\d+$/.test(offsetText) ? Number(offsetText) : NaN);
+        if (!Number.isSafeInteger(limit) || limit < 0 || limit > 5000 || !Number.isSafeInteger(offset) || offset < 0) {
+          return json(response, 400, { ok: false, error: 'Batas halaman atau offset tidak valid.' });
+        }
+        const pelanggan = await distributionModule.readPelangganValve(sql, valveId, limit, offset);
+        if (!pelanggan) return json(response, 404, { ok: false, error: 'Valve tidak ditemukan.' });
+        return json(response, 200, { ok: true, ...pelanggan });
+      }
+      const versi = await distributionModule.bacaVersi(sql);
+      if (parsedUrl.searchParams.get('versi') === '1') return json(response, 200, { ok: true, versi });
+      const hari = Math.min(400, Math.max(1, Math.round(Number(parsedUrl.searchParams.get('hari'))) || 30));
+      return json(response, 200, { ok: true, ...(await distributionModule.readState(sql, user, hari)), versi });
+    } catch (error) {
+      console.error('Local distribution request failed:', error);
+      return json(response, 500, { ok: false, error: 'Permintaan distribusi lokal gagal.' });
+    }
   }
   if (parsedUrl.pathname === '/api/gis/wilayah' || parsedUrl.pathname === '/api/wilayah') {
     return json(response, 200, { ok: true, count: wilayah.length, wilayah });

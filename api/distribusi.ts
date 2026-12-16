@@ -13,7 +13,7 @@ import { bolehBak, bolehSumber, getSql, readBody, getQuery, requireUser, serverE
 
 let tablesReady = false;
 
-async function ensureTables(sql: Sql) {
+export async function ensureTables(sql: Sql) {
   if (tablesReady) return;
   await sql.query(`CREATE TABLE IF NOT EXISTS dist_bak (
     id SERIAL PRIMARY KEY,
@@ -244,16 +244,23 @@ const JENIS_SUMBER = ['mata_air', 'sumur', 'intake', 'ipa', 'lain'];
 const TABEL_VERSI = ['dist_bak', 'dist_pembacaan', 'dist_sumber', 'dist_sumber_bak', 'dist_sumber_input', 'dist_valve', 'dist_valve_input', 'dist_zona'];
 
 /** Tanda perubahan seluruh data distribusi, dihitung di database agar pemeriksaan berkala tidak menarik riwayat. */
-async function bacaVersi(sql: Sql): Promise<string> {
-  const rows: any = await sql.query(
-    TABEL_VERSI.map((t) => `SELECT '${t}' AS t, count(*)::text AS n, COALESCE(sum(hashtext(x::text)::bigint), 0)::text AS h FROM ${t} x`).join(' UNION ALL '),
-  );
+export async function bacaVersi(sql: Sql): Promise<string> {
+  const [rows, gisTables]: any[] = await Promise.all([
+    sql.query(
+      TABEL_VERSI.map((t) => `SELECT '${t}' AS t, count(*)::text AS n, COALESCE(sum(hashtext(x::text)::bigint), 0)::text AS h FROM ${t} x`).join(' UNION ALL '),
+    ),
+    sql.query(`SELECT to_regclass('public.gis_area') IS NOT NULL AS has_area`),
+  ]);
   const perTabel = new Map<string, string>(rows.map((r: any) => [String(r.t), `${r.n}:${r.h}`]));
-  return TABEL_VERSI.map((t) => perTabel.get(t) ?? '').join('|');
+  const versiArea: any[] = gisTables[0]?.has_area
+    ? await sql.query(`SELECT count(*)::text AS n, COALESCE(sum(hashtext(row(id, valve_id, updated_at)::text)::bigint), 0)::text AS h FROM gis_area`)
+    : [];
+  const versiUtama = TABEL_VERSI.map((t) => perTabel.get(t) ?? '').join('|');
+  return versiArea.length ? `${versiUtama}|${versiArea[0].n}:${versiArea[0].h}` : versiUtama;
 }
 
-async function readState(sql: Sql, user: SessionUser, hari: number) {
-  const [sumber, sumberBak, sumberInputs, lastSumber]: any[] = await Promise.all([
+export async function readState(sql: Sql, user: SessionUser, hari: number) {
+  const [sumber, sumberBak, sumberInputs, lastSumber, gisTables]: any[] = await Promise.all([
     sql.query('SELECT * FROM dist_sumber ORDER BY id'),
     sql.query('SELECT sumber_id, bak_id FROM dist_sumber_bak'),
     sql.query(
@@ -265,7 +272,12 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
       `SELECT DISTINCT ON (sumber_id) id, sumber_id, waktu, debit_lps, catatan, petugas_nama, is_demo, petugas_id, created_at, diedit_pada, diedit_oleh, sebelum
        FROM dist_sumber_input ORDER BY sumber_id, waktu DESC`,
     ),
+    sql.query(`SELECT
+      to_regclass('public.gis_area') IS NOT NULL AS has_area,
+      to_regclass('public.gis_pelanggan') IS NOT NULL AS has_customers`),
   ]);
+  const hasArea = Boolean(gisTables[0]?.has_area);
+  const hasCustomers = Boolean(gisTables[0]?.has_customers);
   const mapSumber = (s: any) => ({
     id: s.id,
     nama: s.nama,
@@ -288,7 +300,7 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
     bisaEdit: bolehIsi(user, 'sumber') && bolehSumber(user, r.sumber_id) && bolehEdit(user, r),
     edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
   });
-  const [bak, valves, zona, pembacaan, valveInputs]: any[] = await Promise.all([
+  const [bak, valves, zona, pembacaan, valveInputs, areaValveRows, pelangganAreaValveRows]: any[] = await Promise.all([
     sql.query('SELECT * FROM dist_bak ORDER BY id'),
     sql.query('SELECT * FROM dist_valve ORDER BY id'),
     sql.query('SELECT kode_wilayah, valve_id, is_demo FROM dist_zona ORDER BY kode_wilayah'),
@@ -302,6 +314,28 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
        FROM dist_valve_input WHERE waktu > now() - ($1 || ' days')::interval ORDER BY waktu ASC`,
       [String(hari)],
     ),
+    !hasArea ? Promise.resolve([]) : hasCustomers
+      ? sql.query(`
+        SELECT a.id AS area_id, a.valve_id, a.nama, a.jenis, COUNT(p.id)::int AS pelanggan
+        FROM gis_area a
+        LEFT JOIN gis_pelanggan p ON ST_Covers(a.geom, p.geom)
+        WHERE a.valve_id IS NOT NULL
+        GROUP BY a.id
+        ORDER BY a.valve_id, a.nama
+      `)
+      : sql.query(`
+        SELECT a.id AS area_id, a.valve_id, a.nama, a.jenis, 0::int AS pelanggan
+        FROM gis_area a
+        WHERE a.valve_id IS NOT NULL
+        ORDER BY a.valve_id, a.nama
+      `),
+    hasArea && hasCustomers ? sql.query(`
+      SELECT a.valve_id, p.kode_wilayah, COUNT(DISTINCT p.id)::int AS jumlah
+      FROM gis_area a
+      JOIN gis_pelanggan p ON ST_Covers(a.geom, p.geom)
+      WHERE a.valve_id IS NOT NULL
+      GROUP BY a.valve_id, p.kode_wilayah
+    `) : Promise.resolve([]),
   ]);
   // Kondisi valve terakhir tetap dikirim walau di luar rentang, supaya diagnosis tidak kosong.
   const lastValve: any = await sql.query(
@@ -359,10 +393,94 @@ async function readState(sql: Sql, user: SessionUser, hari: number) {
     valves: valves.filter((v: any) => v.aktif).map(mapValve),
     valvesArsip: valves.filter((v: any) => !v.aktif).map(mapValve),
     zona: zona.map((z: any) => ({ kodeWilayah: z.kode_wilayah, valveId: z.valve_id, isDemo: z.is_demo })),
+    areaValve: areaValveRows.map((a: any) => ({
+      areaId: Number(a.area_id),
+      valveId: Number(a.valve_id),
+      nama: a.nama,
+      jenis: a.jenis,
+      pelanggan: Number(a.pelanggan),
+    })),
+    pelangganAreaValve: pelangganAreaValveRows.map((a: any) => ({
+      valveId: Number(a.valve_id),
+      kodeWilayah: a.kode_wilayah,
+      jumlah: Number(a.jumlah),
+    })),
     pembacaan: pembacaan.map(mapReading),
     valveInputs: valveInputs.map(mapValveInput),
     pembacaanTerakhir: lastBak.map(mapReading),
     valveTerakhir: lastValve.map(mapValveInput),
+  };
+}
+
+export async function readPelangganValve(sql: Sql, valveId: number, limit: number, offset: number) {
+  const valveRows: any[] = await sql.query('SELECT id, nama FROM dist_valve WHERE id = $1 AND aktif = TRUE', [valveId]);
+  if (!valveRows.length) return null;
+  const gisTables: any[] = await sql.query(`SELECT
+    to_regclass('public.gis_area') IS NOT NULL AS has_area,
+    to_regclass('public.gis_pelanggan') IS NOT NULL AS has_customers`);
+  const hasArea = Boolean(gisTables[0]?.has_area);
+  const hasCustomers = Boolean(gisTables[0]?.has_customers);
+  const linkedAreas: any[] = hasArea
+    ? await sql.query('SELECT id FROM gis_area WHERE valve_id = $1 LIMIT 1', [valveId])
+    : [];
+  const sumber = linkedAreas.length ? 'area' : 'wilayah';
+  if (!hasCustomers) {
+    return {
+      valve: { id: Number(valveRows[0].id), nama: valveRows[0].nama },
+      sumber,
+      total: 0,
+      ringkasan: [],
+      rows: [],
+    };
+  }
+
+  const ringkasan: any[] = sumber === 'area'
+    ? await sql.query(`
+      SELECT p.kode_wilayah, p.nama_wilayah, COUNT(DISTINCT p.id)::int AS jumlah
+      FROM gis_pelanggan p
+      JOIN gis_area a ON a.valve_id = $1 AND ST_Covers(a.geom, p.geom)
+      GROUP BY p.kode_wilayah, p.nama_wilayah
+      ORDER BY p.kode_wilayah
+    `, [valveId])
+    : await sql.query(`
+      SELECT p.kode_wilayah, p.nama_wilayah, COUNT(*)::int AS jumlah
+      FROM gis_pelanggan p
+      JOIN dist_zona z ON z.valve_id = $1 AND z.kode_wilayah = p.kode_wilayah
+      GROUP BY p.kode_wilayah, p.nama_wilayah
+      ORDER BY p.kode_wilayah
+    `, [valveId]);
+  const total = ringkasan.reduce((sum, row) => sum + Number(row.jumlah || 0), 0);
+  const rows: any[] = limit === 0 ? [] : sumber === 'area'
+    ? await sql.query(`
+      SELECT customer.kode_pelanggan, customer.nama_pelanggan, customer.alamat, customer.kode_wilayah, customer.nama_wilayah,
+             customer.kode_kecamatan, customer.golongan, customer.status_sambungan, customer.latitude, customer.longitude
+      FROM (
+        SELECT DISTINCT ON (p.id)
+               p.kode_pelanggan, p.nama_pelanggan, p.alamat, p.kode_wilayah, p.nama_wilayah, p.kode_kecamatan,
+               p.golongan, p.status_sambungan, ST_Y(p.geom) AS latitude, ST_X(p.geom) AS longitude
+        FROM gis_pelanggan p
+        JOIN gis_area a ON a.valve_id = $1 AND ST_Covers(a.geom, p.geom)
+        ORDER BY p.id, p.kode_pelanggan
+      ) customer
+      ORDER BY customer.kode_pelanggan
+      LIMIT $2 OFFSET $3
+    `, [valveId, limit, offset])
+    : await sql.query(`
+      SELECT p.kode_pelanggan, p.nama_pelanggan, p.alamat, p.kode_wilayah, p.nama_wilayah, p.kode_kecamatan,
+             p.golongan, p.status_sambungan, ST_Y(p.geom) AS latitude, ST_X(p.geom) AS longitude
+      FROM gis_pelanggan p
+      WHERE EXISTS (
+        SELECT 1 FROM dist_zona z WHERE z.valve_id = $1 AND z.kode_wilayah = p.kode_wilayah
+      )
+      ORDER BY p.kode_pelanggan
+      LIMIT $2 OFFSET $3
+    `, [valveId, limit, offset]);
+  return {
+    valve: { id: Number(valveRows[0].id), nama: valveRows[0].nama },
+    sumber,
+    total,
+    ringkasan,
+    rows,
   };
 }
 
@@ -787,6 +905,22 @@ export default async function handler(req: any, res: any) {
         return res.status(403).json({ ok: false, error: 'Akun Anda tidak memiliki akses ke data distribusi.' });
       }
       await ensureTables(sql);
+      if (query.pelanggan_valve !== undefined) {
+        const idText = query.pelanggan_valve;
+        const valveId = /^-?\d+$/.test(idText) ? Number(idText) : NaN;
+        if (!Number.isSafeInteger(valveId) || valveId < 1) {
+          return res.status(400).json({ ok: false, error: 'ID valve harus berupa bilangan bulat.' });
+        }
+        const limit = query.limit === undefined ? 100 : (/^\d+$/.test(query.limit) ? Number(query.limit) : NaN);
+        const offset = query.offset === undefined ? 0 : (/^\d+$/.test(query.offset) ? Number(query.offset) : NaN);
+        if (!Number.isSafeInteger(limit) || limit < 0 || limit > 5000 || !Number.isSafeInteger(offset) || offset < 0) {
+          return res.status(400).json({ ok: false, error: 'Batas halaman atau offset tidak valid.' });
+        }
+
+        const pelanggan = await readPelangganValve(sql, valveId, limit, offset);
+        if (!pelanggan) return res.status(404).json({ ok: false, error: 'Valve tidak ditemukan.' });
+        return res.status(200).json({ ok: true, ...pelanggan });
+      }
       // Versi dibaca sebelum isinya: bila ada input masuk di antaranya, pemeriksaan berikutnya memuat ulang.
       const versi = await bacaVersi(sql);
       if (query.versi === '1') return res.status(200).json({ ok: true, versi });

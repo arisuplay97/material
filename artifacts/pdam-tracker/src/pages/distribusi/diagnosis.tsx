@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'wouter';
 import { toast } from 'sonner';
+import { Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePdamData } from '@/hooks/usePdamData';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PelangganAreaPanel } from '@/components/map/PelangganAreaPanel';
 import { FIELD, LoadState, MUTED, PAGE, PANEL, PageHeader, PilihBak, ROW, Stat, StatusDot, TD, TH } from '@/components/distribusi/parts';
 import {
   TINGKAT_LABEL,
@@ -18,6 +20,7 @@ import {
   meterKeCmTeks,
   diagnosa,
   kirimDistribusi,
+  pelangganValve,
   pasokanBak,
   rekomendasi,
   ringkasSemuaBak,
@@ -40,6 +43,7 @@ export default function DiagnosisDistribusi() {
   const [catatan, setCatatan] = useState('');
   const [pesan, setPesan] = useState<string | null>(null);
   const [menyimpan, setMenyimpan] = useState(false);
+  const [pelangganValveDipilih, setPelangganValveDipilih] = useState<{ id: number; nama: string } | null>(null);
 
   const [bak, pilihBak] = useBakTerpilih(data?.bak);
   const lokasi = useMemo(() => (data ? ringkasSemuaBak(data) : []), [data]);
@@ -65,6 +69,10 @@ export default function DiagnosisDistribusi() {
     for (const c of pelanggan) m.set(c.kode_wilayah, (m.get(c.kode_wilayah) || 0) + 1);
     return m;
   }, [pelanggan]);
+  const hitunganPelangganValve = useMemo(
+    () => pelangganValve(data ?? { zona: [], areaValve: [], pelangganAreaValve: [] }, jumlahPerWilayah),
+    [data, jumlahPerWilayah],
+  );
   const namaWilayah = useMemo(() => new Map(wilayah.map((w) => [w.kode, w.nama])), [wilayah]);
 
   const h = tinggi.trim() === '' ? null : cmKeMeter(tinggi);
@@ -89,11 +97,11 @@ export default function DiagnosisDistribusi() {
     const sebelumnya = baca[baca.length - 2] ?? null;
     const tersimpan = new Map<number, number>();
     for (const v of valves) if (valveTerakhir.has(v.id)) tersimpan.set(v.id, valveTerakhir.get(v.id)!.putaran);
-    const pelangganPerValve = new Map<number, number>();
-    const milikBak = new Set(valves.map((v) => v.id));
-    for (const z of data.zona) if (milikBak.has(z.valveId)) pelangganPerValve.set(z.valveId, (pelangganPerValve.get(z.valveId) || 0) + (jumlahPerWilayah.get(z.kodeWilayah) || 0));
+    const pelangganPerValve = new Map(
+      [...hitunganPelangganValve].map(([id, hitungan]) => [id, hitungan.jumlah]),
+    );
     return rekomendasi(bak, terakhir, sebelumnya, valves, tersimpan, pelangganPerValve);
-  }, [data, bak, valves, valveTerakhir, jumlahPerWilayah]);
+  }, [data, bak, valves, valveTerakhir, hitunganPelangganValve]);
 
   if (!data || !bak) {
     return (
@@ -116,12 +124,28 @@ export default function DiagnosisDistribusi() {
   const bolehInput = bolehBak || bolehValve;
 
   const total: Record<Tingkat, number> = { normal: 0, waspada: 0, terganggu: 0 };
-  for (const [kode, t] of hasil.perWilayah) total[t] += jumlahPerWilayah.get(kode) || 0;
-  const pelangganValve = (kode: string[]) => kode.reduce((n, k) => n + (jumlahPerWilayah.get(k) || 0), 0);
+  for (const hasilValve of hasil.valves) {
+    total[hasilValve.tingkat] += hitunganPelangganValve.get(hasilValve.valve.id)?.jumlah ?? 0;
+  }
   const zonaTerdampak = hasil.valves
     .filter((v) => v.tingkat !== 'normal')
-    .flatMap((v) => v.zona.map((kode) => ({ kode, valve: v.valve.nama, tingkat: v.tingkat })))
-    .sort((a, b) => (jumlahPerWilayah.get(b.kode) || 0) - (jumlahPerWilayah.get(a.kode) || 0));
+    .flatMap((v) => {
+      const hitungan = hitunganPelangganValve.get(v.valve.id);
+      const kodeWilayah = new Set([
+        ...v.zona,
+        ...(hitungan?.sumber === 'area' ? hitungan.perWilayah.keys() : []),
+      ]);
+      return [...kodeWilayah].map((kode) => ({
+        kode,
+        valve: v.valve.nama,
+        valveId: v.valve.id,
+        tingkat: v.tingkat,
+        sumber: hitungan?.sumber ?? 'wilayah',
+        pelanggan: hitungan?.perWilayah.get(kode) ?? 0,
+        jumlahWilayah: jumlahPerWilayah.get(kode) ?? 0,
+      }));
+    })
+    .sort((a, b) => b.pelanggan - a.pelanggan);
   const kata = cari.trim().toLowerCase();
   const zonaTampil = kata
     ? zonaTerdampak.filter((z) => (z.kode + ' ' + (namaWilayah.get(z.kode) || '') + ' ' + z.valve).toLowerCase().includes(kata))
@@ -333,10 +357,15 @@ export default function DiagnosisDistribusi() {
                     <th className={cn(TH, 'hidden sm:table-cell')}>Penyebab</th>
                     <th className={cn(TH, 'text-right hidden sm:table-cell')}>Wilayah</th>
                     <th className={cn(TH, 'text-right')}>Pelanggan</th>
+                    <th className={TH}>Daftar</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {hasil.valves.map((r) => (
+                      {hasil.valves.map((r) => {
+                        const hitungan = hitunganPelangganValve.get(r.valve.id) ?? {
+                          sumber: 'wilayah' as const, jumlah: 0, perWilayah: new Map<string, number>(), areas: [],
+                        };
+                        return (
                     <tr key={r.valve.id} className={ROW}>
                       <td className={cn(TD, 'font-medium whitespace-nowrap')}>{r.valve.nama}</td>
                       <td className={cn(TD, 'text-right tabular-nums whitespace-nowrap')}>
@@ -345,9 +374,26 @@ export default function DiagnosisDistribusi() {
                       <td className={TD}><StatusDot tingkat={r.tingkat} label={TINGKAT_LABEL[r.tingkat]} /></td>
                       <td className={cn(TD, 'hidden sm:table-cell', MUTED)}>{r.alasan}</td>
                       <td className={cn(TD, 'text-right tabular-nums hidden sm:table-cell')}>{r.zona.length}</td>
-                      <td className={cn(TD, 'text-right tabular-nums font-medium')}>{angka(pelangganValve(r.zona), 0)}</td>
+                      <td className={cn(TD, 'text-right tabular-nums font-medium')}>
+                        {angka(hitungan.jumlah, 0)}
+                        <div className={cn('text-[11px] font-normal', MUTED)}>{hitungan.sumber === 'area' ? 'dari polygon' : 'perkiraan wilayah'}</div>
+                      </td>
+                      <td className={TD}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 gap-1 px-2 text-[11px]"
+                          disabled={hitungan.jumlah === 0}
+                          onClick={() => setPelangganValveDipilih({ id: r.valve.id, nama: r.valve.nama })}
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                          Lihat
+                        </Button>
+                      </td>
                     </tr>
-                  ))}
+                        );
+                      })}
                 </tbody>
               </table>
             </div>
@@ -357,7 +403,7 @@ export default function DiagnosisDistribusi() {
             <div className="px-5 py-3.5 flex flex-wrap items-end justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold">Wilayah terdampak di {bak.nama}</h2>
-                <p className={cn('mt-0.5 text-[12.5px]', MUTED)}>Perkiraan per zona. Semua pelanggan dalam satu kode wilayah dianggap terkena dampak yang sama.</p>
+                <p className={cn('mt-0.5 text-[12.5px]', MUTED)}>Valve dengan polygon dihitung dari pelanggan di dalam polygon layanan; tanpa polygon, seluruh pelanggan dalam kode wilayah dianggap terdampak.</p>
               </div>
               {zonaTerdampak.length > 5 && (
                 <Input
@@ -383,12 +429,14 @@ export default function DiagnosisDistribusi() {
                 </thead>
                 <tbody>
                   {zonaTampil.map((z) => (
-                    <tr key={z.kode} className={ROW}>
+                    <tr key={`${z.valveId}:${z.kode}`} className={ROW}>
                       <td className={cn(TD, 'tabular-nums')}>{z.kode}</td>
                       <td className={TD}>{namaWilayah.get(z.kode) || '-'}</td>
                       <td className={cn(TD, MUTED)}>{z.valve}</td>
                       <td className={TD}><StatusDot tingkat={z.tingkat} label={TINGKAT_LABEL[z.tingkat]} /></td>
-                      <td className={cn(TD, 'text-right tabular-nums font-medium')}>{angka(jumlahPerWilayah.get(z.kode) || 0, 0)}</td>
+                      <td className={cn(TD, 'text-right tabular-nums font-medium')}>
+                        {angka(z.pelanggan, 0)}{z.sumber === 'area' ? ` dari ${angka(z.jumlahWilayah, 0)}` : ''}
+                      </td>
                     </tr>
                   ))}
                   {zonaTampil.length === 0 && (
@@ -402,6 +450,12 @@ export default function DiagnosisDistribusi() {
           </section>
         </div>
       </div>
+      {pelangganValveDipilih && (
+        <PelangganAreaPanel
+          sumber={{ type: 'valve', ...pelangganValveDipilih }}
+          onClose={() => setPelangganValveDipilih(null)}
+        />
+      )}
     </div>
   );
 }

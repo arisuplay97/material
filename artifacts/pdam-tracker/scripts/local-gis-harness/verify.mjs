@@ -4,8 +4,15 @@ import { Pool } from 'pg';
 const origin = process.env.LOCAL_GIS_API_ORIGIN || 'http://127.0.0.1:4171';
 const databaseUrl = process.env.PDAM_LOCAL_PG_URL || 'postgresql://postgres:x@127.0.0.1:55432/postgres';
 const pool = new Pool({ connectionString: databaseUrl, max: 2 });
-const created = { gis_pipa: new Set(), gis_aksesoris: new Set(), gis_area: new Set() };
+const created = {
+  gis_pipa: new Set(),
+  gis_aksesoris: new Set(),
+  gis_area: new Set(),
+  dist_bak: new Set(),
+  dist_valve: new Set(),
+};
 const createdCustomerCodes = new Set();
+const createdZoneCodes = new Set();
 let createdCustomerTable = false;
 
 function square(west, south, east, north) {
@@ -108,6 +115,9 @@ async function deleteById(table, id) {
 async function cleanup() {
   if (createdCustomerCodes.size) {
     await pool.query('DELETE FROM gis_pelanggan WHERE kode_pelanggan = ANY($1::varchar[])', [[...createdCustomerCodes]]);
+  }
+  if (createdZoneCodes.size) {
+    await pool.query('DELETE FROM dist_zona WHERE kode_wilayah = ANY($1::varchar[])', [[...createdZoneCodes]]);
   }
   for (const [table, idsSet] of Object.entries(created)) {
     const ids = [...idsSet];
@@ -212,6 +222,136 @@ async function testPelangganArea() {
   expectStatus(guest, 403, 'guest area customer access');
 }
 
+async function testPelangganValve() {
+  await ensureCustomerFixtureTable();
+  const suffix = Date.now();
+  const kodeWilayah = `VV${suffix}`;
+  const fixtures = [
+    [`VERIFY-VALVE-CUST-${suffix}-1`, -100.000, 35.000],
+    [`VERIFY-VALVE-CUST-${suffix}-2`, -100.005, 35.004],
+    [`VERIFY-VALVE-CUST-${suffix}-3`, -99.980, 35.009],
+    [`VERIFY-VALVE-CUST-${suffix}-4`, -99.975, 35.012],
+  ];
+  const customerValues = [];
+  const customerPlaceholders = fixtures.map(([kode, longitude, latitude], index) => {
+    const offset = index * 10;
+    customerValues.push(
+      kode, `Fixture valve ${index + 1}`, 'Jalan Harness Valve', kodeWilayah,
+      'Wilayah Harness Valve', '07', 'R1', 'Aktif', longitude, latitude,
+    );
+    return `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${offset + 5},$${offset + 6},$${offset + 7},$${offset + 8},ST_SetSRID(ST_MakePoint($${offset + 9},$${offset + 10}),4326))`;
+  });
+  await pool.query(`
+    INSERT INTO gis_pelanggan
+      (kode_pelanggan,nama_pelanggan,alamat,kode_wilayah,nama_wilayah,kode_kecamatan,golongan,status_sambungan,geom)
+    VALUES ${customerPlaceholders.join(',')}
+  `, customerValues);
+  fixtures.forEach(([kode]) => createdCustomerCodes.add(kode));
+
+  const bakResult = await pool.query(
+    `INSERT INTO dist_bak (nama,tinggi_m,luas_dasar_m2,batas_bawah_m,batas_atas_m,is_demo)
+     VALUES ($1,6,200,1.2,5.4,FALSE) RETURNING id`,
+    [`Harness bak valve ${suffix}`],
+  );
+  const bakId = Number(bakResult.rows[0].id);
+  created.dist_bak.add(bakId);
+  const valveAResult = await pool.query(
+    `INSERT INTO dist_valve (bak_id,nama,putaran_penuh,is_demo)
+     VALUES ($1,$2,12,FALSE) RETURNING id`,
+    [bakId, `Harness valve area ${suffix}`],
+  );
+  const valveA = Number(valveAResult.rows[0].id);
+  created.dist_valve.add(valveA);
+  const valveBResult = await pool.query(
+    `INSERT INTO dist_valve (bak_id,nama,putaran_penuh,is_demo)
+     VALUES ($1,$2,12,FALSE) RETURNING id`,
+    [bakId, `Harness valve wilayah ${suffix}`],
+  );
+  const valveB = Number(valveBResult.rows[0].id);
+  created.dist_valve.add(valveB);
+  await pool.query(
+    'INSERT INTO dist_zona (kode_wilayah,valve_id,is_demo) VALUES ($1,$2,FALSE)',
+    [kodeWilayah, valveB],
+  );
+  createdZoneCodes.add(kodeWilayah);
+
+  const areaResult = await pool.query(`
+    INSERT INTO gis_area (jenis,kode,nama,kode_wilayah,kode_kecamatan,warna,atribut,geom,valve_id)
+    VALUES (
+      'zona',$1,$2,$3,'07','#059669','{}'::jsonb,
+      ST_Multi(ST_GeomFromGeoJSON($4))::geometry(MultiPolygon,4326),$5
+    )
+    RETURNING id
+  `, [
+    `VERIFY-VALVE-AREA-${suffix}`,
+    `Harness area valve ${suffix}`,
+    kodeWilayah,
+    JSON.stringify(square(-100.010, 34.995, -99.990, 35.010)),
+    valveA,
+  ]);
+  const areaId = Number(areaResult.rows[0].id);
+  created.gis_area.add(areaId);
+
+  const state = await request('/api/distribusi?hari=31');
+  expectOk(state, 'GET distribution state with valve-linked area counts');
+  const areaValve = state.data.areaValve.find((area) => Number(area.valveId) === valveA);
+  assert.ok(areaValve, 'readState contains the linked service area');
+  assert.equal(Number(areaValve.areaId), areaId);
+  assert.equal(Number(areaValve.pelanggan), 2, 'readState counts customers inside the linked area');
+  assert.deepEqual(
+    state.data.pelangganAreaValve
+      .filter((row) => Number(row.valveId) === valveA)
+      .map((row) => [row.kodeWilayah, Number(row.jumlah)]),
+    [[kodeWilayah, 2]],
+    'readState aggregates unique area customers by valve and wilayah',
+  );
+
+  const detailArea = await request(`/api/distribusi?pelanggan_valve=${valveA}`);
+  expectOk(detailArea, 'GET valve customers from area');
+  assert.equal(detailArea.data.valve.nama, `Harness valve area ${suffix}`);
+  assert.equal(detailArea.data.sumber, 'area');
+  assert.equal(detailArea.data.total, 2);
+  assert.equal(detailArea.data.rows.length, 2);
+  assert.deepEqual(
+    Object.keys(detailArea.data.rows[0]).sort(),
+    [
+      'alamat', 'golongan', 'kode_kecamatan', 'kode_pelanggan', 'kode_wilayah',
+      'latitude', 'longitude', 'nama_pelanggan', 'nama_wilayah', 'status_sambungan',
+    ].sort(),
+    'valve detail rows contain only the documented columns',
+  );
+  assert.deepEqual(
+    detailArea.data.rows.map((row) => row.kode_pelanggan),
+    fixtures.slice(0, 2).map(([kode]) => kode),
+  );
+  assert.equal(detailArea.data.ringkasan.reduce((sum, row) => sum + Number(row.jumlah), 0), 2);
+
+  const detailAreaNoRows = await request(`/api/distribusi?pelanggan_valve=${valveA}&limit=0`);
+  expectOk(detailAreaNoRows, 'GET area valve summary without rows');
+  assert.equal(detailAreaNoRows.data.total, 2);
+  assert.equal(detailAreaNoRows.data.rows.length, 0);
+  assert.equal(detailAreaNoRows.data.ringkasan.length, 1);
+
+  const detailWilayah = await request(`/api/distribusi?pelanggan_valve=${valveB}`);
+  expectOk(detailWilayah, 'GET valve customers from wilayah fallback');
+  assert.equal(detailWilayah.data.sumber, 'wilayah');
+  assert.equal(detailWilayah.data.total, 4);
+  assert.equal(detailWilayah.data.rows.length, 4);
+
+  expectStatus(await request('/api/distribusi?pelanggan_valve=not-an-id'), 400, 'invalid valve ID');
+  expectStatus(await request('/api/distribusi?pelanggan_valve=999999999'), 404, 'missing valve ID');
+  expectStatus(
+    await request(`/api/distribusi?pelanggan_valve=${valveA}&limit=5001`),
+    400,
+    'valve customer limit over maximum',
+  );
+  expectStatus(
+    await request(`/api/distribusi?pelanggan_valve=${valveA}`, 'GET', undefined, { 'x-local-role': 'guest' }),
+    403,
+    'guest valve customer access',
+  );
+}
+
 async function testCrudAndUndo(table, geometry, properties) {
   const createdFeature = await add(table, geometry, properties);
   const version = (await featureById(table, createdFeature.id)).properties.diubah_pada;
@@ -281,10 +421,16 @@ async function testAreaMetrics() {
 }
 
 async function testOverlap() {
+  const overlapBase = await add(
+    'gis_area',
+    square(-80.010, 19.990, -80.000, 20.000),
+    { jenis: 'zona', kode: 'VERIFY-OVERLAP-BASE', nama: 'Harness overlap base' },
+  );
+  const clippedGeometry = square(-80.005, 19.985, -79.995, 19.995);
   const clipped = await request('/api/gis/edit', 'POST', {
     aksi: 'tambah',
     tabel: 'gis_area',
-    geometry: square(116.263, -8.704, 116.274, -8.697),
+    geometry: clippedGeometry,
     properties: { jenis: 'zona', kode: 'VERIFY-CLIP', nama: 'Harness overlap clip' },
     hindari_tumpang: true,
   });
@@ -293,7 +439,7 @@ async function testOverlap() {
   created.gis_area.add(clippedId);
   assert.ok(Number(clipped.data.clipped_m2) > 0, 'add returns clipped area');
   const originalArea = await pool.query('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) AS area', [
-    JSON.stringify(square(116.263, -8.704, 116.274, -8.697)),
+    JSON.stringify(clippedGeometry),
   ]);
   const clippedArea = await pool.query('SELECT ST_Area(geom::geography) AS area FROM gis_area WHERE id=$1', [clippedId]);
   assert.ok(Number(clippedArea.rows[0].area) < Number(originalArea.rows[0].area));
@@ -301,7 +447,7 @@ async function testOverlap() {
   const fullyCovered = await request('/api/gis/edit', 'POST', {
     aksi: 'tambah',
     tabel: 'gis_area',
-    geometry: square(116.258, -8.698, 116.268, -8.706),
+    geometry: square(-80.010, 19.990, -80.000, 20.000),
     properties: { jenis: 'zona', kode: 'VERIFY-COVERED', nama: 'Harness covered' },
     hindari_tumpang: true,
   });
@@ -310,7 +456,7 @@ async function testOverlap() {
 
   const updateTarget = await add(
     'gis_area',
-    square(116.31, -8.75, 116.315, -8.745),
+    square(-80.040, 19.960, -80.035, 19.965),
     { jenis: 'zona', kode: 'VERIFY-UPDATE-CLIP', nama: 'Harness update overlap' },
   );
   const version = (await featureById('gis_area', updateTarget.id)).properties.diubah_pada;
@@ -319,7 +465,7 @@ async function testOverlap() {
     tabel: 'gis_area',
     id: updateTarget.id,
     diubah_pada: version,
-    geometry: square(116.253, -8.711, 116.287, -8.690),
+    geometry: square(-80.015, 19.985, -79.995, 20.005),
     hindari_tumpang: true,
   });
   expectOk(updated, 'overlap clipping on update');
@@ -504,6 +650,7 @@ async function run() {
   expectStatus(nonAdminEdit, 403, 'master-module non-admin edit access');
 
   await testPelangganArea();
+  await testPelangganValve();
 
   const baseArea = await add(
     'gis_area',
@@ -533,7 +680,7 @@ async function run() {
   const history = await request('/api/gis/edit?riwayat=1');
   expectOk(history, 'final edit history');
   assert.ok(history.data.riwayat.length <= 50);
-  console.log('PostGIS GIS API verification passed: schema, GET/signature, CRUD, conflicts, audit, undo, import, overlap, metrics, polygon customer counts, split, merge, admin guard, and guest/replacement guards.');
+  console.log('PostGIS GIS API verification passed: schema, GET/signature, CRUD, conflicts, audit, undo, import, overlap, metrics, polygon customer counts, valve area/fallback counts and pagination, split, merge, admin guard, and guest/replacement guards.');
 }
 
 try {
