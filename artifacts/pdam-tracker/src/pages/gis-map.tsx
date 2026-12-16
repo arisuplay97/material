@@ -3423,7 +3423,7 @@ export default function GisMap() {
           {showLegend ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
         </Button>
 
-        {user?.role === 'admin' && !user.tamu && (
+        {mapEngine === 'maplibre' && user?.role === 'admin' && !user.tamu && (
           <Button
             variant={digitasiPanelOpen ? 'default' : 'outline'}
             size="sm"
