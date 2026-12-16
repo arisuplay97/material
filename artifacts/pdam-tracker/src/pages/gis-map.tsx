@@ -1886,8 +1886,13 @@ export default function GisMap() {
   const pilihAlatGis = useCallback((tool: AlatGis) => {
     setPrintPrefill(null);
     if (tool === 'impact') setQgisLayerActive(true);
-    setActiveGisTool((active) => active === tool ? null : tool);
-  }, []);
+    if (activeGisTool === tool) {
+      setActiveGisTool(null);
+      return;
+    }
+    setDigitasiPanelOpen(false);
+    setActiveGisTool(tool);
+  }, [activeGisTool]);
   const tutupAlatGis = useCallback(() => {
     setActiveGisTool(null);
     setPrintPrefill(null);

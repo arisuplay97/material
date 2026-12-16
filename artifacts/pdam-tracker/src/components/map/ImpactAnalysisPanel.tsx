@@ -317,7 +317,7 @@ export function ImpactAnalysisPanel({
   return (
     <section
       aria-label="Analisis terdampak"
-      className="absolute left-[4.5rem] top-28 z-[55] hidden w-[min(22rem,calc(100vw-6rem))] max-h-[calc(100vh-13rem)] flex-col overflow-hidden rounded-2xl border border-white/80 bg-white/95 shadow-xl shadow-slate-900/15 backdrop-blur-xl lg:flex"
+      className="absolute left-[4.5rem] top-28 z-[55] hidden w-[min(20rem,calc(100vw-6rem))] max-h-[calc(100vh-13rem)] flex-col overflow-hidden rounded-2xl border border-white/80 bg-white/95 shadow-xl shadow-slate-900/15 backdrop-blur-xl lg:flex"
     >
       <header className="flex items-start justify-between border-b border-slate-100 px-4 py-3">
         <div className="flex items-center gap-2.5">
