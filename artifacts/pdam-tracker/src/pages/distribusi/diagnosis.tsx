@@ -373,7 +373,7 @@ export default function DiagnosisDistribusi() {
                       </td>
                       <td className={TD}><StatusDot tingkat={r.tingkat} label={TINGKAT_LABEL[r.tingkat]} /></td>
                       <td className={cn(TD, 'hidden sm:table-cell', MUTED)}>{r.alasan}</td>
-                      <td className={cn(TD, 'text-right tabular-nums hidden sm:table-cell')}>{r.zona.length}</td>
+                      <td className={cn(TD, 'text-right tabular-nums hidden sm:table-cell')}>{hitungan.sumber === 'area' ? hitungan.perWilayah.size : r.zona.length}</td>
                       <td className={cn(TD, 'text-right tabular-nums font-medium')}>
                         {angka(hitungan.jumlah, 0)}
                         <div className={cn('text-[11px] font-normal', MUTED)}>{hitungan.sumber === 'area' ? 'dari polygon' : 'perkiraan wilayah'}</div>
