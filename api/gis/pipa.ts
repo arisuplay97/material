@@ -372,8 +372,7 @@ export async function handleGisPipa(req: any, res: any, sql: any, sessionUser: a
           },
         });
       }
-    }
-    if (availableTables.has('gis_pipa')) {
+    } else if (availableTables.has('gis_pipa')) {
       const pipeRows = await sql.query(`
         SELECT 
           id,
