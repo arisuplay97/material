@@ -108,6 +108,7 @@ export interface MapLibrePrimaryMapProps {
   getFeatureLayerKey: (feature: any) => string;
   onMapReady?: (map: maplibregl.Map | null) => void;
   onFeatureClick?: (feature: any) => void;
+  suppressGisPopups?: boolean;
 }
 
 // Strict boundary for Pulau Lombok, NTB in MapLibre [ [west, south], [east, north] ] ([lng, lat])
@@ -493,6 +494,7 @@ export default function MapLibrePrimaryMap({
   getFeatureLayerKey,
   onMapReady,
   onFeatureClick,
+  suppressGisPopups = false,
 }: MapLibrePrimaryMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instantCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -828,6 +830,8 @@ export default function MapLibrePrimaryMap({
   onKlikValveRef.current = onKlikValve;
   const onFeatureClickRef = useRef(onFeatureClick);
   onFeatureClickRef.current = onFeatureClick;
+  const suppressGisPopupsRef = useRef(suppressGisPopups);
+  suppressGisPopupsRef.current = suppressGisPopups;
 
   const { qgisPipesGeoJson, qgisValvesGeoJson } = useMemo(() => {
     const pipeFeatures: any[] = [];
@@ -1759,6 +1763,7 @@ export default function MapLibrePrimaryMap({
         if (layerId === 'pdam-gis-area-fill') {
           const feature = { type: 'Feature', geometry: topFeature.geometry, properties: props };
           onFeatureClickRef.current?.(feature);
+          if (suppressGisPopupsRef.current && props._tabel) return;
           const fields: [string, unknown][] = [
             ['Jenis', props.jenis],
             ['Nama', props.nama],
@@ -1832,6 +1837,7 @@ export default function MapLibrePrimaryMap({
         if (layerId === 'pdam-qgis-valves-circle' || layerId === 'pdam-qgis-pipes-line') {
           const feature = { type: 'Feature', geometry: topFeature.geometry, properties: props };
           onFeatureClickRef.current?.(feature);
+          if (suppressGisPopupsRef.current && props._tabel) return;
           const isPoint = layerId === 'pdam-qgis-valves-circle';
           // Klik reservoir atau BPT menyorot pipa yang kolom sumbernya menunjuk ke titik itu; klik lagi mematikannya.
           if (isPoint && (props._kat === 'reservoir' || props._kat === 'bpt')) {

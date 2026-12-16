@@ -169,6 +169,15 @@ function formatKeliling(value: number) {
   return `keliling ${Math.round(value).toLocaleString('id-ID')} m`;
 }
 
+function metrikAreaTersimpan(result: any) {
+  const properties = result?.feature?.properties;
+  if (properties?.luas_m2 == null || properties?.keliling_m == null) return null;
+  const luas = Number(properties.luas_m2);
+  const keliling = Number(properties.keliling_m);
+  if (!Number.isFinite(luas) || !Number.isFinite(keliling)) return null;
+  return `${formatLuas(luas)} · ${formatKeliling(keliling)}`;
+}
+
 export interface DigitasiPanelProps {
   map: MapLibreMap | null;
   features: Fitur[];
@@ -181,9 +190,11 @@ export interface DigitasiPanelProps {
   bak: Array<{ id: number; nama?: string; nama_bak?: string }>;
   onReload: () => Promise<void> | void;
   onCloseFeaturePopup?: () => void;
+  onPanelOpenChange?: (opened: boolean) => void;
+  onEditModeChange?: (editing: boolean) => void;
 }
 
-export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandled, pelanggan, customerFilterLabel, wilayah, valves, bak, onReload, onCloseFeaturePopup }: DigitasiPanelProps) {
+export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandled, pelanggan, customerFilterLabel, wilayah, valves, bak, onReload, onCloseFeaturePopup, onPanelOpenChange, onEditModeChange }: DigitasiPanelProps) {
   const [opened, setOpened] = useState(false);
   const [mode, setMode] = useState<ModeDigitasi>(null);
   const [drawReady, setDrawReady] = useState(false);
@@ -290,6 +301,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
     const draw = drawRef.current;
     const snapshot = draw?.getSnapshotFeature(id);
     if (!snapshot) return;
+    if (snapshot.properties?.mode === 'edit-bentuk') return;
     drawingFeatureIds.current = [id];
     if (snapshot.properties?.mode === 'draw-split') {
       const target = splitAreaRef.current;
@@ -437,6 +449,10 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
   }, [opened, map, finishDrawing]);
 
   useEffect(() => {
+    onEditModeChange?.(opened && mode === 'edit');
+  }, [opened, mode, onEditModeChange]);
+
+  useEffect(() => {
     if (!opened || !drawReady || !map) return;
     const cancel = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -559,6 +575,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
   const simpan = async (): Promise<void> => {
     if (!formFeature) return;
     setBusy(true);
+    let tersimpan = false;
     try {
       if (formFeature.properties?._tabel) {
         const drawIds: Array<string | number> = formFeature.properties._drawIds || [];
@@ -580,10 +597,13 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
           ...(formTable === 'gis_area' ? { hindari_tumpang: hindariTumpang } : {}),
         });
         if (!ok) return;
+        tersimpan = true;
+        const metrikTersimpan = formTable === 'gis_area' ? metrikAreaTersimpan(ok) : null;
+        const infoMetrik = metrikTersimpan ? ` Nilai tersimpan: ${metrikTersimpan}.` : '';
         if (formTable === 'gis_area' && Number(ok.clipped_m2) > 0) {
-          toast.success(`Area dirapikan; ${Number(ok.clipped_m2).toLocaleString('id-ID', { maximumFractionDigits: 1 })} m² tumpang tindih dipangkas.`);
+          toast.success(`Area dirapikan; ${Number(ok.clipped_m2).toLocaleString('id-ID', { maximumFractionDigits: 1 })} m² tumpang tindih dipangkas.${infoMetrik}`);
         } else {
-          toast.success('Bentuk dan atribut objek berhasil disimpan.');
+          toast.success(`Bentuk dan atribut objek berhasil disimpan.${infoMetrik}`);
         }
       } else {
         const checked = validateGeometry(formFeature.geometry, formTable);
@@ -599,23 +619,29 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
           ...(formTable === 'gis_area' ? { hindari_tumpang: hindariTumpang } : {}),
         });
         if (!ok) return;
+        tersimpan = true;
+        const metrikTersimpan = formTable === 'gis_area' ? metrikAreaTersimpan(ok) : null;
+        const infoMetrik = metrikTersimpan ? ` Nilai tersimpan: ${metrikTersimpan}.` : '';
         if (formTable === 'gis_area' && Number(ok.clipped_m2) > 0) {
-          toast.success(`Area baru disimpan; ${Number(ok.clipped_m2).toLocaleString('id-ID', { maximumFractionDigits: 1 })} m² tumpang tindih dipangkas.`);
+          toast.success(`Area baru disimpan; ${Number(ok.clipped_m2).toLocaleString('id-ID', { maximumFractionDigits: 1 })} m² tumpang tindih dipangkas.${infoMetrik}`);
         } else {
-          toast.success('Objek baru berhasil ditambahkan.');
+          toast.success(`Objek baru berhasil ditambahkan.${infoMetrik}`);
         }
       }
-      if (drawingFeatureIds.current.length > 0) drawRef.current?.removeFeatures(drawingFeatureIds.current);
+      const featureIds = [...drawingFeatureIds.current];
       drawingFeatureIds.current = [];
       setFormFeature(null);
       setGeometryEditFeature(null);
       setMode(null);
       setLiveMeasure(null);
       setSplitArea(null);
-      drawRef.current?.setMode('edit-bentuk');
+      try {
+        if (featureIds.length > 0) drawRef.current?.removeFeatures(featureIds);
+        drawRef.current?.setMode('edit-bentuk');
+      } catch {}
       await onReloadRef.current();
     } catch {
-      toast.error('Koneksi terganggu. Perubahan belum tersimpan.');
+      toast.error(tersimpan ? 'Perubahan tersimpan, tetapi peta gagal dimuat ulang.' : 'Koneksi terganggu. Perubahan belum tersimpan.');
     } finally {
       setBusy(false);
     }
@@ -824,13 +850,18 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
     </button>
   );
 
+  const ubahPanelTerbuka = (value: boolean) => {
+    setOpened(value);
+    onPanelOpenChange?.(value);
+  };
+
   return (
     <>
-      <div className="fixed right-5 top-24 z-[1100] hidden lg:block">
+      <div className="fixed right-16 top-24 z-[1100] hidden lg:block">
         {!opened ? (
           <button
             type="button"
-            onClick={() => setOpened(true)}
+            onClick={() => ubahPanelTerbuka(true)}
             className="flex items-center gap-2.5 rounded-2xl border border-white/80 bg-white/95 px-4 py-3 text-sm font-bold text-slate-800 shadow-[0_12px_35px_rgba(15,23,42,0.2)] backdrop-blur transition hover:-translate-y-0.5 hover:bg-white"
           >
             <span className="grid h-8 w-8 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><PenTool className="h-4 w-4" /></span>
@@ -844,7 +875,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
                 <div className="flex items-center gap-2 text-sm font-bold text-slate-900"><PenTool className="h-4 w-4 text-emerald-700" /> Ruang digitasi</div>
                 <p className="mt-1 text-[11px] text-slate-500">Perubahan tersimpan langsung ke GIS bersama.</p>
               </div>
-              <button type="button" onClick={() => setOpened(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-slate-700" aria-label="Tutup digitasi"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => ubahPanelTerbuka(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-slate-700" aria-label="Tutup digitasi"><X className="h-4 w-4" /></button>
             </header>
             <div className="max-h-[calc(100vh-12rem)] space-y-3 overflow-y-auto p-3.5">
               {!drawReady ? <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">Menyiapkan alat gambar…</div> : null}
@@ -877,7 +908,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
                           : 'Pilih area GIS pada peta, lalu gambar garis potong hingga melewati batas area.'
                         : 'Klik untuk membentuk area, lalu klik titik awal untuk menutup poligon.'}
                   {liveMeasure && mode !== 'aksesoris' ? (
-                    <div className="mt-1 flex items-center gap-1.5 font-semibold"><Ruler className="h-3.5 w-3.5" /> {liveMeasure.luasM2 > 0 ? `${formatLuas(liveMeasure.luasM2)} · ` : ''}{formatKeliling(liveMeasure.kelilingM)}</div>
+                    <div className="mt-1 flex items-center gap-1.5 font-semibold"><Ruler className="h-3.5 w-3.5" /> ≈ {liveMeasure.luasM2 > 0 ? `${formatLuas(liveMeasure.luasM2)} · ` : ''}{formatKeliling(liveMeasure.kelilingM)}</div>
                   ) : null}
                   <span className="ml-1 text-emerald-700">Esc untuk membatalkan.</span>
                 </div>
@@ -934,7 +965,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
               {geometryEditFeature ? (
                 <div className="flex gap-2 rounded-xl border border-emerald-100 bg-emerald-50 p-2">
                   <div className="min-w-0 flex-1">
-                    {liveMeasure ? <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-emerald-900"><Ruler className="h-3 w-3" /> {liveMeasure.luasM2 > 0 ? `${formatLuas(liveMeasure.luasM2)} · ` : ''}{formatKeliling(liveMeasure.kelilingM)}</div> : null}
+                    {liveMeasure ? <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-emerald-900"><Ruler className="h-3 w-3" /> ≈ {liveMeasure.luasM2 > 0 ? `${formatLuas(liveMeasure.luasM2)} · ` : ''}{formatKeliling(liveMeasure.kelilingM)}</div> : null}
                     <button type="button" onClick={() => { setFormTable(geometryEditFeature.properties._tabel); setForm(geometryEditFeature.properties); if (geometryEditFeature.properties._tabel === 'gis_area') setHindariTumpang(true); setFormFeature(geometryEditFeature); }} className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800"><Check className="h-3.5 w-3.5" /> Simpan bentuk</button>
                   </div>
                   <button type="button" onClick={() => { drawRef.current?.removeFeatures(drawingFeatureIds.current); drawingFeatureIds.current = []; setGeometryEditFeature(null); setLiveMeasure(null); }} className="self-end rounded-lg bg-white px-3 py-2 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100">Batal</button>
@@ -1010,7 +1041,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
               <div className="text-base font-bold text-slate-900">{formFeature.properties?._tabel ? 'Ubah atribut objek' : 'Simpan objek baru'}</div>
               <p className="mt-1 text-xs text-slate-500">Periksa atribut sebelum perubahan dikirim ke database.</p>
               {formTable === 'gis_area' && liveMeasure ? (
-                <p className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800"><Ruler className="h-3.5 w-3.5" /> {formatLuas(liveMeasure.luasM2)} · {formatKeliling(liveMeasure.kelilingM)}</p>
+                <p className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800"><Ruler className="h-3.5 w-3.5" /> ≈ {formatLuas(liveMeasure.luasM2)} · {formatKeliling(liveMeasure.kelilingM)}</p>
               ) : null}
             </header>
             <div className="grid max-h-[62vh] grid-cols-2 gap-3 overflow-y-auto p-5">

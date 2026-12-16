@@ -1471,6 +1471,8 @@ export default function GisMap() {
   const [qgisData, setQgisData] = useState<any>(null);
   const [digitasiMap, setDigitasiMap] = useState<any>(null);
   const [digitasiFeature, setDigitasiFeature] = useState<any>(null);
+  const [digitasiPanelOpen, setDigitasiPanelOpen] = useState(false);
+  const [digitasiEditMode, setDigitasiEditMode] = useState(false);
   const qgisMapData = user && !user.tamu ? qgisData : null;
   const qgisMapActive = Boolean(user && !user.tamu && qgisLayerActive);
 
@@ -3326,7 +3328,7 @@ export default function GisMap() {
       )}
 
       {/* ── Interactive GIS Legend Card (Kumo Panel) ── */}
-      {showLegend && !selectedCustomer && (
+      {showLegend && !selectedCustomer && !digitasiPanelOpen && (
         <Card className="absolute bottom-3 right-2.5 sm:bottom-5 sm:right-3 z-[25] w-72 sm:w-80 max-h-[380px] sm:max-h-[460px] rounded-lg border border-border bg-card shadow-lg flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2">
           {/* Header with Tab Switcher */}
           <div className="px-3 py-2 border-b border-border flex items-center justify-between bg-muted/30 gap-1">
@@ -3819,6 +3821,7 @@ export default function GisMap() {
             getFeatureLayerKey={getFeatureLayerKey}
             onMapReady={setDigitasiMap}
             onFeatureClick={user?.role === 'admin' && !user.tamu ? setDigitasiFeature : undefined}
+            suppressGisPopups={digitasiEditMode}
           />
           {user?.role === 'admin' && !user.tamu ? (
             <DigitasiPanel
@@ -3832,6 +3835,11 @@ export default function GisMap() {
               valves={(distribusi?.valves ?? []).map((item: any) => ({ id: item.id, nama: item.nama_aksesoris || item.nama }))}
               bak={(distribusi?.bak ?? []).map((item: any) => ({ id: item.id, nama: item.nama_bak || item.nama }))}
               onReload={() => fetchQgisData(true)}
+              onEditModeChange={setDigitasiEditMode}
+              onPanelOpenChange={(opened) => {
+                setDigitasiPanelOpen(opened);
+                if (opened) setQgisLayerActive(true);
+              }}
             />
           ) : null}
         </div>
