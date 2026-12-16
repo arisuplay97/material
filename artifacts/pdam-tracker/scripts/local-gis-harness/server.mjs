@@ -157,6 +157,31 @@ const distribution = {
 async function seed() {
   await schemaModule.ensureGisTables(sql);
   await sql.query(`
+    CREATE TABLE IF NOT EXISTS gis_pelanggan (
+      id SERIAL PRIMARY KEY,
+      kode_pelanggan VARCHAR(50) UNIQUE NOT NULL,
+      nama_pelanggan VARCHAR(255) NOT NULL,
+      alamat TEXT,
+      kode_wilayah VARCHAR(20) NOT NULL,
+      nama_wilayah VARCHAR(100),
+      kode_kecamatan VARCHAR(10) NOT NULL,
+      golongan VARCHAR(20) NOT NULL,
+      status_sambungan VARCHAR(30) DEFAULT 'Aktif',
+      geom geometry(Point, 4326)
+    )
+  `);
+  await sql.query(`
+    INSERT INTO gis_pelanggan
+      (kode_pelanggan,nama_pelanggan,alamat,kode_wilayah,nama_wilayah,kode_kecamatan,golongan,status_sambungan,geom)
+    VALUES
+      ('070100001','Pelanggan Praya 01','Area Praya, Lombok Tengah','0701','Praya Barat','07','R1','Aktif',ST_SetSRID(ST_MakePoint(116.2702,-8.7007),4326)),
+      ('070100002','Pelanggan Praya 02','Area Praya, Lombok Tengah','0701','Praya Barat','07','R1','Aktif',ST_SetSRID(ST_MakePoint(116.2761,-8.7042),4326)),
+      ('070200003','Pelanggan Praya 03','Area Praya, Lombok Tengah','0702','Praya Timur','07','R1','Aktif',ST_SetSRID(ST_MakePoint(116.2854,-8.7091),4326))
+    ON CONFLICT (kode_pelanggan) DO UPDATE SET
+      nama_pelanggan=EXCLUDED.nama_pelanggan, geom=EXCLUDED.geom,
+      kode_wilayah=EXCLUDED.kode_wilayah, nama_wilayah=EXCLUDED.nama_wilayah
+  `);
+  await sql.query(`
     INSERT INTO gis_pipa (kode_pipa,nama_jalur,kategori,material,diameter_mm,panjang_m,status,atribut,geom)
     VALUES
       ('PIPA-LOCAL-01','Jalur Praya Utara','Distribusi','PVC',110,0,'Aktif','{"sumber_air":"WTP Praya"}'::jsonb,
@@ -205,7 +230,7 @@ async function seed() {
       ('kecamatan','K-LOCAL-01','Harness Kecamatan Praya','0702','07','#64748B','{"sumber":"lokal"}'::jsonb,
         ST_GeomFromText('MULTIPOLYGON(((116.283 -8.703,116.293 -8.703,116.293 -8.713,116.283 -8.713,116.283 -8.703)))',4326))
   `);
-  console.log('Seeded local PostGIS with pipes, accessories, areas, and the network-impact demo near Praya.');
+  console.log('Seeded local PostGIS with pipes, accessories, areas, customers, and the network-impact demo near Praya.');
 }
 
 function localRole(req) {

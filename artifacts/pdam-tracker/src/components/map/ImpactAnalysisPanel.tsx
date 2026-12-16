@@ -3,6 +3,7 @@ import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent } from 'maplibre-
 import { Activity, Download, Printer, Search, ShieldAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Pelanggan } from '@/types/pdam';
+import { pelangganDalamArea } from '@/lib/pelangganArea';
 import {
   analisisPipaPutus,
   analisisValveDitutup,
@@ -111,6 +112,23 @@ function simpanCsv(rows: Pelanggan[], pipeIds: Map<string, string>, pipeNames: M
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function simpanCsvPelangganDalamArea(rows: Pelanggan[]) {
+  const headers = ['kode_pelanggan', 'nama_pelanggan', 'alamat', 'kode_kecamatan', 'kode_wilayah', 'nama_wilayah', 'golongan', 'status_sambungan', 'latitude', 'longitude'];
+  const cell = (value: unknown) => {
+    const text = String(value ?? '').replace(/[\r\n]+/g, ' ');
+    const safeText = /^[\t=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replace(/"/g, '""')}"`;
+  };
+  const content = `\uFEFF${headers.join(',')}\r\n${rows.map((row) => headers.map((field) => cell((row as any)[field])).join(',')).join('\r\n')}`;
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'pelanggan_dalam_area.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export function ImpactAnalysisPanel({
   open,
   map,
@@ -137,6 +155,18 @@ export function ImpactAnalysisPanel({
   const impactedAreas = useMemo(() => selection
     ? cariAreaTerdampak(features, selection.hasil.pipaTerdampak)
     : [], [features, selection]);
+  const customersInImpactedAreas = useMemo(() => {
+    const unique = new Map<string, Pelanggan>();
+    const byArea = impactedAreas.map((area) => {
+      const inside = pelangganDalamArea(area.geometry, customers);
+      inside.forEach((customer) => {
+        const key = customer.kode_pelanggan || customer.id || `${customer.longitude}:${customer.latitude}`;
+        unique.set(key, customer);
+      });
+      return { area, count: inside.length };
+    });
+    return { byArea, unique: [...unique.values()] };
+  }, [impactedAreas, customers]);
   const impactedCustomers = useMemo(() => {
     if (!selection) return [];
     const pipes = new Set(selection.hasil.pipaTerdampak);
@@ -280,6 +310,9 @@ export function ImpactAnalysisPanel({
   const ruasTerisolasi = result?.ruasAreaIsolasi.map(pipeDisplayName) ?? [];
   const bagianIsolasiSama = result ? daftarSama(result.pipaTerdampak, result.ruasAreaIsolasi) : false;
   const alasan = result ? daftarTerbatas(result.alasan, formatReason) : [];
+  const impactedAreaNames = customersInImpactedAreas.byArea.map(({ area, count }) => (
+    `${teks(area.properties?.nama ?? area.properties?.kode ?? area.properties?.id)} · ${count.toLocaleString('id-ID')} pelanggan di dalam`
+  ));
 
   return (
     <section
@@ -383,8 +416,16 @@ export function ImpactAnalysisPanel({
                   <h3 className="text-xs font-semibold text-slate-700">Area terdampak · {impactedAreas.length}</h3>
                   <p className="text-xs text-slate-500">
                     {impactedAreas.length
-                      ? daftarTerbatas(impactedAreas, (area) => teks(area.properties?.nama ?? area.properties?.kode ?? area.properties?.id)).join(', ')
+                      ? daftarTerbatas(impactedAreaNames).join(', ')
                       : 'Tidak ada area yang berpotongan dengan pipa terdampak.'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-3">
+                  <h3 className="text-xs font-semibold text-emerald-900">
+                    Pelanggan di dalam area terdampak: {customersInImpactedAreas.unique.length.toLocaleString('id-ID')} (unik)
+                  </h3>
+                  <p className="mt-1 text-[10px] leading-4 text-emerald-900/70">
+                    Jumlah ini menghitung pelanggan di dalam poligon yang dilintasi pipa terdampak.
                   </p>
                 </div>
                 {result.alasan.length > 0 && (
@@ -395,7 +436,7 @@ export function ImpactAnalysisPanel({
                 )}
               </>
             )}
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => simpanCsv(impactedCustomers, customerPipeIds, pipeNames)}
@@ -404,6 +445,15 @@ export function ImpactAnalysisPanel({
               >
                 <Download className="h-4 w-4" /> Unduh CSV pelanggan terdampak
               </button>
+              {customersInImpactedAreas.unique.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => simpanCsvPelangganDalamArea(customersInImpactedAreas.unique)}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                >
+                  <Download className="h-4 w-4" /> CSV pelanggan dalam area
+                </button>
+              )}
             </div>
             <button
               type="button"

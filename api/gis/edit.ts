@@ -48,6 +48,21 @@ function areaKolom(p: Record<string, unknown>) {
   };
 }
 
+async function tambahJumlahPelangganArea(sql: any, response: Record<string, any>, id: number) {
+  try {
+    const rows: any[] = await sql.query(`
+      SELECT COUNT(p.id)::int AS jumlah
+      FROM gis_pelanggan p
+      JOIN gis_area a ON a.id = $1 AND ST_Covers(a.geom, p.geom)
+    `, [id]);
+    if (rows[0]?.jumlah !== undefined && rows[0]?.jumlah !== null) {
+      response.jumlah_pelanggan = Number(rows[0].jumlah);
+    }
+  } catch {
+    // Table may not exist in all deployments; counting must not fail an area save.
+  }
+}
+
 function pipaKolom(p: Record<string, unknown>) {
   return {
     kode_pipa: p.kode_pipa ?? null,
@@ -109,13 +124,67 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
   try {
     await ensureGisTables(sql);
     if (req.method === 'GET') {
-      if (getQuery(req).riwayat !== '1') return res.status(400).json({ ok: false, error: 'Parameter riwayat=1 diperlukan.' });
-      const rows: any[] = await sql.query(`
-        SELECT id, waktu, user_nama, tabel, fitur_ids, aksi, dibatalkan_pada,
-          COALESCE(sesudah->0->>'nama', sesudah->0->>'kode', sebelum->0->>'nama', sebelum->0->>'kode', aksi) AS label
-        FROM gis_edit_log ORDER BY waktu DESC, id DESC LIMIT 50
-      `);
-      return res.status(200).json({ ok: true, riwayat: rows });
+      const query = getQuery(req);
+      if (query.riwayat === '1') {
+        const rows: any[] = await sql.query(`
+          SELECT id, waktu, user_nama, tabel, fitur_ids, aksi, dibatalkan_pada,
+            COALESCE(sesudah->0->>'nama', sesudah->0->>'kode', sebelum->0->>'nama', sebelum->0->>'kode', aksi) AS label
+          FROM gis_edit_log ORDER BY waktu DESC, id DESC LIMIT 50
+        `);
+        return res.status(200).json({ ok: true, riwayat: rows });
+      }
+
+      if (query.pelanggan_area !== undefined) {
+        const customerTable: any[] = await sql.query(
+          `SELECT to_regclass('public.gis_pelanggan') AS table_name`,
+        );
+        const hasCustomerTable = Boolean(customerTable[0]?.table_name);
+        if (query.pelanggan_area === 'ringkas') {
+          if (!hasCustomerTable) return res.status(200).json({ ok: true, jumlah: [] });
+          const jumlah: any[] = await sql.query(`
+            SELECT a.id, COUNT(p.id)::int AS jumlah
+            FROM gis_area a
+            LEFT JOIN gis_pelanggan p ON ST_Covers(a.geom, p.geom)
+            GROUP BY a.id
+          `);
+          return res.status(200).json({ ok: true, jumlah });
+        }
+
+        const areaId = Number(query.pelanggan_area);
+        if (!Number.isInteger(areaId) || areaId < 1) {
+          return res.status(400).json({ ok: false, error: 'ID area harus berupa bilangan bulat.' });
+        }
+        const limit = query.limit === undefined ? 100 : Number(query.limit);
+        const offset = query.offset === undefined ? 0 : Number(query.offset);
+        if (!Number.isInteger(limit) || limit < 0 || limit > 5000 || !Number.isInteger(offset) || offset < 0) {
+          return res.status(400).json({ ok: false, error: 'Batas halaman atau offset tidak valid.' });
+        }
+
+        const areas: any[] = await sql.query(
+          'SELECT id, nama, jenis, kode FROM gis_area WHERE id = $1',
+          [areaId],
+        );
+        if (!areas.length) return res.status(404).json({ ok: false, error: 'Area tidak ditemukan.' });
+        if (!hasCustomerTable) {
+          return res.status(200).json({ ok: true, area: areas[0], total: 0, ringkasan: [], rows: [] });
+        }
+
+        const ringkasan: any[] = await sql.query(`
+          SELECT p.kode_kecamatan, p.kode_wilayah, p.nama_wilayah, p.status_sambungan, COUNT(*)::int AS jumlah
+          FROM gis_pelanggan p JOIN gis_area a ON a.id = $1 AND ST_Covers(a.geom, p.geom)
+          GROUP BY 1, 2, 3, 4
+        `, [areaId]);
+        const total = ringkasan.reduce((sum, item) => sum + Number(item.jumlah || 0), 0);
+        const rows: any[] = limit === 0 ? [] : await sql.query(`
+          SELECT p.kode_pelanggan, p.nama_pelanggan, p.alamat, p.kode_wilayah, p.nama_wilayah, p.kode_kecamatan,
+                 p.golongan, p.status_sambungan, ST_Y(p.geom) AS latitude, ST_X(p.geom) AS longitude
+          FROM gis_pelanggan p JOIN gis_area a ON a.id = $1 AND ST_Covers(a.geom, p.geom)
+          ORDER BY p.kode_pelanggan LIMIT $2 OFFSET $3
+        `, [areaId, limit, offset]);
+        return res.status(200).json({ ok: true, area: areas[0], total, ringkasan, rows });
+      }
+
+      return res.status(400).json({ ok: false, error: 'Parameter riwayat=1 atau pelanggan_area diperlukan.' });
     }
     if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Metode tidak didukung.' });
 
@@ -512,7 +581,9 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
             FROM inserted CROSS JOIN measured
           `, [...values, user.id, user.name]);
           if (!rows.length) return res.status(400).json({ ok: false, error: 'Polygon seluruhnya tertutup area lain' });
-          return res.status(200).json({ ok: true, feature: asFeature(rows[0]), clipped_m2: rows[0].clipped_m2 });
+          const response: Record<string, any> = { ok: true, feature: asFeature(rows[0]), clipped_m2: rows[0].clipped_m2 };
+          await tambahJumlahPelangganArea(sql, response, Number(response.feature.properties.id));
+          return res.status(200).json(response);
         }
         const columnsSql = table === 'gis_pipa' ? `${columns.slice(0, -1).join(', ')}, panjang_m, geom` : columns.join(', ');
         const placeholdersSql = table === 'gis_pipa' ? `${placeholders.join(', ')}, ST_Length(${geomCast}::geography), ${geomCast}` : `${placeholders.join(', ')}, ${geomCast}`;
@@ -528,7 +599,9 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
           )
           SELECT to_jsonb(inserted)-'geom' AS properties, ST_AsGeoJSON(inserted.geom)::json AS geometry FROM inserted
         `, [...values, user.id, user.name]);
-        return res.status(200).json({ ok: true, feature: asFeature(rows[0]) });
+        const response: Record<string, any> = { ok: true, feature: asFeature(rows[0]) };
+        if (table === 'gis_area') await tambahJumlahPelangganArea(sql, response, Number(response.feature.properties.id));
+        return res.status(200).json(response);
       }
 
       if (action === 'hapus') {
@@ -629,11 +702,13 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
         if (!result.changed_count) {
           return res.status(409).json({ ok: false, error: 'Objek ini sudah diubah orang lain (mungkin dari QGIS). Muat ulang peta lalu ulangi.' });
         }
-        return res.status(200).json({
+        const response: Record<string, any> = {
           ok: true,
           feature: asFeature(result),
           clipped_m2: result.clipped_m2,
-        });
+        };
+        await tambahJumlahPelangganArea(sql, response, id);
+        return res.status(200).json(response);
       }
       const values: unknown[] = [];
       const assignments: string[] = [];
@@ -667,7 +742,9 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
           error: exists.length ? 'Objek ini sudah diubah orang lain (mungkin dari QGIS). Muat ulang peta lalu ulangi.' : 'Objek tidak ditemukan.',
         });
       }
-      return res.status(200).json({ ok: true, feature: asFeature(rows[0]) });
+      const response: Record<string, any> = { ok: true, feature: asFeature(rows[0]) };
+      if (table === 'gis_area') await tambahJumlahPelangganArea(sql, response, id);
+      return res.status(200).json(response);
     }
 
     if (action === 'impor') {

@@ -19,6 +19,7 @@ import MapLibrePrimaryMap, { MapPerformanceMetrics, kunciTitik, daftarSetitikHtm
 import { DigitasiPanel } from '@/components/map/DigitasiPanel';
 import { AlatGisDock, type AlatGis } from '@/components/map/AlatGisDock';
 import AttributeTablePanel from '@/components/map/AttributeTablePanel';
+import { PelangganAreaPanel } from '@/components/map/PelangganAreaPanel';
 import { MeasureTool } from '@/components/map/MeasureTool';
 import { LayerManagerPanel } from '@/components/map/LayerManagerPanel';
 import { PrintLayoutDialog } from '@/components/map/PrintLayoutDialog';
@@ -1588,7 +1589,27 @@ export default function GisMap() {
   const [qgisData, setQgisData] = useState<any>(null);
   const [digitasiMap, setDigitasiMap] = useState<any>(null);
   const [digitasiFeature, setDigitasiFeature] = useState<any>(null);
+  const [areaPelanggan, setAreaPelanggan] = useState<{ id: number; nama: string; jenis?: string } | null>(null);
   const [digitasiPanelOpen, setDigitasiPanelOpen] = useState(false);
+  const handleGisFeatureClick = useCallback((feature: any) => {
+    const properties = feature?.properties ?? {};
+    if (properties._aksi === 'pelanggan' && properties._tabel === 'gis_area') {
+      setAreaPelanggan({
+        id: Number(properties.id),
+        nama: String(properties.nama || properties.kode || `Area ${properties.id}`),
+        jenis: properties.jenis ? String(properties.jenis) : undefined,
+      });
+      return;
+    }
+    setDigitasiFeature(feature);
+  }, []);
+  const getAreaCustomerCount = useCallback(async (areaId: number) => {
+    const query = new URLSearchParams({ pelanggan_area: String(areaId), limit: '0' });
+    const response = await fetch(`/api/gis/edit?${query}`, { cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Jumlah pelanggan gagal dimuat.');
+    return Number(result.total || 0);
+  }, []);
   const ubahDigitasiPanel = useCallback((opened: boolean) => {
     setDigitasiPanelOpen(opened);
     if (opened) {
@@ -4242,7 +4263,8 @@ export default function GisMap() {
             onMetricsUpdate={setPerfMetrics}
             getFeatureLayerKey={getFeatureLayerKey}
             onMapReady={setDigitasiMap}
-            onFeatureClick={user?.role === 'admin' && !user.tamu && !activeGisTool ? setDigitasiFeature : undefined}
+            onFeatureClick={user?.role === 'admin' && !user.tamu && !activeGisTool ? handleGisFeatureClick : undefined}
+            getAreaCustomerCount={user?.role === 'admin' && !user.tamu ? getAreaCustomerCount : undefined}
             suppressGisPopups={digitasiEditMode || activeGisTool === 'measure' || activeGisTool === 'impact'}
           />
           {user?.role === 'admin' && !user.tamu && (
@@ -4272,6 +4294,7 @@ export default function GisMap() {
                   customers={filteredCustomers}
                   map={digitasiMap}
                   onClose={tutupAlatGis}
+                  onLihatPelangganArea={setAreaPelanggan}
                   onReload={reloadQgisForTable}
                 />
               )}
@@ -4312,6 +4335,7 @@ export default function GisMap() {
               featureClick={digitasiFeature}
               onFeatureClickHandled={() => setDigitasiFeature(null)}
               pelanggan={filteredCustomers}
+              semuaPelanggan={pelangganList}
               customerFilterLabel={filterPelanggan}
               wilayah={wilayahList}
               valves={(distribusi?.valves ?? []).map((item: any) => ({ id: item.id, nama: item.nama_aksesoris || item.nama }))}
@@ -4321,6 +4345,18 @@ export default function GisMap() {
               forceDisableTools={activeGisTool !== null}
               open={digitasiPanelOpen}
               onPanelOpenChange={ubahDigitasiPanel}
+            />
+          ) : null}
+          {user?.role === 'admin' && !user.tamu && areaPelanggan ? (
+            <PelangganAreaPanel
+              area={areaPelanggan}
+              onClose={() => setAreaPelanggan(null)}
+              onSelectCustomer={(customer) => {
+                const point: [number, number] = [Number(customer.longitude), Number(customer.latitude)];
+                if (!point.every(Number.isFinite)) return;
+                setTargetPoint(point);
+                setTargetZoom(18);
+              }}
             />
           ) : null}
         </div>

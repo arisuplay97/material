@@ -5,6 +5,8 @@ const origin = process.env.LOCAL_GIS_API_ORIGIN || 'http://127.0.0.1:4171';
 const databaseUrl = process.env.PDAM_LOCAL_PG_URL || 'postgresql://postgres:x@127.0.0.1:55432/postgres';
 const pool = new Pool({ connectionString: databaseUrl, max: 2 });
 const created = { gis_pipa: new Set(), gis_aksesoris: new Set(), gis_area: new Set() };
+const createdCustomerCodes = new Set();
+let createdCustomerTable = false;
 
 function square(west, south, east, north) {
   return {
@@ -104,12 +106,110 @@ async function deleteById(table, id) {
 }
 
 async function cleanup() {
+  if (createdCustomerCodes.size) {
+    await pool.query('DELETE FROM gis_pelanggan WHERE kode_pelanggan = ANY($1::varchar[])', [[...createdCustomerCodes]]);
+  }
   for (const [table, idsSet] of Object.entries(created)) {
     const ids = [...idsSet];
     if (!ids.length) continue;
     await pool.query(`DELETE FROM ${table} WHERE id = ANY($1::int[])`, [ids]);
     await pool.query('DELETE FROM gis_edit_log WHERE fitur_ids && $1::int[]', [ids]);
   }
+  if (createdCustomerTable) await pool.query('DROP TABLE IF EXISTS gis_pelanggan');
+}
+
+async function ensureCustomerFixtureTable() {
+  const exists = await pool.query(`SELECT to_regclass('public.gis_pelanggan') AS table_name`);
+  if (exists.rows[0]?.table_name) return;
+  await pool.query(`
+    CREATE TABLE gis_pelanggan (
+      id SERIAL PRIMARY KEY,
+      kode_pelanggan VARCHAR(50) UNIQUE NOT NULL,
+      nama_pelanggan VARCHAR(255) NOT NULL,
+      alamat TEXT,
+      kode_wilayah VARCHAR(20) NOT NULL,
+      nama_wilayah VARCHAR(100),
+      kode_kecamatan VARCHAR(10) NOT NULL,
+      golongan VARCHAR(20) NOT NULL,
+      status_sambungan VARCHAR(30) DEFAULT 'Aktif',
+      geom geometry(Point, 4326)
+    )
+  `);
+  createdCustomerTable = true;
+}
+
+async function testPelangganArea() {
+  await ensureCustomerFixtureTable();
+  const suffix = Date.now();
+  const fixtures = [
+    [`VERIFY-CUST-${suffix}-1`, 'Fixture pelanggan satu', 116.450, -8.700, 'Aktif'],
+    [`VERIFY-CUST-${suffix}-2`, 'Fixture pelanggan dua', 116.456, -8.704, 'Nonaktif'],
+    [`VERIFY-CUST-${suffix}-3`, 'Fixture pelanggan luar', 116.485, -8.709, 'Aktif'],
+  ];
+  const values = [];
+  const placeholders = fixtures.map(([kode, nama, longitude, latitude, status], index) => {
+    const offset = index * 10;
+    values.push(kode, nama, 'Jalan Harness', '0701', 'Praya Barat', '07', 'R1', status, longitude, latitude);
+    return `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${offset + 5},$${offset + 6},$${offset + 7},$${offset + 8},ST_SetSRID(ST_MakePoint($${offset + 9},$${offset + 10}),4326))`;
+  });
+  await pool.query(`
+    INSERT INTO gis_pelanggan
+      (kode_pelanggan,nama_pelanggan,alamat,kode_wilayah,nama_wilayah,kode_kecamatan,golongan,status_sambungan,geom)
+    VALUES ${placeholders.join(',')}
+  `, values);
+  fixtures.forEach(([kode]) => createdCustomerCodes.add(kode));
+
+  const createdArea = await add(
+    'gis_area',
+    square(116.448, -8.706, 116.460, -8.698),
+    { jenis: 'zona', kode: `VERIFY-CUSTOMER-AREA-${suffix}`, nama: 'Harness pelanggan area' },
+  );
+  assert.equal(createdArea.result.data.jumlah_pelanggan, 2, 'area add returns the contained customer count');
+
+  const detail = await request(`/api/gis/edit?pelanggan_area=${createdArea.id}`);
+  expectOk(detail, 'GET customers inside area');
+  assert.equal(Number(detail.data.area.id), createdArea.id);
+  assert.equal(detail.data.area.nama, 'Harness pelanggan area');
+  assert.equal(detail.data.total, 2);
+  assert.equal(detail.data.rows.length, 2);
+  assert.deepEqual(detail.data.rows.map((row) => row.kode_pelanggan), fixtures.slice(0, 2).map(([kode]) => kode));
+  assert.equal(Number(detail.data.rows[0].latitude), -8.700);
+  assert.equal(Number(detail.data.rows[0].longitude), 116.450);
+  assert.equal(detail.data.ringkasan.reduce((sum, row) => sum + Number(row.jumlah), 0), 2);
+  assert.deepEqual(new Set(detail.data.ringkasan.map((row) => row.status_sambungan)), new Set(['Aktif', 'Nonaktif']));
+
+  const noRows = await request(`/api/gis/edit?pelanggan_area=${createdArea.id}&limit=0`);
+  expectOk(noRows, 'GET area count without rows');
+  assert.equal(noRows.data.total, 2);
+  assert.equal(noRows.data.rows.length, 0);
+
+  const summary = await request('/api/gis/edit?pelanggan_area=ringkas');
+  expectOk(summary, 'GET area customer counts');
+  assert.equal(Number(summary.data.jumlah.find((item) => Number(item.id) === createdArea.id)?.jumlah), 2);
+
+  const version = (await featureById('gis_area', createdArea.id)).properties.diubah_pada;
+  const updated = await request('/api/gis/edit', 'POST', {
+    aksi: 'ubah',
+    tabel: 'gis_area',
+    id: createdArea.id,
+    diubah_pada: version,
+    properties: { nama: 'Harness pelanggan area diubah' },
+  });
+  expectOk(updated, 'update area with customer count');
+  assert.equal(updated.data.jumlah_pelanggan, 2);
+
+  const invalidId = await request('/api/gis/edit?pelanggan_area=bukan-id');
+  expectStatus(invalidId, 400, 'invalid area customer id');
+  const missingArea = await request('/api/gis/edit?pelanggan_area=2147483647');
+  expectStatus(missingArea, 404, 'missing area customer id');
+  const nonAdmin = await request(`/api/gis/edit?pelanggan_area=${createdArea.id}`, 'GET', undefined, {
+    'x-local-role': 'master-nonadmin',
+  });
+  expectStatus(nonAdmin, 403, 'master-module non-admin area customer access');
+  const guest = await request('/api/gis/edit?pelanggan_area=ringkas', 'GET', undefined, {
+    'x-local-role': 'guest',
+  });
+  expectStatus(guest, 403, 'guest area customer access');
 }
 
 async function testCrudAndUndo(table, geometry, properties) {
@@ -403,6 +503,8 @@ async function run() {
   );
   expectStatus(nonAdminEdit, 403, 'master-module non-admin edit access');
 
+  await testPelangganArea();
+
   const baseArea = await add(
     'gis_area',
     square(116.36, -8.75, 116.37, -8.74),
@@ -431,7 +533,7 @@ async function run() {
   const history = await request('/api/gis/edit?riwayat=1');
   expectOk(history, 'final edit history');
   assert.ok(history.data.riwayat.length <= 50);
-  console.log('PostGIS GIS API verification passed: schema, GET/signature, CRUD, conflicts, audit, undo, import, overlap, metrics, split, merge, admin guard, and guest/replacement guards.');
+  console.log('PostGIS GIS API verification passed: schema, GET/signature, CRUD, conflicts, audit, undo, import, overlap, metrics, polygon customer counts, split, merge, admin guard, and guest/replacement guards.');
 }
 
 try {

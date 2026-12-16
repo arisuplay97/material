@@ -19,6 +19,7 @@ type Row = {
   properties: Record<string, any>;
   geometry: any;
   customer?: Pelanggan;
+  areaCustomerCount?: number;
   legacy: boolean;
   searchText: string;
 };
@@ -56,6 +57,7 @@ const columns: Record<TableKey, Array<[string, string]>> = {
     ['kode_kecamatan', 'Kecamatan'],
     ['spam', 'SPAM'],
     ['luas_m2', 'Luas (m²)'],
+    ['pelanggan', 'Pelanggan'],
   ],
   pelanggan: [
     ['kode_pelanggan', 'Kode pelanggan'],
@@ -96,6 +98,7 @@ function textValue(value: unknown): string {
 
 function fieldValue(row: Row, field: string): unknown {
   if (row.customer) return field === 'status' ? row.customer.status_sambungan : (row.customer as any)[field];
+  if (field === 'pelanggan') return row.areaCustomerCount ?? 0;
   const props = row.properties;
   if (field === 'material') return props.material ?? props.jns_pipa ?? props.atribut?.material;
   if (field === 'spam') return props.spam ?? props.atribut?.spam;
@@ -105,7 +108,7 @@ function fieldValue(row: Row, field: string): unknown {
   return props[field];
 }
 
-function featureRows(features: Feature[], tableKey: Exclude<TableKey, 'pelanggan'>): Row[] {
+function featureRows(features: Feature[], tableKey: Exclude<TableKey, 'pelanggan'>, areaCounts: Record<number, number>): Row[] {
   const expectedGeometry = tableKey === 'pipa' ? ['LineString', 'MultiLineString']
     : tableKey === 'aksesoris' ? ['Point']
       : ['Polygon', 'MultiPolygon'];
@@ -122,6 +125,7 @@ function featureRows(features: Feature[], tableKey: Exclude<TableKey, 'pelanggan
       table: isEditable ? table : undefined,
       properties,
       geometry,
+      areaCustomerCount: tableKey === 'area' ? areaCounts[Number(id)] ?? 0 : undefined,
       legacy: !properties._tabel,
       searchText: '',
     };
@@ -180,6 +184,7 @@ function AttributeTablePanel({
   map,
   onClose,
   onReload,
+  onLihatPelangganArea,
 }: {
   open: boolean;
   features: Feature[];
@@ -187,6 +192,7 @@ function AttributeTablePanel({
   map: MapLibreMap | null;
   onClose: () => void;
   onReload: () => Promise<unknown>;
+  onLihatPelangganArea: (area: { id: number; nama: string; jenis?: string }) => void;
 }) {
   const [table, setTable] = useState<TableKey>('pipa');
   const [query, setQuery] = useState('');
@@ -200,12 +206,31 @@ function AttributeTablePanel({
   const [editing, setEditing] = useState<{ key: string; field: string } | null>(null);
   const [editValue, setEditValue] = useState('');
   const [saving, setSaving] = useState(false);
+  const [areaCounts, setAreaCounts] = useState<Record<number, number>>({});
   const resizeRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
   const columnsForTable = columns[table];
 
+  useEffect(() => {
+    if (!open || table !== 'area') return;
+    let active = true;
+    void fetch('/api/gis/edit?pelanggan_area=ringkas', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Jumlah pelanggan area gagal dimuat.');
+        return result.jumlah as Array<{ id: number; jumlah: number }>;
+      })
+      .then((counts) => {
+        if (active) setAreaCounts(Object.fromEntries(counts.map((item) => [Number(item.id), Number(item.jumlah)])));
+      })
+      .catch(() => {
+        if (active) setAreaCounts({});
+      });
+    return () => { active = false; };
+  }, [open, table, features]);
+
   const rows = useMemo(
-    () => table === 'pelanggan' ? customerRows(customers) : featureRows(features, table),
-    [table, features, customers],
+    () => table === 'pelanggan' ? customerRows(customers) : featureRows(features, table, areaCounts),
+    [table, features, customers, areaCounts],
   );
 
   const availableFilters = useMemo(() => filterable.flatMap(([field, label]) => {
@@ -538,6 +563,7 @@ function AttributeTablePanel({
                     const value = textValue(fieldValue(row, field));
                     const isEditable = Boolean(row.table && editableFields[row.table].has(field));
                     const isEditing = editing?.key === row.key && editing.field === field;
+                    const isAreaCustomerLink = table === 'area' && field === 'pelanggan' && row.table === 'gis_area';
                     return (
                       <td
                         key={field}
@@ -566,6 +592,21 @@ function AttributeTablePanel({
                             }}
                             className="h-7 min-w-24 rounded border border-emerald-400 bg-white px-2 text-[11px] outline-none ring-2 ring-emerald-100 dark:bg-zinc-950"
                           />
+                        ) : isAreaCustomerLink ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onLihatPelangganArea({
+                                id: Number(row.properties.id),
+                                nama: String(row.properties.nama || row.properties.kode || `Area ${row.properties.id}`),
+                                jenis: row.properties.jenis ? String(row.properties.jenis) : undefined,
+                              });
+                            }}
+                            className="font-semibold text-emerald-700 underline decoration-emerald-300 underline-offset-2 hover:text-emerald-900 dark:text-emerald-300"
+                          >
+                            {value}
+                          </button>
                         ) : value || <span className="text-slate-300 dark:text-zinc-700">—</span>}
                       </td>
                     );

@@ -118,6 +118,7 @@ export interface MapLibrePrimaryMapProps {
   getFeatureLayerKey: (feature: any) => string;
   onMapReady?: (map: maplibregl.Map | null) => void;
   onFeatureClick?: (feature: any) => void;
+  getAreaCustomerCount?: (areaId: number) => Promise<number>;
   suppressGisPopups?: boolean;
 }
 
@@ -506,6 +507,7 @@ export default function MapLibrePrimaryMap({
   getFeatureLayerKey,
   onMapReady,
   onFeatureClick,
+  getAreaCustomerCount,
   suppressGisPopups = false,
 }: MapLibrePrimaryMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -843,6 +845,8 @@ export default function MapLibrePrimaryMap({
   onKlikValveRef.current = onKlikValve;
   const onFeatureClickRef = useRef(onFeatureClick);
   onFeatureClickRef.current = onFeatureClick;
+  const getAreaCustomerCountRef = useRef(getAreaCustomerCount);
+  getAreaCustomerCountRef.current = getAreaCustomerCount;
   const suppressGisPopupsRef = useRef(suppressGisPopups);
   suppressGisPopupsRef.current = suppressGisPopups;
 
@@ -1824,21 +1828,44 @@ export default function MapLibrePrimaryMap({
             .filter(([, value]) => value !== null && value !== undefined && value !== '')
             .map(([label, value]) => `<div style="display:flex;justify-content:space-between;gap:16px;padding:4px 0;border-bottom:1px solid #e2e8f0"><span style="color:#64748b">${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong></div>`)
             .join('');
+          const canListCustomers = props._tabel === 'gis_area' && onFeatureClickRef.current;
+          const customerCountRow = canListCustomers
+            ? '<div style="display:flex;justify-content:space-between;gap:16px;padding:4px 0;border-bottom:1px solid #e2e8f0"><span style="color:#64748b">Pelanggan</span><strong data-jumlah-pelanggan>menghitung…</strong></div>'
+            : '';
           const actions = props._tabel === 'gis_area' && onFeatureClickRef.current
-            ? '<button data-edit-attribute="1" style="width:100%;margin-top:10px;padding:7px;border:0;border-radius:7px;background:#0f766e;color:white;font-weight:700;cursor:pointer">Ubah atribut</button>'
+            ? '<button data-edit-attribute="1" style="width:100%;margin-top:10px;padding:7px;border:0;border-radius:7px;background:#0f766e;color:white;font-weight:700;cursor:pointer">Ubah atribut</button><button data-list-customers="1" style="width:100%;margin-top:6px;padding:7px;border:1px solid #a7f3d0;border-radius:7px;background:#ecfdf5;color:#047857;font-weight:700;cursor:pointer">Daftar pelanggan</button>'
             : props._tabel
               ? '<div style="margin-top:10px;color:#64748b;font-size:11px">Perlu akses Master untuk mengubah atribut</div>'
               : '<div style="margin-top:10px;color:#64748b;font-size:11px">Hanya bisa diedit dari QGIS</div>';
           const popup = new maplibregl.Popup({ closeButton: true, maxWidth: '310px', className: 'gis-area-popup' })
             .setLngLat(e.lngLat)
-            .setHTML(`<div style="font:12px system-ui,sans-serif;min-width:210px;padding:4px"><strong style="font-size:14px">${escapeHtml(String(props.nama || 'Area'))}</strong><div style="margin:8px 0">${rows}</div>${actions}</div>`)
-            .addTo(map);
+            .setHTML(`<div style="font:12px system-ui,sans-serif;min-width:210px;padding:4px"><strong style="font-size:14px">${escapeHtml(String(props.nama || 'Area'))}</strong><div style="margin:8px 0">${rows}${customerCountRow}</div>${actions}</div>`);
           popup.once('open', () => {
             popup.getElement()?.querySelector('[data-edit-attribute]')?.addEventListener('click', () => {
               onFeatureClickRef.current?.({ ...feature, properties: { ...props, _aksi: 'atribut' } });
               popup.remove();
             });
+            popup.getElement()?.querySelector('[data-list-customers]')?.addEventListener('click', () => {
+              onFeatureClickRef.current?.({ ...feature, properties: { ...props, _aksi: 'pelanggan' } });
+              popup.remove();
+            });
+            const countElement = popup.getElement()?.querySelector<HTMLElement>('[data-jumlah-pelanggan]');
+            const areaId = Number(props.id);
+            if (countElement && Number.isInteger(areaId) && areaId > 0 && getAreaCustomerCountRef.current) {
+              void getAreaCustomerCountRef.current(areaId)
+                .then((count) => {
+                  const current = popup.getElement()?.querySelector<HTMLElement>('[data-jumlah-pelanggan]');
+                  if (current) current.textContent = Number(count).toLocaleString('id-ID');
+                })
+                .catch(() => {
+                  const current = popup.getElement()?.querySelector<HTMLElement>('[data-jumlah-pelanggan]');
+                  if (current) current.textContent = '—';
+                });
+            } else if (countElement) {
+              countElement.textContent = '—';
+            }
           });
+          popup.addTo(map);
           clickPopupRef.current = popup;
           return;
         }
