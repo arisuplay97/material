@@ -141,55 +141,138 @@ const BASEMAPS = {
     name: 'Modern Futuristik Terang (Aero White GL)',
     url: '',
     attribution: '&copy; OpenFreeMap &copy; OpenMapTiles',
+    maxNativeZoom: 20,
   },
   google_hybrid: {
     name: 'Citra Satelit Google (Hybrid + Jalan)',
     url: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
     subdomains: '0123',
     attribution: '&copy; Google Maps',
+    maxNativeZoom: 20,
   },
   google_satellite: {
     name: 'Citra Satelit Google (Murni)',
     url: 'https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
     subdomains: '0123',
     attribution: '&copy; Google Maps',
+    maxNativeZoom: 20,
   },
   vektor: {
     name: 'Peta Vektor Mandiri (GL)',
     url: '',
     attribution: '&copy; OpenFreeMap &copy; OpenMapTiles',
+    maxNativeZoom: 20,
   },
   dark: {
     name: 'Mode Gelap Vektor (Bebas API Key)',
     url: '',
     attribution: '&copy; OpenFreeMap &copy; OpenMapTiles',
+    maxNativeZoom: 20,
   },
   positron: {
     name: 'Positron Terang (OpenFreeMap GL)',
     url: '',
     attribution: '&copy; OpenFreeMap &copy; OpenMapTiles',
+    maxNativeZoom: 20,
   },
   light: {
     name: 'Abu-Abu Terang (Esri Canvas - Cepat & Ringan)',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ',
+    maxNativeZoom: 13,
   },
   cerah: {
     name: 'Peta Cerah (Humaniter - Cepat)',
     url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors, Humanitarian OpenStreetMap Team',
+    maxNativeZoom: 19,
   },
   osm: {
     name: 'OpenStreetMap (Standar - Cepat)',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors',
+    maxNativeZoom: 19,
   },
   satellite: {
     name: 'Citra Satelit (Esri)',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar',
+    maxNativeZoom: 18,
   },
 };
+
+type BoundsCetak = [[number, number], [number, number]];
+
+function koordinatDalamBatas(coordinate: number[], bounds: BoundsCetak) {
+  const [[west, south], [east, north]] = bounds;
+  return coordinate[0] >= west && coordinate[0] <= east
+    && coordinate[1] >= south && coordinate[1] <= north;
+}
+
+function segmenMemotongBatas(
+  start: number[],
+  end: number[],
+  bounds: BoundsCetak,
+) {
+  const [[west, south], [east, north]] = bounds;
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const p = [-dx, dx, -dy, dy];
+  const q = [start[0] - west, east - start[0], start[1] - south, north - start[1]];
+  let t0 = 0;
+  let t1 = 1;
+  for (let index = 0; index < 4; index += 1) {
+    if (p[index] === 0) {
+      if (q[index] < 0) return false;
+      continue;
+    }
+    const t = q[index] / p[index];
+    if (p[index] < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+function garisMemotongBatas(line: number[][], bounds: BoundsCetak) {
+  if (line.some((coordinate) => koordinatDalamBatas(coordinate, bounds))) return true;
+  return line.some((coordinate, index) =>
+    index > 0 && segmenMemotongBatas(line[index - 1], coordinate, bounds));
+}
+
+function titikDalamRing(point: number[], ring: number[][]) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    const intersects = yi > point[1] !== yj > point[1]
+      && point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi || Number.EPSILON) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function geometriMemotongBatas(geometry: any, bounds: BoundsCetak) {
+  if (!geometry) return false;
+  if (geometry.type === 'Point') return koordinatDalamBatas(geometry.coordinates, bounds);
+  if (geometry.type === 'LineString') return garisMemotongBatas(geometry.coordinates, bounds);
+  if (geometry.type === 'MultiLineString') {
+    return geometry.coordinates.some((line: number[][]) => garisMemotongBatas(line, bounds));
+  }
+  const polygons = geometry.type === 'Polygon'
+    ? [geometry.coordinates]
+    : geometry.type === 'MultiPolygon'
+      ? geometry.coordinates
+      : [];
+  const [[west, south], [east, north]] = bounds;
+  const corners = [[west, south], [west, north], [east, south], [east, north]];
+  return polygons.some((rings: number[][][]) => {
+    if (rings.some((ring) => garisMemotongBatas(ring, bounds))) return true;
+    const outer = rings[0] ?? [];
+    return corners.some((corner) => titikDalamRing(corner, outer));
+  });
+}
+
 const OPSI_BASEMAP_CETAK = Object.entries(BASEMAPS).map(([key, basemap]) => ({
   key,
   label: basemap.name,
@@ -2301,85 +2384,135 @@ export default function GisMap() {
     );
   }, [wilayahList, selectedKecamatan]);
 
-  const printLegendItems = useMemo<ItemLegendaCetak[]>(() => {
+  const getPrintLegendItems = useCallback((bounds: BoundsCetak, customers: Pelanggan[]): ItemLegendaCetak[] => {
     const items: ItemLegendaCetak[] = [];
-    if (visibleLayerGroups.pelanggan) {
-      if (colorBy === 'distribusi') {
-        for (const tingkat of ['normal', 'waspada', 'terganggu'] as const) {
-          items.push({
-            label: `Pelanggan ${TINGKAT_LABEL[tingkat].toLowerCase()}`,
-            warna: TINGKAT_WARNA[tingkat],
-            bentuk: 'titik',
-          });
-        }
-        items.push({ label: 'Di luar zona', warna: WARNA_LUAR_ZONA, bentuk: 'titik' });
-      } else if (colorBy === 'status') {
-        items.push(
-          { label: 'Aktif', warna: '#10B981', bentuk: 'titik' },
-          { label: 'Nonaktif', warna: '#F59E0B', bentuk: 'titik' },
-          { label: 'Putus', warna: '#EF4444', bentuk: 'titik' },
-          { label: 'Status lain', warna: '#3B6EA8', bentuk: 'titik' },
-        );
-      } else if (colorBy === 'spam' && perkiraanPelanggan) {
-        for (const spam of perkiraanPelanggan.legenda.slice(0, 20)) {
-          items.push({ label: spam.nama, warna: spam.warna, bentuk: 'titik' });
-        }
-        items.push({ label: 'Di luar zona', warna: WARNA_LUAR_ZONA, bentuk: 'titik' });
-      } else {
-        for (const wilayah of displayedWilayahList.slice(0, 20)) {
-          items.push({ label: wilayah.nama, warna: wilayah.warna || '#3B6EA8', bentuk: 'titik' });
-        }
-      }
-    }
+    const fiturTerlihat = (feature: any) => {
+      const properties = feature?.properties ?? {};
+      const layerKey = getFeatureLayerKey(feature);
+      return !hiddenLayers.has(layerKey) && !hiddenLayers.has(String(properties._layerKey ?? ''));
+    };
+
     if (visibleLayerGroups.pipa) {
+      const pipaDalamExtent = qgisFeatureList.filter((feature: any) =>
+        ['LineString', 'MultiLineString'].includes(feature.geometry?.type)
+        && fiturTerlihat(feature)
+        && geometriMemotongBatas(feature.geometry, bounds));
       if (warnaPipa === 'bawaan') {
+        const kelasHadir = new Set(pipaDalamExtent.map((feature: any) => {
+          const properties = feature.properties ?? {};
+          const rawKategori = getProp(properties, ['kategori', 'category', 'fungsi', 'jenis', 'kelas', 'type']);
+          const rawDiameter = getProp(properties, ['diameter_mm', 'diameter', 'diam', 'dia', 'dn', 'ukuran', 'd_mm', 'size', 'dim']) || 100;
+          return kelasPipa(rawKategori, Number(String(rawDiameter).replace(/[^\d.-]/g, '')) || 100);
+        }));
         for (const baris of [
           { kelas: 'transmisi' as const, label: 'Transmisi', warna: '#E11D48' },
           { kelas: 'distribusi' as const, label: 'Distribusi', warna: '#2563EB' },
           { kelas: 'retikulasi' as const, label: 'Retikulasi', warna: '#0284C7' },
-        ]) {
+        ].filter((item) => kelasHadir.has(item.kelas))) {
           const kunci = kunciBarisPipa('bawaan', baris.kelas, '');
           if (!barisSembunyi.has(kunci)) {
-            items.push({ label: baris.label, warna: warnaBaris[kunci] ?? baris.warna, bentuk: 'garis' });
+            items.push({ grup: 'pipa', label: baris.label, warna: warnaBaris[kunci] ?? baris.warna, bentuk: 'garis' });
           }
         }
       } else {
-        for (const baris of ringkasJaringan.legenda) {
+        const nilaiHadir = new Set(pipaDalamExtent.map((feature: any) => {
+          const properties = feature.properties ?? {};
+          const value = warnaPipa === 'spam'
+            ? getProp(properties, ['spam'])
+            : warnaPipa === 'bahan'
+              ? bahanPipa(['jns_pipa', 'materipipa', 'material', 'kategori'].map((key) => getProp(properties, [key])))
+              : getProp(properties, ['sumber_air', 'sumber']);
+          return kunciNama(value) ? kunciNama(value) : kunciNama(LABEL_TANPA_DATA);
+        }));
+        for (const baris of ringkasJaringan.legenda.filter((item) => nilaiHadir.has(kunciNama(item.label)))) {
           const kunci = kunciBarisPipa(warnaPipa, 'distribusi', baris.label === LABEL_TANPA_DATA ? '' : baris.label);
           if (!barisSembunyi.has(kunci)) {
-            items.push({ label: baris.label, warna: warnaBaris[kunci] ?? baris.warna, bentuk: 'garis' });
+            items.push({ grup: 'pipa', label: baris.label, warna: warnaBaris[kunci] ?? baris.warna, bentuk: 'garis' });
           }
         }
       }
     }
+
     if (visibleLayerGroups.aksesoris) {
-      for (const titik of ringkasJaringan.titik) {
+      const kategoriHadir = new Map<string, { label: string; warna: string; kategori: string }>();
+      for (const feature of qgisFeatureList) {
+        if (feature.geometry?.type !== 'Point'
+          || !fiturTerlihat(feature)
+          || !geometriMemotongBatas(feature.geometry, bounds)) continue;
+        const meta = getAccessoryMeta(feature.properties ?? {});
+        kategoriHadir.set(meta.category, { label: meta.label, warna: meta.color, kategori: meta.category });
+      }
+      for (const titik of [...kategoriHadir.values()]) {
         const kunci = kunciBarisTitik(titik.kategori);
         if (!barisSembunyi.has(kunci)) {
-          items.push({ label: titik.label, warna: warnaBaris[kunci] ?? titik.warna, bentuk: 'titik' });
+          items.push({ grup: 'aksesoris', label: titik.label, warna: warnaBaris[kunci] ?? titik.warna, bentuk: 'titik' });
         }
       }
     }
+
+    const jenisAreaHadir = new Set<string>();
+    for (const feature of qgisFeatureList) {
+      if (!['Polygon', 'MultiPolygon'].includes(feature.geometry?.type)
+        || !fiturTerlihat(feature)
+        || !geometriMemotongBatas(feature.geometry, bounds)) continue;
+      const properties = feature.properties ?? {};
+      const jenis = String(getProp(properties, ['jenis', 'kategori', 'tipe', '_kat', 'layer_source', 'layer', '_layerKey']) ?? '');
+      const area = AREA_LAYER_TYPES.find((candidate) =>
+        kunciNama(jenis).includes(kunciNama(candidate.id))
+        || kunciNama(jenis).includes(kunciNama(candidate.label)));
+      if (area && visibleLayerGroups.area[area.id]) jenisAreaHadir.add(area.id);
+    }
     for (const area of AREA_LAYER_TYPES) {
-      if (visibleLayerGroups.area[area.id]) {
-        items.push({ label: area.label, warna: layerColors[area.id] ?? area.color, bentuk: 'kotak' });
+      if (jenisAreaHadir.has(area.id)) {
+        items.push({
+          grup: 'area',
+          label: area.label,
+          warna: layerColors[area.id] ?? area.color,
+          bentuk: 'kotak',
+        });
       }
     }
     if (visibleLayerGroups.batas) {
-      items.push({ label: 'Batas kecamatan', warna: '#64748B', bentuk: 'garis' });
+      items.push({ grup: 'area', label: 'Batas kecamatan', warna: '#64748B', bentuk: 'garis' });
+    }
+
+    if (visibleLayerGroups.pelanggan && colorBy === 'wilayah') {
+      const wilayahHadir = new Map<string, { label: string; warna: string }>();
+      for (const customer of customers) {
+        const point = [Number(customer.longitude), Number(customer.latitude)];
+        if (!point.every(Number.isFinite) || !koordinatDalamBatas(point, bounds)) continue;
+        const wilayah = wilayahMap.get(customer.kode_wilayah);
+        const label = customer.nama_wilayah || wilayah?.nama || customer.kode_wilayah || 'Wilayah tidak diketahui';
+        const key = customer.kode_wilayah || kunciNama(label);
+        if (!wilayahHadir.has(key)) {
+          wilayahHadir.set(key, { label, warna: wilayah?.warna || '#3B6EA8' });
+        }
+      }
+      for (const wilayah of [...wilayahHadir.values()].sort((a, b) => a.label.localeCompare(b.label, 'id-ID')).slice(0, 20)) {
+        items.push({ grup: 'pelanggan', label: wilayah.label, warna: wilayah.warna, bentuk: 'titik' });
+      }
+      if (wilayahHadir.size > 20) {
+        items.push({
+          grup: 'pelanggan',
+          label: `+${wilayahHadir.size - 20} wilayah lainnya`,
+          warna: '#64748B',
+          bentuk: 'titik',
+        });
+      }
     }
     return items;
   }, [
     barisSembunyi,
     colorBy,
-    displayedWilayahList,
+    getFeatureLayerKey,
+    hiddenLayers,
     layerColors,
-    perkiraanPelanggan,
+    qgisFeatureList,
     ringkasJaringan.legenda,
-    ringkasJaringan.titik,
     visibleLayerGroups,
     warnaBaris,
     warnaPipa,
+    wilayahMap,
   ]);
 
   // Trigger pulse helper
@@ -4055,6 +4188,7 @@ export default function GisMap() {
             onlyAnomaly={onlyAnomaly}
             userRole={user?.role}
             basemapKey={basemapKey}
+            maxNativeZoom={BASEMAPS[basemapKey].maxNativeZoom}
             useCluster={useCluster}
             colorBy={andaiValve ? 'distribusi' : colorBy}
             distribusiWarna={distribusiPeta?.warna}
@@ -4138,7 +4272,8 @@ export default function GisMap() {
                 <PrintLayoutDialog
                   map={digitasiMap}
                   authorName={user?.name}
-                  legendItems={printLegendItems}
+                  getLegendItems={getPrintLegendItems}
+                  legendCustomers={filteredCustomers}
                   basemapKey={basemapKey}
                   basemapOptions={OPSI_BASEMAP_CETAK}
                   onBasemapChange={changeBasemap}
@@ -4200,6 +4335,7 @@ export default function GisMap() {
                   url={(BASEMAPS[basemapKey] || BASEMAPS.light).url}
                   subdomains={(BASEMAPS[basemapKey] as any)?.subdomains || 'abc'}
                   maxZoom={MAX_ZOOM}
+                  maxNativeZoom={BASEMAPS[basemapKey].maxNativeZoom}
                 />
               )}
 

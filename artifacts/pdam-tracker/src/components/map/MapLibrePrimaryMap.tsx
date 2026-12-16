@@ -71,6 +71,7 @@ export interface MapLibrePrimaryMapProps {
   onlyAnomaly: boolean;
   userRole?: UserRole;
   basemapKey: string;
+  maxNativeZoom: number;
   useCluster: boolean;
   colorBy: ModeWarnaTitik;
   /** Warna SPAM perkiraan per kode pelanggan (dari pipa terdekat), untuk mode warna 'spam'. */
@@ -270,7 +271,7 @@ function getValveRadii(diameterMm: number | null): { outerR: number; innerR: num
  * Buat style MapLibre GL untuk basemap raster (Esri Light, OSM, HOT Cerah, Citra Satelit Esri)
  * dilengkapi glyphs font OpenFreeMap agar label klaster dan batas wilayah tampil tajam.
  */
-function createRasterBasemapStyle(basemapKey: string): maplibregl.StyleSpecification {
+function createRasterBasemapStyle(basemapKey: string, maxNativeZoom: number): maplibregl.StyleSpecification {
   let tiles: string[] = [
     'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
   ];
@@ -324,7 +325,7 @@ function createRasterBasemapStyle(basemapKey: string): maplibregl.StyleSpecifica
         tiles,
         tileSize: 256,
         attribution,
-        maxzoom: 20,
+        maxzoom: maxNativeZoom,
       },
     },
     layers: [
@@ -347,7 +348,7 @@ function createRasterBasemapStyle(basemapKey: string): maplibregl.StyleSpecifica
 /**
  * Resolve style objek atau URL untuk basemap yang dipilih secara sinkron (0ms delay)
  */
-function resolveMapStyleSync(basemapKey: string): string | maplibregl.StyleSpecification {
+function resolveMapStyleSync(basemapKey: string, maxNativeZoom: number): string | maplibregl.StyleSpecification {
   if (basemapKey === 'futuristik_light') {
     return futuristicLightMapStyle as maplibregl.StyleSpecification;
   }
@@ -360,7 +361,7 @@ function resolveMapStyleSync(basemapKey: string): string | maplibregl.StyleSpeci
   if (basemapKey === 'positron') {
     return 'https://tiles.openfreemap.org/styles/positron';
   }
-  return createRasterBasemapStyle(basemapKey);
+  return createRasterBasemapStyle(basemapKey, maxNativeZoom);
 }
 
 /**
@@ -471,6 +472,7 @@ export default function MapLibrePrimaryMap({
   onlyAnomaly,
   userRole,
   basemapKey,
+  maxNativeZoom,
   useCluster,
   colorBy,
   distribusiWarna,
@@ -1595,7 +1597,7 @@ export default function MapLibrePrimaryMap({
 
     const initMap = () => {
       const tStart = performance.now();
-      const initialStyle = resolveMapStyleSync(basemapKey);
+      const initialStyle = resolveMapStyleSync(basemapKey, maxNativeZoom);
       if (!isMounted || !containerRef.current) return;
 
       const map = new maplibregl.Map({
@@ -2026,7 +2028,7 @@ export default function MapLibrePrimaryMap({
     baseLayerVisibilityRef.current.clear();
     paintInstantCanvas();
 
-    const nextStyle = resolveMapStyleSync(basemapKey);
+    const nextStyle = resolveMapStyleSync(basemapKey, maxNativeZoom);
     map.setStyle(nextStyle);
     const onStyleLoad = () => {
       if (mapRef.current && !styleReadyRef.current && (mapRef.current as any).style?._loaded) {
@@ -2037,7 +2039,7 @@ export default function MapLibrePrimaryMap({
     map.once('style.load', onStyleLoad);
     map.once('styledata', onStyleLoad);
     onStyleLoad();
-  }, [basemapKey, setupGisLayersOnStyle, paintInstantCanvas]);
+  }, [basemapKey, maxNativeZoom, setupGisLayersOnStyle, paintInstantCanvas]);
 
   useEffect(() => {
     const map = mapRef.current;

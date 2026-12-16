@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { Map as MapLibreMap, MapOptions } from 'maplibre-gl';
 import { PDAM_LOGO_BASE64 } from '@/services/logoBase64';
+import type { Pelanggan } from '@/types/pdam';
 import {
   batasiUkuranCetak,
   bingkaiPetaMm,
@@ -41,6 +42,7 @@ type PetaTangkapan = {
   dataUrl: string;
   lebar: number;
   tinggi: number;
+  bounds: [[number, number], [number, number]];
   grid: GridLine[];
   extentInset?: ExtentPiksel;
   meterPerPiksel: number;
@@ -51,7 +53,8 @@ type TemplateCetak = { nama: string; opsi: OpsiCetakPeta };
 type Props = {
   map: MapLibreMap | null;
   authorName?: string;
-  legendItems: ItemLegendaCetak[];
+  getLegendItems: (bounds: [[number, number], [number, number]], customers: Pelanggan[]) => ItemLegendaCetak[];
+  legendCustomers: Pelanggan[];
   basemapKey: string;
   basemapOptions: BasemapOption[];
   onBasemapChange: (key: string) => void;
@@ -260,6 +263,7 @@ async function tangkapPeta(
       dataUrl,
       lebar: canvas.width,
       tinggi: canvas.height,
+      bounds: petaCetak.getBounds().toArray() as [[number, number], [number, number]],
       grid: inset ? [] : buatGrid(petaCetak),
       extentInset: kotakInset,
       meterPerPiksel: meterPerPiksel(petaCetak.getCenter().lat, petaCetak.getZoom()),
@@ -491,8 +495,8 @@ async function susunHalaman(
   }
 
   if (opsi.tampilkanArahUtara) {
-    const x = bingkai.x + bingkai.lebar - 9;
-    const y = bingkai.y + 13;
+    const x = bingkai.x + bingkai.lebar - 13;
+    const y = bingkai.y + 20;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate((peta.bearing * Math.PI) / 180);
@@ -514,17 +518,31 @@ async function susunHalaman(
     ctx.fillStyle = '#0f172a';
     ctx.font = fontCetak(7, true);
     ctx.textAlign = 'center';
-    ctx.fillText('U', x, y - 13);
+    ctx.fillText('U', x, y - 16);
     ctx.textAlign = 'start';
   }
 
   if (opsi.tampilkanLegenda && legenda.length > 0) {
-    const itemTampil = legenda.slice(0, 24);
-    const jumlahKolom = itemTampil.length > 11 ? 2 : 1;
-    const barisPerKolom = Math.ceil(itemTampil.length / jumlahKolom);
-    const lebarKolom = 38;
+    const grup = [
+      ['pipa', 'Jaringan pipa'],
+      ['aksesoris', 'Aksesoris'],
+      ['area', 'Area'],
+      ['pelanggan', 'Pelanggan'],
+    ] as const;
+    const itemPerGrup = grup
+      .map(([id, judul]) => ({ id, judul, items: legenda.filter((item) => item.grup === id) }))
+      .filter((bagian) => bagian.items.length > 0);
+    const jumlahItem = itemPerGrup.reduce((sum, bagian) => sum + bagian.items.length, 0);
+    const jumlahKolom = jumlahItem > 8 ? 2 : 1;
+    const lebarKolom = jumlahKolom === 2 ? 39 : 45;
+    const tinggiBaris = 4.2;
+    const tinggiJudulGrup = 4;
+    const baris = itemPerGrup.reduce(
+      (jumlah, bagian) => jumlah + tinggiJudulGrup + Math.ceil(bagian.items.length / jumlahKolom) * tinggiBaris,
+      0,
+    );
     const lebarKotak = jumlahKolom * lebarKolom + 8;
-    const tinggiKotak = Math.min(bingkai.tinggi - 8, 8 + barisPerKolom * 4.2);
+    const tinggiKotak = Math.min(bingkai.tinggi - 8, 8 + baris);
     const x = bingkai.x + 4;
     const y = bingkai.y + 4;
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
@@ -535,35 +553,40 @@ async function susunHalaman(
     ctx.fillStyle = '#0f172a';
     ctx.font = fontCetak(7, true);
     ctx.fillText('Legenda', x + 3, y + 2);
-    ctx.font = fontCetak(6.5);
-    itemTampil.forEach((item, index) => {
-      const kolom = Math.floor(index / barisPerKolom);
-      const baris = index % barisPerKolom;
-      const itemX = x + 3 + kolom * lebarKolom;
-      const itemY = y + 6.3 + baris * 4.2;
-      ctx.strokeStyle = item.warna;
-      ctx.fillStyle = item.warna;
-      ctx.lineWidth = item.bentuk === 'garis' ? 1.4 : 0.35;
-      if (item.bentuk === 'garis') {
-        ctx.beginPath();
-        ctx.moveTo(itemX, itemY + 1.2);
-        ctx.lineTo(itemX + 5, itemY + 1.2);
-        ctx.stroke();
-      } else if (item.bentuk === 'titik') {
-        ctx.beginPath();
-        ctx.arc(itemX + 2.5, itemY + 1.3, 1.4, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillRect(itemX + 1, itemY, 3, 2.7);
-        ctx.strokeRect(itemX + 1, itemY, 3, 2.7);
+    let offsetY = 6.3;
+    for (const bagian of itemPerGrup) {
+      ctx.fillStyle = '#475569';
+      ctx.font = fontCetak(6.2, true);
+      ctx.fillText(bagian.judul, x + 3, y + offsetY);
+      offsetY += tinggiJudulGrup;
+      ctx.font = fontCetak(6.2);
+      for (let index = 0; index < bagian.items.length; index += jumlahKolom) {
+        for (let kolom = 0; kolom < jumlahKolom; kolom += 1) {
+          const item = bagian.items[index + kolom];
+          if (!item) continue;
+          const itemX = x + 3 + kolom * lebarKolom;
+          const itemY = y + offsetY;
+          ctx.strokeStyle = item.warna;
+          ctx.fillStyle = item.warna;
+          ctx.lineWidth = item.bentuk === 'garis' ? 1.4 : 0.35;
+          if (item.bentuk === 'garis') {
+            ctx.beginPath();
+            ctx.moveTo(itemX, itemY + 1.2);
+            ctx.lineTo(itemX + 5, itemY + 1.2);
+            ctx.stroke();
+          } else if (item.bentuk === 'titik') {
+            ctx.beginPath();
+            ctx.arc(itemX + 2.5, itemY + 1.3, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillRect(itemX + 1, itemY, 3, 2.7);
+            ctx.strokeRect(itemX + 1, itemY, 3, 2.7);
+          }
+          ctx.fillStyle = '#334155';
+          ctx.fillText(potongTeks(ctx, item.label, lebarKolom - 8), itemX + 7, itemY);
+        }
+        offsetY += tinggiBaris;
       }
-      ctx.fillStyle = '#334155';
-      const teks = potongTeks(ctx, item.label, lebarKolom - 8);
-      ctx.fillText(teks, itemX + 7, itemY);
-    });
-    if (legenda.length > itemTampil.length) {
-      ctx.fillStyle = '#64748b';
-      ctx.fillText(`+${legenda.length - itemTampil.length} kelas lain`, x + 3, y + tinggiKotak - 4);
     }
   }
 
@@ -638,7 +661,8 @@ function tanggalBerkas() {
 export function PrintLayoutDialog({
   map,
   authorName,
-  legendItems,
+  getLegendItems,
+  legendCustomers,
   basemapKey,
   basemapOptions,
   onBasemapChange,
@@ -674,6 +698,10 @@ export function PrintLayoutDialog({
   const templates = useMemo<TemplateCetak[]>(
     () => [{ nama: 'Standar PDAM A3 lanskap', opsi: TEMPLATE_STANDAR_CETAK }, ...templateLokal],
     [templateLokal],
+  );
+  const legendItems = useMemo(
+    () => tangkapan ? getLegendItems(tangkapan.bounds, legendCustomers) : [],
+    [getLegendItems, legendCustomers, tangkapan],
   );
 
   useEffect(() => {
@@ -803,7 +831,7 @@ export function PrintLayoutDialog({
       const inset = opsi.tampilkanInset
         ? await tangkapPeta(map, Math.max(360, Math.round(bingkai.lebar * skala * 0.32)), Math.max(240, Math.round(bingkai.tinggi * skala * 0.32)), true)
         : null;
-      const halaman = await susunHalaman(opsi, ukuran.dpi, peta, inset, legendItems);
+      const halaman = await susunHalaman(opsi, ukuran.dpi, peta, inset, getLegendItems(peta.bounds, legendCustomers));
       const dataUrl = halaman.toDataURL('image/png');
       const nama = `peta_webgis_${tanggalBerkas()}`;
       if (format === 'png') {

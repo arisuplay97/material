@@ -31,6 +31,10 @@ function formatArea(value: number) {
   return `${value.toLocaleString('id-ID', { maximumFractionDigits: 0 })} m² · ${(value / 10_000).toLocaleString('id-ID', { maximumFractionDigits: 2 })} ha`;
 }
 
+function formatAreaLabel(value: number) {
+  return `${value.toLocaleString('id-ID', { maximumFractionDigits: 0 })} m²\n${(value / 10_000).toLocaleString('id-ID', { maximumFractionDigits: 2 })} ha`;
+}
+
 function toDms(value: number, latitude: boolean) {
   const absolute = Math.abs(value);
   const degrees = Math.floor(absolute);
@@ -136,6 +140,8 @@ export function MeasureTool({ map, onClose }: MeasureToolProps) {
             layout: {
               'text-field': ['get', 'label'],
               'text-size': 12,
+              'text-line-height': 1.05,
+              'text-max-width': 18,
               'text-offset': [0, 1.3],
               'text-anchor': 'top',
               'text-allow-overlap': true,
@@ -241,7 +247,7 @@ export function MeasureTool({ map, onClose }: MeasureToolProps) {
           activePoints.reduce((sum, point) => sum + point[0], 0) / activePoints.length,
           activePoints.reduce((sum, point) => sum + point[1], 0) / activePoints.length,
         ];
-        features.push(newMeasureFeature({ type: 'Point', coordinates: center }, formatArea(metrics.luasM2)));
+        features.push(newMeasureFeature({ type: 'Point', coordinates: center }, formatAreaLabel(metrics.luasM2)));
       }
     }
     if (mode !== 'koordinat') {

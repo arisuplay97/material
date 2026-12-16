@@ -2,6 +2,7 @@ export type UkuranKertas = 'A4' | 'A3' | 'A1';
 export type OrientasiKertas = 'portrait' | 'landscape';
 export type DpiCetak = 150 | 300;
 export type BentukLegenda = 'garis' | 'titik' | 'kotak';
+export type GrupLegendaCetak = 'pipa' | 'aksesoris' | 'area' | 'pelanggan';
 
 export type OpsiCetakPeta = {
   kertas: UkuranKertas;
@@ -24,6 +25,7 @@ export type ItemLegendaCetak = {
   label: string;
   warna: string;
   bentuk: BentukLegenda;
+  grup?: GrupLegendaCetak;
 };
 
 export type UkuranPiksel = {

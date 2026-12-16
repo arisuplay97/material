@@ -39,6 +39,14 @@ function idPipa(feature: FiturJaringan, index: number) {
   return String(props.id ?? props.kode_pipa ?? props.kode ?? feature.id ?? `fitur-${index + 1}`);
 }
 
+function namaPipa(feature: FiturJaringan, index: number) {
+  const props = feature.properties ?? {};
+  const kode = teks(props.kode_pipa ?? props.kode ?? props.kd_pipa ?? props.id_pipa);
+  const nama = teks(props.nama_jalur ?? props.nama_pipa ?? props.nama ?? props.name);
+  if (kode && nama && kode.toLowerCase() !== nama.toLowerCase()) return `${kode} (${nama})`;
+  return kode || nama || `Pipa #${idPipa(feature, index)}`;
+}
+
 function idValve(feature: FiturJaringan, index: number) {
   const props = feature.properties ?? {};
   return String(props.kode_aksesoris ?? props.id ?? props.kode ?? props.nama_aksesoris ?? `titik-${index + 1}`);
@@ -64,22 +72,36 @@ function teks(value: unknown) {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function simpanCsv(rows: Pelanggan[], pipeIds: Map<string, string>) {
-  const headers = ['kode_pelanggan', 'nama_pelanggan', 'alamat', 'kode_kecamatan', 'kode_wilayah', 'nama_wilayah', 'id_pipa'];
+function daftarTerbatas<T>(items: T[], label: (item: T) => string = (item) => String(item)) {
+  const values = items.slice(0, 10).map(label);
+  if (items.length > 10) values.push(`+${items.length - 10} lainnya`);
+  return values;
+}
+
+function daftarSama(a: string[], b: string[]) {
+  return a.length === b.length && a.every((value) => b.includes(value));
+}
+
+function simpanCsv(rows: Pelanggan[], pipeIds: Map<string, string>, pipeNames: Map<string, string>) {
+  const headers = ['kode_pelanggan', 'nama_pelanggan', 'alamat', 'kode_kecamatan', 'kode_wilayah', 'nama_wilayah', 'id_pipa', 'nama_pipa'];
   const cell = (value: unknown) => {
     const text = String(value ?? '').replace(/[\r\n]+/g, ' ');
     const safeText = /^[\t=+\-@]/.test(text) ? `'${text}` : text;
     return `"${safeText.replace(/"/g, '""')}"`;
   };
-  const content = `\uFEFF${headers.join(',')}\r\n${rows.map((row) => [
-    row.kode_pelanggan,
-    row.nama_pelanggan,
-    row.alamat,
-    row.kode_kecamatan,
-    row.kode_wilayah,
-    row.nama_wilayah,
-    pipeIds.get(row.kode_pelanggan),
-  ].map(cell).join(',')).join('\r\n')}`;
+  const content = `\uFEFF${headers.join(',')}\r\n${rows.map((row) => {
+    const pipeId = pipeIds.get(row.kode_pelanggan);
+    return [
+      row.kode_pelanggan,
+      row.nama_pelanggan,
+      row.alamat,
+      row.kode_kecamatan,
+      row.kode_wilayah,
+      row.nama_wilayah,
+      pipeId,
+      pipeId ? pipeNames.get(pipeId) ?? `Pipa #${pipeId}` : '',
+    ].map(cell).join(',');
+  }).join('\r\n')}`;
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -106,6 +128,11 @@ export function ImpactAnalysisPanel({
     const points = features.filter((feature) => feature.geometry?.type === 'Point');
     return bangunGrafJaringan(pipes, points);
   }, [features]);
+  const pipeNames = useMemo(() => new Map(
+    features
+      .filter((feature) => feature.geometry?.type === 'LineString' || feature.geometry?.type === 'MultiLineString')
+      .map((feature, index) => [idPipa(feature, index), namaPipa(feature, index)] as const),
+  ), [features]);
 
   const impactedAreas = useMemo(() => selection
     ? cariAreaTerdampak(features, selection.hasil.pipaTerdampak)
@@ -115,6 +142,11 @@ export function ImpactAnalysisPanel({
     const pipes = new Set(selection.hasil.pipaTerdampak);
     return customers.filter((customer) => pipes.has(customerPipeIds.get(customer.kode_pelanggan) ?? ''));
   }, [customers, customerPipeIds, selection]);
+  const pipeDisplayName = (id: string) => pipeNames.get(id) ?? `Pipa #${id}`;
+  const formatReason = (reason: string) => reason.replace(
+    /\bPipa\s+([^\s.,;:]+)/g,
+    (_match, id: string) => `Pipa ${pipeDisplayName(id)}`,
+  );
   const countByDistrict = useMemo(() => {
     const counts = new Map<string, number>();
     for (const customer of impactedCustomers) {
@@ -225,7 +257,7 @@ export function ImpactAnalysisPanel({
       const props = feature.properties ?? {};
       const name = teks(mode === 'valve'
         ? props.nama_aksesoris ?? props.kode_aksesoris ?? featureId
-        : props.nama_jalur ?? props.kode_pipa ?? featureId);
+        : namaPipa(feature, 0));
       const result = mode === 'valve'
         ? analisisValveDitutup(graph, featureId)
         : analisisPipaPutus(graph, featureId, [event.lngLat.lng, event.lngLat.lat]);
@@ -244,6 +276,10 @@ export function ImpactAnalysisPanel({
 
   const result = selection?.hasil;
   const title = selection ? `Analisis Terdampak – ${selection.nama}` : '';
+  const pipaTerdampak = result?.pipaTerdampak.map(pipeDisplayName) ?? [];
+  const ruasTerisolasi = result?.ruasAreaIsolasi.map(pipeDisplayName) ?? [];
+  const bagianIsolasiSama = result ? daftarSama(result.pipaTerdampak, result.ruasAreaIsolasi) : false;
+  const alasan = result ? daftarTerbatas(result.alasan, formatReason) : [];
 
   return (
     <section
@@ -315,31 +351,31 @@ export function ImpactAnalysisPanel({
                 <div className="space-y-1">
                   <h3 className="text-xs font-semibold text-slate-700">Daftar pipa terdampak</h3>
                   <p className="text-xs text-slate-600">
-                    {result.pipaTerdampak.length ? result.pipaTerdampak.join(', ') : 'Tidak ada pipa yang terisolasi.'}
+                    {pipaTerdampak.length ? daftarTerbatas(pipaTerdampak).join(', ') : 'Tidak ada pipa yang terisolasi.'}
                   </p>
                 </div>
-                {result.mode === 'pipa-putus' && (
+                {result.mode === 'pipa-putus' && !bagianIsolasiSama && (
                   <div className="space-y-1">
-                    <h3 className="text-xs font-semibold text-slate-700">Bagian jaringan yang dibatasi</h3>
+                    <h3 className="text-xs font-semibold text-slate-700">Ruas yang terisolasi valve</h3>
                     <p className="text-xs text-slate-600">
-                      {result.ruasAreaIsolasi.length ? result.ruasAreaIsolasi.join(', ') : 'Tidak ada bagian yang dibatasi valve.'}
+                      {ruasTerisolasi.length ? daftarTerbatas(ruasTerisolasi).join(', ') : 'Tidak ada bagian yang dibatasi valve.'}
                     </p>
                   </div>
                 )}
                 <div className="space-y-1">
                   <h3 className="text-xs font-semibold text-slate-700">Valve yang perlu ditutup</h3>
                   {result.valveDitutup.length > 0
-                    ? result.valveDitutup.map((valve) => <p key={valve.id} className="text-xs text-slate-600">{valve.nama}</p>)
+                    ? daftarTerbatas(result.valveDitutup, (valve) => valve.nama).map((label, index) => <p key={`${index}-${label}`} className="text-xs text-slate-600">{label}</p>)
                     : <p className="text-xs text-slate-500">Tidak ada valve tambahan.</p>}
                 </div>
                 <div className="space-y-1">
                   <h3 className="text-xs font-semibold text-slate-700">Pelanggan terdampak · {impactedCustomers.length}</h3>
                   <p className="text-xs text-slate-500">
-                    {countByDistrict.length ? countByDistrict.map(([name, count]) => `${name}: ${count}`).join(' · ') : 'Belum ada pelanggan yang terhubung ke pipa terdampak.'}
+                    {countByDistrict.length ? daftarTerbatas(countByDistrict, ([name, count]) => `${name}: ${count}`).join(' · ') : 'Belum ada pelanggan yang terhubung ke pipa terdampak.'}
                   </p>
                   {countByRegion.length > 0 && (
                     <p className="text-xs text-slate-500">
-                      {countByRegion.map(([name, count]) => `${name}: ${count}`).join(' · ')}
+                      {daftarTerbatas(countByRegion, ([name, count]) => `${name}: ${count}`).join(' · ')}
                     </p>
                   )}
                 </div>
@@ -347,14 +383,14 @@ export function ImpactAnalysisPanel({
                   <h3 className="text-xs font-semibold text-slate-700">Area terdampak · {impactedAreas.length}</h3>
                   <p className="text-xs text-slate-500">
                     {impactedAreas.length
-                      ? impactedAreas.map((area) => teks(area.properties?.nama ?? area.properties?.kode ?? area.properties?.id)).join(', ')
+                      ? daftarTerbatas(impactedAreas, (area) => teks(area.properties?.nama ?? area.properties?.kode ?? area.properties?.id)).join(', ')
                       : 'Tidak ada area yang berpotongan dengan pipa terdampak.'}
                   </p>
                 </div>
                 {result.alasan.length > 0 && (
                   <div className="rounded-xl border border-slate-100 bg-white p-3">
                     <h3 className="mb-1 text-xs font-semibold text-slate-700">Keterangan</h3>
-                    {result.alasan.map((reason, index) => <p key={`${index}-${reason}`} className="text-xs leading-5 text-slate-600">{reason}</p>)}
+                    {alasan.map((reason, index) => <p key={`${index}-${reason}`} className="text-xs leading-5 text-slate-600">{reason}</p>)}
                   </div>
                 )}
               </>
@@ -362,7 +398,7 @@ export function ImpactAnalysisPanel({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => simpanCsv(impactedCustomers, customerPipeIds)}
+                onClick={() => simpanCsv(impactedCustomers, customerPipeIds, pipeNames)}
                 disabled={impactedCustomers.length === 0}
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
