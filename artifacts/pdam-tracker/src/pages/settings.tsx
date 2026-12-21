@@ -254,7 +254,7 @@ export default function Settings() {
 
       const allRecords = pdamService.getPelangganList();
       toast.success(
-        `Berhasil menerapkan ${validationResult.parsedRecords.length.toLocaleString('id-ID')} data pelanggan dari ${selectedFiles.length} file (${uploadMode === 'update' ? 'digabungkan' : 'ganti total'}). Menyimpan ke Neon Cloud...`
+        `Berhasil menerapkan ${validationResult.parsedRecords.length.toLocaleString('id-ID')} data pelanggan dari ${selectedFiles.length} file (${uploadMode === 'update' ? 'digabungkan' : 'ganti total'}). Menyimpan ke server database...`
       );
       setSelectedFiles([]);
       setFileSummaries([]);
@@ -266,9 +266,9 @@ export default function Settings() {
       });
 
       if (cloudRes.ok) {
-        toast.success(`Sinkronisasi selesai! Total ${allRecords.length.toLocaleString('id-ID')} pelanggan tersimpan di Neon Cloud.`);
+        toast.success(`Sinkronisasi selesai! Total ${allRecords.length.toLocaleString('id-ID')} pelanggan tersimpan di server database.`);
       } else {
-        toast.error(`Tersimpan di perangkat ini saja — gagal kirim ke Neon Cloud: ${cloudRes.error}`, { duration: 8000 });
+        toast.error(`Tersimpan di perangkat ini saja — gagal kirim ke server database: ${cloudRes.error}`, { duration: 8000 });
       }
     } catch (err: any) {
       toast.error(err.message || 'Gagal menerapkan data.');
@@ -291,7 +291,7 @@ export default function Settings() {
       setConfirmRollbackId(null);
       const restoredRecords = pdamService.getPelangganList();
       toast.success(
-        `Snapshot berhasil dipulihkan (${restoredRecords.length.toLocaleString('id-ID')} pelanggan)! Menyimpan ke Neon Cloud...`,
+        `Snapshot berhasil dipulihkan (${restoredRecords.length.toLocaleString('id-ID')} pelanggan)! Menyimpan ke server database...`,
         { id: toastId }
       );
 
@@ -304,11 +304,11 @@ export default function Settings() {
           });
           if (cloudRes.ok) {
             toast.success(
-              `Sinkronisasi selesai! ${restoredRecords.length.toLocaleString('id-ID')} data snapshot kini aktif di Neon Cloud.`
+              `Sinkronisasi selesai! ${restoredRecords.length.toLocaleString('id-ID')} data snapshot kini aktif di server database.`
             );
           } else {
             toast.error(
-              `Snapshot dipulihkan secara lokal, namun gagal sinkron ke Neon Cloud: ${cloudRes.error}`,
+              `Snapshot dipulihkan secara lokal, namun gagal sinkron ke server database: ${cloudRes.error}`,
               { duration: 8000 }
             );
           }
@@ -464,12 +464,12 @@ export default function Settings() {
         setCloudProgress({ mode: 'pull', sent: loaded, total });
       });
       if (res.ok) {
-        toast.success(res.message || 'Sinkronisasi dengan database Neon Cloud berhasil!');
+        toast.success(res.message || 'Sinkronisasi dengan database server berhasil!');
       } else {
-        toast.error(res.message || 'Gagal sinkron dari cloud.', { duration: 8000 });
+        toast.error(res.message || 'Gagal sinkron dari server database.', { duration: 8000 });
       }
     } catch (e: any) {
-      toast.error('Gagal menghubungi server cloud: ' + e.message);
+      toast.error('Gagal menghubungi server database: ' + e.message);
     } finally {
       setIsSyncingCloud(false);
       setCloudProgress(null);
@@ -485,12 +485,12 @@ export default function Settings() {
         setCloudProgress({ mode: 'push', sent, total });
       });
       if (res.ok) {
-        toast.success(res.message || 'Data lokal berhasil dikirim dan tersimpan di database Neon Cloud!');
+        toast.success(res.message || 'Data lokal berhasil dikirim dan tersimpan di database server!');
       } else {
-        toast.error(res.error || 'Gagal menyimpan ke server cloud.');
+        toast.error(res.error || 'Gagal menyimpan ke server database.');
       }
     } catch (e: any) {
-      toast.error('Gagal mengirim data ke server cloud: ' + e.message);
+      toast.error('Gagal mengirim data ke server database: ' + e.message);
     } finally {
       setIsSyncingCloud(false);
       setCloudProgress(null);
@@ -515,7 +515,7 @@ export default function Settings() {
 
       const restoredCount = res.count || 0;
       toast.success(
-        `Berhasil memulihkan ${restoredCount.toLocaleString('id-ID')} data pelanggan ke perangkat ini! Mengirim ke Neon Cloud...`,
+        `Berhasil memulihkan ${restoredCount.toLocaleString('id-ID')} data pelanggan ke perangkat ini! Mengirim ke server database...`,
         { id: toastId }
       );
 
@@ -530,11 +530,11 @@ export default function Settings() {
           });
           if (cloudRes.ok) {
             toast.success(
-              `Sinkronisasi selesai! ${restoredRecords.length.toLocaleString('id-ID')} data pelanggan kini tersimpan di Neon Cloud.`
+              `Sinkronisasi selesai! ${restoredRecords.length.toLocaleString('id-ID')} data pelanggan kini tersimpan di server database.`
             );
           } else {
             toast.error(
-              `Data berhasil dipulihkan di perangkat ini, namun gagal kirim ke Neon Cloud: ${cloudRes.error}`,
+              `Data berhasil dipulihkan di perangkat ini, namun gagal kirim ke server database: ${cloudRes.error}`,
               { duration: 8000 }
             );
           }
@@ -596,7 +596,7 @@ export default function Settings() {
                   ? activeProgress.mode === 'push'
                     ? `Mengunggah ${Math.round((activeProgress.sent / Math.max(activeProgress.total, 1)) * 100)}%`
                     : `Menarik ${Math.round((activeProgress.sent / Math.max(activeProgress.total, 1)) * 100)}%`
-                  : 'Sinkron Neon Cloud'}
+                  : 'Sinkron server'}
               </span>
             </Button>
           </div>
@@ -846,8 +846,8 @@ export default function Settings() {
                     <div className="space-y-1">
                       <p className="text-[14px] font-semibold text-[#18181b] dark:text-zinc-100">
                         {activeProgress.mode === 'push'
-                          ? 'Sedang mengunggah data ke Neon Cloud...'
-                          : 'Sedang menarik data dari Neon Cloud...'}
+                          ? 'Sedang mengunggah data ke server database...'
+                          : 'Sedang menarik data dari server database...'}
                       </p>
                       <p className="text-[12.5px] text-[#52525b] dark:text-zinc-400 tabular-nums">
                         {activeProgress.sent.toLocaleString('id-ID')} / {activeProgress.total.toLocaleString('id-ID')} titik pelanggan (
@@ -1380,7 +1380,7 @@ export default function Settings() {
                   {snapshotDipulihkan
                     ? `${snapshotDipulihkan.filename} (${formatNumber(snapshotDipulihkan.total_rows)} baris). `
                     : ''}
-                  Seluruh data pelanggan aktif, termasuk yang tersimpan di cloud, akan diganti dengan versi ini.
+                  Seluruh data pelanggan aktif, termasuk yang tersimpan di server database, akan diganti dengan versi ini.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1403,10 +1403,10 @@ export default function Settings() {
             <div className="px-5 py-3.5 border-b border-[#e5e7eb] dark:border-zinc-800 flex items-center justify-between flex-wrap gap-2">
               <div>
                 <h2 className="text-[15px] font-semibold text-[#18181b] dark:text-zinc-100">
-                  Sinkronisasi cloud database (Neon PostgreSQL &amp; PostGIS)
+                  Sinkronisasi database server (PostgreSQL &amp; PostGIS)
                 </h2>
                 <p className="text-[12px] text-[#71717a] dark:text-zinc-400 mt-0.5">
-                  Data pelanggan dan jaringan pipa tersinkronisasi antar-perangkat melalui server database Neon Cloud.
+                  Data pelanggan dan jaringan pipa tersinkronisasi antar-perangkat melalui database server.
                 </p>
               </div>
               <span
@@ -1434,12 +1434,12 @@ export default function Settings() {
                   )}
                 />
                 {cloudStatus.state === 'online'
-                  ? `Cloud online${typeof cloudStatus.cloudCount === 'number' ? ` (${cloudStatus.cloudCount.toLocaleString('id-ID')})` : ''}`
+                  ? `Server online${typeof cloudStatus.cloudCount === 'number' ? ` (${cloudStatus.cloudCount.toLocaleString('id-ID')})` : ''}`
                   : cloudStatus.state === 'quota_exceeded'
-                  ? 'Kuota Neon habis (402)'
+                  ? 'Kuota database habis (402)'
                   : cloudStatus.state === 'error'
-                  ? 'Cloud bermasalah'
-                  : 'Memeriksa cloud...'}
+                  ? 'Server bermasalah'
+                  : 'Memeriksa server...'}
               </span>
             </div>
 
@@ -1451,17 +1451,17 @@ export default function Settings() {
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>
                       {cloudStatus.state === 'quota_exceeded'
-                        ? 'Sinkronisasi Neon Cloud tertahan: Kuota gratis habis (HTTP 402)'
-                        : 'Gagal terhubung ke server Neon Cloud'}
+                        ? 'Sinkronisasi database tertahan: kuota habis (HTTP 402)'
+                        : 'Gagal terhubung ke database server'}
                     </span>
                   </div>
                   <p className="leading-relaxed opacity-90">
                     {cloudStatus.message ||
-                      'Database Neon Cloud menolak permintaan karena kuota terlampaui. Data Excel sementara hanya tersimpan di browser perangkat ini.'}
+                      'Database server menolak permintaan karena kuota terlampaui. Data Excel sementara hanya tersimpan di browser perangkat ini.'}
                   </p>
                   {cloudStatus.state === 'quota_exceeded' && (
                     <p className="leading-relaxed opacity-90">
-                      Solusi cepat pindah perangkat sekarang: klik <strong>Download backup (.json)</strong> di bawah lalu <strong>Pulihkan dari file cadangan</strong> di perangkat baru. Untuk mengaktifkan cloud kembali, cek kuota di <strong>console.neon.tech</strong> atau ganti <code>DATABASE_URL</code> di Vercel.
+                      Solusi cepat pindah perangkat sekarang: klik <strong>Download backup (.json)</strong> di bawah lalu <strong>Pulihkan dari file cadangan</strong> di perangkat baru. Untuk mengaktifkan kembali, hubungi admin server.
                     </p>
                   )}
                 </div>
@@ -1474,18 +1474,18 @@ export default function Settings() {
                     {cloudStatus.state === 'online'
                       ? 'Sinkronisasi realtime terhubung'
                       : cloudStatus.state === 'quota_exceeded'
-                      ? 'Mode penyimpanan lokal (Cloud 402)'
-                      : 'Status sinkronisasi Cloud'}
+                      ? 'Mode penyimpanan lokal (HTTP 402)'
+                      : 'Status sinkronisasi server'}
                   </span>
                   <span className="text-[12.5px] text-[#52525b] dark:text-zinc-300 font-medium tabular-nums">
                     Lokal: {pelangganList.length.toLocaleString('id-ID')} titik
                     {typeof cloudStatus.cloudCount === 'number' && cloudStatus.state === 'online'
-                      ? ` • Cloud: ${cloudStatus.cloudCount.toLocaleString('id-ID')} titik`
+                      ? ` • Server: ${cloudStatus.cloudCount.toLocaleString('id-ID')} titik`
                       : ''}
                   </span>
                 </div>
                 <p className="text-[#52525b] dark:text-zinc-400 leading-relaxed text-[12.5px]">
-                  Setiap kali Anda mengunggah file Excel pelanggan atau file QGIS, sistem menyimpannya ke Neon Cloud secara paralel &amp; terpaginasi agar aman dan cepat untuk 13 kecamatan.
+                  Setiap kali Anda mengunggah file Excel pelanggan atau file QGIS, sistem menyimpannya ke database server secara paralel &amp; terpaginasi agar aman dan cepat untuk 13 kecamatan.
                 </p>
                 {cloudStatus.state === 'online' &&
                   typeof cloudStatus.cloudCount === 'number' &&
@@ -1493,8 +1493,8 @@ export default function Settings() {
                   pelangganList.length !== cloudStatus.cloudCount && (
                     <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-[12px] text-amber-800 dark:text-amber-200">
                       {pelangganList.length > cloudStatus.cloudCount
-                        ? `Data di perangkat ini (${pelangganList.length.toLocaleString('id-ID')}) lebih lengkap dari Neon Cloud (${cloudStatus.cloudCount.toLocaleString('id-ID')}). Klik "Kirim data perangkat ini ke Cloud" untuk menyinkronkan semuanya.`
-                        : `Neon Cloud memiliki data lebih baru/lengkap (${cloudStatus.cloudCount.toLocaleString('id-ID')} titik) dibanding perangkat ini (${pelangganList.length.toLocaleString('id-ID')} titik). Klik "Tarik data terbaru dari Cloud" untuk memperbarui.`}
+                        ? `Data di perangkat ini (${pelangganList.length.toLocaleString('id-ID')}) lebih lengkap dari database server (${cloudStatus.cloudCount.toLocaleString('id-ID')}). Klik "Kirim data perangkat ini ke server" untuk menyinkronkan semuanya.`
+                        : `Database server memiliki data lebih baru/lengkap (${cloudStatus.cloudCount.toLocaleString('id-ID')} titik) dibanding perangkat ini (${pelangganList.length.toLocaleString('id-ID')} titik). Klik "Tarik data terbaru dari server" untuk memperbarui.`}
                     </div>
                   )}
                 <div className="pt-1 flex items-center gap-2 flex-wrap">
@@ -1506,7 +1506,7 @@ export default function Settings() {
                     <span>
                       {isCloudBusy && activeProgress?.mode === 'pull'
                         ? `Menarik ${activeProgress.sent.toLocaleString('id-ID')} / ${activeProgress.total.toLocaleString('id-ID')}...`
-                        : 'Tarik data terbaru dari Cloud'}
+                        : 'Tarik data terbaru dari server'}
                     </span>
                   </Button>
 
@@ -1523,7 +1523,7 @@ export default function Settings() {
                     ) : (
                       <>
                         <UploadCloud className="w-3.5 h-3.5" />
-                        <span>Kirim data perangkat ini ke Cloud</span>
+                        <span>Kirim data perangkat ini ke server</span>
                       </>
                     )}
                   </Button>

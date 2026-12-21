@@ -904,7 +904,7 @@ class PdamDataService {
       if (!this.beforeUnloadHandler) {
         this.beforeUnloadHandler = (e: BeforeUnloadEvent) => {
           e.preventDefault();
-          e.returnValue = 'Pengiriman data pelanggan ke Neon Cloud masih berjalan. Menutup halaman akan menghentikan sinkronisasi.';
+          e.returnValue = 'Pengiriman data pelanggan ke server database masih berjalan. Menutup halaman akan menghentikan sinkronisasi.';
         };
         window.addEventListener('beforeunload', this.beforeUnloadHandler);
       }
@@ -1063,7 +1063,7 @@ class PdamDataService {
       });
       return res.ok;
     } catch (e) {
-      console.warn('Gagal sinkron acuan wilayah ke Neon Cloud:', e);
+      console.warn('Gagal sinkron acuan wilayah ke server database:', e);
       return false;
     }
   }
@@ -1265,7 +1265,7 @@ class PdamDataService {
     // Hindari double-push bila pemanggil (mis. Settings UI) sudah menjalankan pushToCloud dengan progress bar.
     if (!options?.skipAutoCloudSync) {
       this.pushToCloud(next, mode).catch((err) => {
-        console.warn('Gagal sinkron data upload ke Neon Cloud:', err);
+        console.warn('Gagal sinkron data upload ke server database:', err);
       });
     }
 
@@ -1288,9 +1288,9 @@ class PdamDataService {
 
     const cloudSnap: UploadSnapshot = {
       id: cloudSnapId,
-      filename: 'Database_Neon_Cloud.pgsql',
+      filename: 'Database_Server.pgsql',
       uploaded_at: now.toISOString(),
-      uploader_name: 'Neon Cloud Database',
+      uploader_name: 'Database Server',
       uploader_role: 'PostgreSQL Server',
       total_rows: this.pelanggan.length,
       valid_rows: this.pelanggan.length - flaggedCount,
@@ -1298,7 +1298,7 @@ class PdamDataService {
       error_rows: 0,
       mode: 'replace',
       is_active: true,
-      notes: `Sinkronisasi realtime dari server database Neon Cloud (${this.pelanggan.length} pelanggan).`,
+      notes: `Sinkronisasi realtime dari database server (${this.pelanggan.length} pelanggan).`,
     };
 
     this.snapshots = [
@@ -1326,7 +1326,7 @@ class PdamDataService {
     onProgress?: (loaded: number, total: number) => void
   ): Promise<{ ok: boolean; count: number; message?: string }> {
     if (this.isPushingToCloud) {
-      return { ok: false, count: this.pelanggan.length, message: 'Pengiriman data ke Neon Cloud sedang berlangsung.' };
+      return { ok: false, count: this.pelanggan.length, message: 'Pengiriman data ke server database sedang berlangsung.' };
     }
     if (this.isSyncingFromCloud && !force) {
       return { ok: true, count: this.pelanggan.length };
@@ -1344,7 +1344,7 @@ class PdamDataService {
         const rawErr = errBody?.error || `HTTP ${metaRes.status}`;
         const isQuota = metaRes.status === 402 || errBody?.errorCode === 'QUOTA_EXCEEDED' || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
         const msg = isQuota
-          ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON di Tab Sinkron Perangkat.'
+          ? 'Database server membatasi permintaan (HTTP 402). Gunakan Backup/Restore JSON di Tab Sinkron Perangkat.'
           : rawErr;
         this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
         return { ok: false, count: this.pelanggan.length, message: msg };
@@ -1352,10 +1352,10 @@ class PdamDataService {
 
       const metaData = await metaRes.json();
       if (metaData && metaData.ok === false) {
-        const rawErr = metaData.error || 'Server database cloud sedang tidak tersedia.';
+        const rawErr = metaData.error || 'Server database sedang tidak tersedia.';
         const isQuota = metaData.errorCode === 'QUOTA_EXCEEDED' || rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
         const msg = isQuota
-          ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON di Tab Sinkron Perangkat.'
+          ? 'Database server membatasi permintaan (HTTP 402). Gunakan Backup/Restore JSON di Tab Sinkron Perangkat.'
           : rawErr;
         this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: msg });
         return { ok: false, count: this.pelanggan.length, message: msg };
@@ -1381,7 +1381,7 @@ class PdamDataService {
           }
         }
       } catch (wErr) {
-        console.warn('Gagal sinkron acuan wilayah dari Neon Cloud:', wErr);
+        console.warn('Gagal sinkron acuan wilayah dari server database:', wErr);
       }
 
       // 3. Evaluasi respons metadata (mendukung fallback bila server belum mendukung ?meta=1)
@@ -1395,7 +1395,7 @@ class PdamDataService {
             state: 'online',
             cloudCount: 0,
             lastSyncedAt: new Date().toISOString(),
-            message: 'Cloud terhubung (0 data tersimpan).',
+            message: 'Server database terhubung (0 data tersimpan).',
           });
           if (!force && !isCurrentDemo && this.pelanggan.length > 0 && !this.isPushingToCloud) {
             this.pushToCloud(this.pelanggan, 'replace').catch(() => {});
@@ -1405,7 +1405,7 @@ class PdamDataService {
               ok: true,
               count: 0,
               message:
-                'Database Neon Cloud terhubung tetapi saat ini kosong (0 pelanggan). Klik "Kirim data perangkat ini ke Cloud" di perangkat sumber.',
+                'Database server terhubung tetapi saat ini kosong (0 pelanggan). Klik "Kirim data perangkat ini ke server" di perangkat sumber.',
             };
           }
           return { ok: true, count: this.pelanggan.length };
@@ -1425,12 +1425,12 @@ class PdamDataService {
             state: 'online',
             cloudCount,
             lastSyncedAt: new Date().toISOString(),
-            message: `Data lokal (${this.pelanggan.length.toLocaleString('id-ID')}) lebih lengkap dari Cloud (${cloudCount.toLocaleString('id-ID')}).`,
+            message: `Data lokal (${this.pelanggan.length.toLocaleString('id-ID')}) lebih lengkap dari server database (${cloudCount.toLocaleString('id-ID')}).`,
           });
           return {
             ok: true,
             count: this.pelanggan.length,
-            message: 'Data lokal lebih lengkap dari cloud dan tetap dipertahankan.',
+            message: 'Data lokal lebih lengkap dari server database dan tetap dipertahankan.',
           };
         }
 
@@ -1440,7 +1440,7 @@ class PdamDataService {
             cloudCount,
             lastSyncedAt: new Date().toISOString(),
           });
-          return { ok: true, count: cloudCount, message: 'Data pelanggan sudah sinkron dengan server Neon Cloud.' };
+          return { ok: true, count: cloudCount, message: 'Data pelanggan sudah sinkron dengan server database.' };
         }
 
         // Tarik data pelanggan secara terpaginasi (3.000 baris/halaman) dengan paralelisme 3 halaman
@@ -1477,7 +1477,7 @@ class PdamDataService {
                   rawErr.includes('402') ||
                   rawErr.toLowerCase().includes('quota');
                 const msg = isQuota
-                  ? 'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded).'
+                  ? 'Database server membatasi permintaan (HTTP 402).'
                   : `Gagal menarik data halaman ${pageNum}: ${rawErr}`;
                 if (isQuota || pageRes.status === 400 || attempt === maxAttempts) {
                   return { ok: false, isQuota, message: msg };
@@ -1591,7 +1591,7 @@ class PdamDataService {
           return {
             ok: true,
             count: finalCloudPelanggan.length,
-            message: `Berhasil memuat ${finalCloudPelanggan.length.toLocaleString('id-ID')} data pelanggan dari database Neon Cloud!`,
+            message: `Berhasil memuat ${finalCloudPelanggan.length.toLocaleString('id-ID')} data pelanggan dari database server!`,
           };
         }
         return { ok: true, count: this.pelanggan.length };
@@ -1606,7 +1606,7 @@ class PdamDataService {
             return {
               ok: true,
               count: metaData.pelanggan.length,
-              message: `Berhasil memuat ${metaData.pelanggan.length.toLocaleString('id-ID')} data pelanggan dari database Neon Cloud!`,
+              message: `Berhasil memuat ${metaData.pelanggan.length.toLocaleString('id-ID')} data pelanggan dari database server!`,
             };
           }
           this.setCloudStatus({
@@ -1620,7 +1620,7 @@ class PdamDataService {
 
       return { ok: true, count: this.pelanggan.length };
     } catch (err: any) {
-      console.warn('Gagal sinkron data pelanggan dari Neon Cloud:', err.message);
+      console.warn('Gagal sinkron data pelanggan dari server database:', err.message);
       const rawErr = String(err?.message || 'Koneksi ke server gagal.');
       const isQuota = rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
       this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: rawErr });
@@ -1645,7 +1645,7 @@ class PdamDataService {
       return { ok: true, count: 0, message: 'Tidak ada data pelanggan yang dikirim.' };
     }
     if (this.isPushingToCloud) {
-      return { ok: false, error: 'Sinkronisasi ke Neon Cloud sedang berjalan. Tunggu hingga proses sebelumnya selesai.' };
+      return { ok: false, error: 'Sinkronisasi ke server database sedang berjalan. Tunggu hingga proses sebelumnya selesai.' };
     }
 
     // Deduplikasi sebelum dibagi batch agar dua worker paralel tidak pernah menulis kode_pelanggan yang sama
@@ -1709,7 +1709,7 @@ class PdamDataService {
                 msg.toLowerCase().includes('quota');
               if (isQuota) {
                 msg =
-                  'Database Neon Cloud melampaui batas kuota gratis (HTTP 402 Quota Exceeded). Cek console.neon.tech atau gunakan Backup/Restore JSON.';
+                  'Database server membatasi permintaan (HTTP 402). Gunakan Backup/Restore JSON.';
                 return { ok: false, isQuota: true, error: msg };
               }
               if (res.status === 400 || attempt === maxAttempts) {
@@ -1821,10 +1821,10 @@ class PdamDataService {
       return {
         ok: true,
         count: confirmedCloudCount,
-        message: `Berhasil menyimpan ${confirmedCloudCount.toLocaleString('id-ID')} titik pelanggan ke database Neon Cloud! Semua perangkat langsung tersinkronkan.`,
+        message: `Berhasil menyimpan ${confirmedCloudCount.toLocaleString('id-ID')} titik pelanggan ke database server! Semua perangkat langsung tersinkronkan.`,
       };
     } catch (err: any) {
-      console.error('Gagal mengirim pelanggan ke Neon Cloud:', err);
+      console.error('Gagal mengirim pelanggan ke server database:', err);
       const rawErr = String(err?.message || 'Koneksi gagal.');
       const isQuota = rawErr.includes('402') || rawErr.toLowerCase().includes('quota');
       this.setCloudStatus({ state: isQuota ? 'quota_exceeded' : 'error', message: rawErr });

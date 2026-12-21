@@ -190,17 +190,17 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({
         ok: true,
         savedCount,
-        message: `Berhasil menyimpan ${savedCount} titik pelanggan ke database Neon Cloud! Semua perangkat langsung terupdate realtime.`,
+        message: `Berhasil menyimpan ${savedCount} titik pelanggan ke database server! Semua perangkat langsung terupdate realtime.`,
       });
     } catch (err: any) {
       tableEnsured = false;
-      console.error('Error saving pelanggan to Neon:', err);
+      console.error('Error saving pelanggan to database server:', err);
       const quota = isQuotaError(err);
       return res.status(quota ? 402 : 500).json({
         ok: false,
         errorCode: quota ? 'QUOTA_EXCEEDED' : 'DB_ERROR',
         error: quota
-          ? 'Kuota gratis database Neon Cloud telah habis (HTTP 402 Quota Exceeded).'
+          ? 'Kuota database server telah habis (HTTP 402).'
           : publicDbError(err),
       });
     }
@@ -350,7 +350,7 @@ export default async function handler(req: any, res: any) {
     });
   } catch (err: any) {
     tableEnsured = false;
-    console.error('Error fetching pelanggan from Neon:', err);
+    console.error('Error fetching pelanggan from database server:', err);
     const quota = isQuotaError(err);
     return res.status(200).json({
       ok: false,
@@ -358,7 +358,7 @@ export default async function handler(req: any, res: any) {
       count: 0,
       pelanggan: [],
       error: quota
-        ? 'Kuota gratis database Neon Cloud telah habis (HTTP 402 Quota Exceeded).'
+        ? 'Kuota database server telah habis (HTTP 402).'
         : publicDbError(err),
     });
   }

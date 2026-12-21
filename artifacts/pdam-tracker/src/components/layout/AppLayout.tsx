@@ -50,8 +50,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#1368f6] shrink-0" />
                   <span>
                     {cloudSyncProgress.mode === 'push'
-                      ? 'Mengunggah data pelanggan ke Neon Cloud — jangan tutup atau refresh halaman'
-                      : 'Menarik data pelanggan terbaru dari Neon Cloud...'}
+                      ? 'Mengunggah data pelanggan ke server database — jangan tutup atau refresh halaman'
+                      : 'Menarik data pelanggan terbaru dari server database...'}
                   </span>
                 </div>
                 <span className="tabular-nums font-semibold">

@@ -1489,13 +1489,13 @@ export default function GisMap() {
             isDbConnected = true;
             if (dbJson.features.length > 0) {
               json = dbJson;
-              activeSource = 'PostgreSQL / PostGIS (Neon Cloud)';
+              activeSource = 'PostgreSQL / PostGIS (server)';
             } else if (dbJson.error) {
               // Query gagal di server: jangan tampil sebagai peta kosong tanpa keterangan.
               dbEmptyNotice = `Data jaringan gagal dimuat: ${dbJson.error}`;
               toast.error(dbEmptyNotice, { id: 'qgis-db-error', duration: 8000 });
             } else {
-              dbEmptyNotice = dbJson.notice || 'Tabel Neon terhubung, namun data fitur pipa & aksesoris masih 0 baris.';
+              dbEmptyNotice = dbJson.notice || 'Tabel database server terhubung, namun data fitur pipa & aksesoris masih 0 baris.';
             }
           }
         }
@@ -1530,7 +1530,7 @@ export default function GisMap() {
 
       if (!json) {
         if (isDbConnected && dbEmptyNotice) {
-          setQgisSource('PostgreSQL / PostGIS (Neon Cloud)');
+          setQgisSource('PostgreSQL / PostGIS (server)');
           setQgisStats({ pipes: 0, valves: 0, dma: 0 });
           if (isManual) {
             toast.info(dbEmptyNotice, { duration: 6000 });
@@ -1724,7 +1724,7 @@ export default function GisMap() {
             return;
           }
           if (resJson.savedCount) {
-            toast.success(`Tersinkron ke Cloud Neon (${resJson.savedCount} fitur). Semua device sekarang menampilkan data ini!`, { duration: 5000 });
+            toast.success(`Tersinkron ke server database (${resJson.savedCount} fitur). Semua device sekarang menampilkan data ini!`, { duration: 5000 });
           }
           if (Array.isArray(resJson.kodeGanda) && resJson.kodeGanda.length > 0) {
             toast.warning(`Kode dipakai lebih dari satu titik: ${resJson.kodeGanda.join(', ')}`, { duration: 10000 });
@@ -2868,7 +2868,7 @@ export default function GisMap() {
                       if (res.ok) {
                         toast.success(res.message || `Data pelanggan tersinkron (${res.count} titik).`);
                       } else {
-                        toast.error(res.message || `Gagal sinkron dari Neon Cloud. Menampilkan data lokal (${res.count} titik).`);
+                        toast.error(res.message || `Gagal sinkron dari server database. Menampilkan data lokal (${res.count} titik).`);
                       }
                     } catch (e: any) {
                       toast.error('Gagal sinkron: ' + e.message);
@@ -3937,7 +3937,7 @@ export default function GisMap() {
               <UploadCloud className="w-6 h-6 mx-auto text-blue-500 mb-1.5" />
               <span className="font-semibold text-foreground block">Unggah Layer GeoJSON (Bisa Pilih Banyak File)</span>
               <span className="text-[11px] text-muted-foreground block mb-2">
-                Pilih atau drag file <code className="text-primary font-mono font-semibold">existing.geojson</code>, <code className="text-amber-500 font-mono font-semibold">valve.geojson</code>, <code className="text-sky-500 font-mono font-semibold">airvalve.geojson</code> sekaligus. Sistem otomatis menggabungkan seluruh layer dan menyimpannya ke Neon Cloud!
+                Pilih atau drag file <code className="text-primary font-mono font-semibold">existing.geojson</code>, <code className="text-amber-500 font-mono font-semibold">valve.geojson</code>, <code className="text-sky-500 font-mono font-semibold">airvalve.geojson</code> sekaligus. Sistem otomatis menggabungkan seluruh layer dan menyimpannya ke server database!
               </span>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary/10 text-primary text-[10px] font-semibold hover:bg-primary/20 transition-colors">
                 <Plus className="w-3 h-3" /> Pilih File GeoJSON (Multi-Layer)

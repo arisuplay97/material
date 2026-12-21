@@ -436,9 +436,9 @@ export default function Dashboard() {
               onClick={async () => {
                 const res = await pdamService.syncFromCloud(true);
                 if (res.ok) {
-                  toast.success(res.message || 'Data berhasil disinkronkan dari Cloud.');
+                  toast.success(res.message || 'Data berhasil disinkronkan dari server database.');
                 } else {
-                  toast.error(res.message || 'Gagal sinkronisasi dari Neon Cloud.');
+                  toast.error(res.message || 'Gagal sinkronisasi dari server database.');
                 }
               }}
             >

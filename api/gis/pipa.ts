@@ -287,10 +287,10 @@ export default async function handler(req: any, res: any) {
         savedValves,
         savedCount: savedPipes + savedValves,
         kodeGanda: Array.from(kodeGanda),
-        message: `Berhasil mengunggah ${savedPipes} pipa dan ${savedValves} aksesoris ke Neon Cloud!`,
+        message: `Berhasil mengunggah ${savedPipes} pipa dan ${savedValves} aksesoris ke database server!`,
       });
     } catch (postErr: any) {
-      console.error('Error saving uploaded GeoJSON to Neon:', postErr);
+      console.error('Error saving uploaded GeoJSON to database server:', postErr);
       return res.status(500).json({ error: postErr.message });
     }
   }
@@ -648,7 +648,7 @@ export default async function handler(req: any, res: any) {
       },
     });
   } catch (err: any) {
-    console.error('Error fetching QGIS data from Neon:', err.message);
+    console.error('Error fetching QGIS data from database server:', err.message);
     return res.status(200).json({
       type: 'FeatureCollection',
       name: 'Jaringan_Pipa_Error',

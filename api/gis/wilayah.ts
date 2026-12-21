@@ -101,10 +101,10 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({
         ok: true,
         savedCount,
-        message: `Berhasil menyimpan ${savedCount} acuan wilayah ke database Neon Cloud!`,
+        message: `Berhasil menyimpan ${savedCount} acuan wilayah ke database server!`,
       });
     } catch (err: any) {
-      console.error('Error saving wilayah to Neon:', err);
+      console.error('Error saving wilayah to database server:', err);
       return res.status(500).json({ error: publicDbError(err) });
     }
   }
@@ -135,7 +135,7 @@ export default async function handler(req: any, res: any) {
       wilayah: wilayahList,
     });
   } catch (err: any) {
-    console.error('Error fetching wilayah from Neon:', err);
+    console.error('Error fetching wilayah from database server:', err);
     return res.status(200).json({
       ok: false,
       count: 0,
