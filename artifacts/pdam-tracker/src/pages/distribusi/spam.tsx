@@ -17,6 +17,7 @@ import {
   daftarSpam,
   diagnosaTersimpan,
   jadwalUkurSumber,
+  pelangganValve,
   produksiSumber,
   statusBak,
   statusSumber,
@@ -72,6 +73,10 @@ export default function HalamanSpam() {
     for (const c of pelanggan) m.set(c.kode_wilayah, (m.get(c.kode_wilayah) || 0) + 1);
     return m;
   }, [pelanggan]);
+  const pelangganPerValve = useMemo(
+    () => pelangganValve(data ?? { zona: [], areaValve: [], pelangganAreaValve: [] }, jumlahPerWilayah),
+    [data, jumlahPerWilayah],
+  );
 
   const isi = useMemo(() => {
     if (!data || !spam) return null;
@@ -285,7 +290,7 @@ export default function HalamanSpam() {
                     {v.alasan && <div className={cn('text-[12px]', MUTED)}>{v.alasan}</div>}
                   </td>
                   <td className={cn(TD, 'text-right tabular-nums')}>{v.zona.length}</td>
-                  <td className={cn(TD, 'text-right tabular-nums')}>{angka(hitung(v.zona), 0)}</td>
+                  <td className={cn(TD, 'text-right tabular-nums')}>{angka(pelangganPerValve.get(v.valve.id)?.jumlah ?? 0, 0)}</td>
                 </tr>
               ))}
             </tbody>

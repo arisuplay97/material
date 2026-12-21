@@ -74,6 +74,20 @@ export interface Zona {
   isDemo: boolean;
 }
 
+export interface AreaValve {
+  areaId: number;
+  valveId: number;
+  nama: string;
+  jenis: string;
+  pelanggan: number;
+}
+
+export interface PelangganAreaValve {
+  valveId: number;
+  kodeWilayah: string;
+  jumlah: number;
+}
+
 export interface JejakEdit<T> {
   pada: string;
   oleh: string;
@@ -116,10 +130,62 @@ export interface DistribusiState {
   /** Valve nonaktif; hanya untuk menampilkan nama di riwayat dan mengaktifkan lagi. */
   valvesArsip: Valve[];
   zona: Zona[];
+  areaValve: AreaValve[];
+  pelangganAreaValve: PelangganAreaValve[];
   pembacaan: Pembacaan[];
   valveInputs: ValveInput[];
   pembacaanTerakhir: Pembacaan[];
   valveTerakhir: ValveInput[];
+}
+
+export function pelangganValve(
+  state: Pick<DistribusiState, 'zona' | 'areaValve' | 'pelangganAreaValve'>,
+  jumlahPerWilayah: Map<string, number>,
+): Map<number, { sumber: 'area' | 'wilayah'; jumlah: number; perWilayah: Map<string, number>; areas: AreaValve[] }> {
+  const areaByValve = new Map<number, AreaValve[]>();
+  for (const area of state.areaValve ?? []) {
+    const areas = areaByValve.get(area.valveId) ?? [];
+    areas.push(area);
+    areaByValve.set(area.valveId, areas);
+  }
+
+  const areaCountsByValve = new Map<number, Map<string, number>>();
+  for (const item of state.pelangganAreaValve ?? []) {
+    const perWilayah = areaCountsByValve.get(item.valveId) ?? new Map<string, number>();
+    perWilayah.set(item.kodeWilayah, (perWilayah.get(item.kodeWilayah) ?? 0) + item.jumlah);
+    areaCountsByValve.set(item.valveId, perWilayah);
+  }
+
+  const valveIds = new Set<number>([
+    ...state.zona.map((item) => item.valveId),
+    ...areaByValve.keys(),
+  ]);
+  const hasil = new Map<number, { sumber: 'area' | 'wilayah'; jumlah: number; perWilayah: Map<string, number>; areas: AreaValve[] }>();
+  for (const valveId of valveIds) {
+    const areas = areaByValve.get(valveId) ?? [];
+    if (areas.length > 0) {
+      const perWilayah = areaCountsByValve.get(valveId) ?? new Map<string, number>();
+      hasil.set(valveId, {
+        sumber: 'area',
+        jumlah: [...perWilayah.values()].reduce((sum, count) => sum + count, 0),
+        perWilayah,
+        areas,
+      });
+      continue;
+    }
+
+    const perWilayah = new Map<string, number>();
+    for (const zone of state.zona.filter((item) => item.valveId === valveId)) {
+      perWilayah.set(zone.kodeWilayah, jumlahPerWilayah.get(zone.kodeWilayah) ?? 0);
+    }
+    hasil.set(valveId, {
+      sumber: 'wilayah',
+      jumlah: [...perWilayah.values()].reduce((sum, count) => sum + count, 0),
+      perWilayah,
+      areas: [],
+    });
+  }
+  return hasil;
 }
 
 export type Tingkat = 'normal' | 'waspada' | 'terganggu';
@@ -703,7 +769,14 @@ async function request(url: string, init?: RequestInit) {
   return data;
 }
 
-export const ambilDistribusi = (hari: number): Promise<DistribusiState> => request(`/api/distribusi?hari=${hari}`);
+export const ambilDistribusi = async (hari: number): Promise<DistribusiState> => {
+  const hasil = await request(`/api/distribusi?hari=${hari}`);
+  return {
+    ...hasil,
+    areaValve: Array.isArray(hasil.areaValve) ? hasil.areaValve : [],
+    pelangganAreaValve: Array.isArray(hasil.pelangganAreaValve) ? hasil.pelangganAreaValve : [],
+  };
+};
 
 export const kirimDistribusi = (action: 'pembacaan' | 'valve' | 'sumber' | 'edit-pembacaan' | 'edit-valve' | 'edit-sumber' | 'master' | 'aktifkan-valve' | 'aktifkan-sumber' | 'hapus-bak' | 'hapus-demo', body: unknown = {}) =>
   request(`/api/distribusi?action=${action}`, {

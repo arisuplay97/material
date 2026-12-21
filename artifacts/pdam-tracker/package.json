@@ -8,7 +8,9 @@
     "build": "vite build --config vite.config.ts",
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test \"tests/*.test.ts\""
+    "test": "node --test \"tests/*.test.ts\"",
+    "gis:harness:api": "node scripts/local-gis-harness/server.mjs",
+    "gis:harness:verify": "node scripts/local-gis-harness/verify.mjs"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",
@@ -63,6 +65,7 @@
     "lightningcss-win32-x64-msvc": "^1.32.0",
     "lucide-react": "catalog:",
     "next-themes": "^0.4.6",
+    "pg": "^8.23.1",
     "react": "catalog:",
     "react-day-picker": "^9.11.1",
     "react-dom": "catalog:",
@@ -80,17 +83,23 @@
     "zod": "catalog:"
   },
   "dependencies": {
+    "@mapbox/shp-write": "^0.4.3",
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@neondatabase/serverless": "^1.1.0",
+    "@tmcw/togeojson": "^7.1.4",
     "@types/leaflet.markercluster": "^1.5.6",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
+    "jszip": "^3.10.2",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
     "maplibre-gl": "^6.11.2",
     "react-leaflet": "^5.0.0",
+    "shpjs": "^6.2.0",
+    "terra-draw": "1.40.0",
+    "terra-draw-maplibre-gl-adapter": "1.5.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

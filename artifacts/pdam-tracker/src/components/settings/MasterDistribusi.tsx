@@ -436,6 +436,7 @@ export function MasterDistribusi() {
                 <th className={TH}>Waspada di bawah (%)</th>
                 <th className={TH}>Kode valve di peta</th>
                 <th className={cn(TH, 'text-right')}>Wilayah</th>
+                <th className={TH}>Polygon layanan</th>
                 <th className={TH} />
               </tr>
             </thead>
@@ -473,6 +474,21 @@ export function MasterDistribusi() {
                     })()}
                   </td>
                   <td className={cn(TD, 'text-right tabular-nums align-middle')}>{v.id === null ? '-' : Object.values(zona).filter((id) => id === String(v.id)).length}</td>
+                  <td className={cn(TD, 'min-w-[190px]')}>
+                    {(() => {
+                      const areas = v.id === null ? [] : (data?.areaValve ?? []).filter((area) => area.valveId === v.id);
+                      return areas.length > 0 ? (
+                        <div className="space-y-1">
+                          {areas.map((area) => (
+                            <div key={area.areaId}>
+                              <div className="font-medium">{area.nama || `Area ${area.areaId}`}</div>
+                              <div className={cn('text-[12px] tabular-nums', MUTED)}>{angka(area.pelanggan, 0)} pelanggan</div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : <span className={MUTED}>Belum ada</span>;
+                    })()}
+                  </td>
                   <td className={cn(TD, 'w-12 text-right')}>
                     <Button type="button" variant="ghost" size="icon" aria-label={'Hapus ' + (v.nama || 'valve')} onClick={() => hapusValve(i)}>
                       <Trash2 className="w-4 h-4 text-[#71717a]" />
@@ -481,11 +497,14 @@ export function MasterDistribusi() {
                 </tr>
               ))}
               {valves.length === 0 && (
-                <tr className={ROW}><td colSpan={6} className={cn(TD, 'py-8 text-center', MUTED)}>Belum ada valve.</td></tr>
+                <tr className={ROW}><td colSpan={7} className={cn(TD, 'py-8 text-center', MUTED)}>Belum ada valve.</td></tr>
               )}
             </tbody>
           </table>
         </div>
+        <p className={cn('px-5 py-3 text-[12.5px] border-t border-[#f0f0f1] dark:border-zinc-800', MUTED)}>
+          Polygon layanan dikaitkan lewat Peta → Digitasi → isian Valve terkait pada polygon. Valve dengan polygon dihitung dari pelanggan di dalam polygon; tanpa polygon, dari kode wilayah.
+        </p>
         {valves.some((v) => v.id === null) && (
           <p className={cn('px-5 py-3 text-[12.5px] border-t border-[#f0f0f1] dark:border-zinc-800', MUTED)}>Valve baru bisa dipilih di tabel zona setelah disimpan.</p>
         )}

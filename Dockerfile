@@ -29,6 +29,7 @@ RUN corepack pnpm install --prod --frozen-lockfile --filter workspace
 
 COPY --from=build --chown=node:node /app/api ./api
 COPY --from=build --chown=node:node /app/server ./server
+COPY --from=build --chown=node:node /app/artifacts/pdam-tracker/src/lib/digitasi.ts ./artifacts/pdam-tracker/src/lib/digitasi.ts
 COPY --from=build --chown=node:node /app/artifacts/pdam-tracker/dist/public ./artifacts/pdam-tracker/dist/public
 
 USER node
