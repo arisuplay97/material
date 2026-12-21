@@ -10,25 +10,15 @@ type RouteModule = { default: ApiHandler };
 type HeaderValue = string | number | string[];
 
 const appRoot = resolve(process.cwd());
+const apiRoot = resolve(appRoot, 'api');
 const publicRoot = resolve(appRoot, 'artifacts/pdam-tracker/dist/public');
 const maxBodyBytes = 50 * 1024 * 1024;
 const gzipAsync = promisify(gzip);
+const apiPathPattern = /^[a-z0-9-]+(\/[a-z0-9-]+)*$/i;
 const securityHeaders: Record<string, string> = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'strict-origin-when-cross-origin',
-};
-
-const apiRoutes: Record<string, string> = {
-  '/api/auth': 'auth.ts',
-  '/api/users': 'users.ts',
-  '/api/distribusi': 'distribusi.ts',
-  '/api/pelanggan': 'pelanggan.ts',
-  '/api/wilayah': 'wilayah.ts',
-  '/api/healthz': 'healthz.ts',
-  '/api/gis/pelanggan': 'gis/pelanggan.ts',
-  '/api/gis/pipa': 'gis/pipa.ts',
-  '/api/gis/wilayah': 'gis/wilayah.ts',
 };
 
 const mimeTypes: Record<string, string> = {
@@ -237,8 +227,39 @@ class VercelResponseAdapter {
 }
 
 async function handleApiRequest(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
-  const route = apiRoutes[url.pathname];
-  if (!route) {
+  const requestPath = (request.url || '/').split(/[?#]/, 1)[0];
+  const rawApiMatch = requestPath.match(/^\/api(?:\/(.*))?$/i);
+  const path = rawApiMatch?.[1] ?? url.pathname.slice('/api/'.length);
+  const segments = path.split('/');
+  if (
+    !path ||
+    path.toLowerCase() === 'index' ||
+    segments.some((segment) => segment.startsWith('_')) ||
+    !apiPathPattern.test(path)
+  ) {
+    const adapter = new VercelResponseAdapter(request, response);
+    adapter.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan.' });
+    await adapter.done;
+    return;
+  }
+
+  const handlerPath = resolve(apiRoot, `${path.toLowerCase()}.ts`);
+  if (handlerPath !== apiRoot && !handlerPath.startsWith(`${apiRoot}${sep}`)) {
+    const adapter = new VercelResponseAdapter(request, response);
+    adapter.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan.' });
+    await adapter.done;
+    return;
+  }
+
+  let resolvedHandlerPath: string;
+  try {
+    const stat = await fs.stat(handlerPath);
+    const realPath = await fs.realpath(handlerPath);
+    if (!stat.isFile() || (realPath !== apiRoot && !realPath.startsWith(`${apiRoot}${sep}`))) {
+      throw new Error('Invalid API handler path.');
+    }
+    resolvedHandlerPath = realPath;
+  } catch {
     const adapter = new VercelResponseAdapter(request, response);
     adapter.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan.' });
     await adapter.done;
@@ -264,8 +285,7 @@ async function handleApiRequest(request: IncomingMessage, response: ServerRespon
   });
 
   try {
-    const handlerPath = resolve(appRoot, 'api', route);
-    const module = (await import(pathToFileURL(handlerPath).href)) as RouteModule;
+    const module = (await import(pathToFileURL(resolvedHandlerPath).href)) as RouteModule;
     await module.default(compatibleRequest, adapter);
     if (!adapter.isFinished()) adapter.end();
   } catch (error) {
@@ -339,7 +359,12 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     return;
   }
 
-  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+  const requestPath = (request.url || '/').split(/[?#]/, 1)[0];
+  if (
+    /^\/api(?:\/|$)/i.test(requestPath) ||
+    url.pathname === '/api' ||
+    url.pathname.startsWith('/api/')
+  ) {
     await handleApiRequest(request, response, url);
     return;
   }
