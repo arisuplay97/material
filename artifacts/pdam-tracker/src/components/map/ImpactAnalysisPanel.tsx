@@ -295,10 +295,12 @@ export function ImpactAnalysisPanel({
       setMode(null);
     };
     map.getCanvas().style.cursor = 'crosshair';
+    map.getContainer().dataset.kursorAlat = 'gambar';
     map.on('click', pick);
     return () => {
       map.off('click', pick);
       map.getCanvas().style.cursor = '';
+      delete map.getContainer().dataset.kursorAlat;
     };
   }, [graph, map, mode, open]);
 

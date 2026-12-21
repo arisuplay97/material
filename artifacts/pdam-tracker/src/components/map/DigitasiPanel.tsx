@@ -237,6 +237,34 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
   modeRef.current = mode;
   onReloadRef.current = onReload;
 
+  const cursorTool: 'gambar' | 'bentuk' | 'pilih' | undefined = formFeature
+    ? undefined
+    : geometryEditFeature && !forceDisableTools
+      ? 'bentuk'
+      : opened && !forceDisableTools
+        ? mode === 'pipa' || mode === 'aksesoris' || mode === 'area' || (mode === 'potong' && splitArea)
+          ? 'gambar'
+          : mode === 'edit' || mode === 'hapus' || mode === 'gabung' || mode === 'potong'
+            ? 'pilih'
+            : undefined
+        : undefined;
+
+  useEffect(() => {
+    if (!map) return;
+    const container = map.getContainer();
+    const canvas = map.getCanvas();
+    if (cursorTool) {
+      container.dataset.kursorAlat = cursorTool;
+      if (cursorTool === 'gambar') canvas.style.cursor = 'crosshair';
+    }
+    return () => {
+      if (cursorTool && container.dataset.kursorAlat === cursorTool) {
+        delete container.dataset.kursorAlat;
+        canvas.style.removeProperty('cursor');
+      }
+    };
+  }, [cursorTool, map]);
+
   const areaFeatures = useMemo(
     () => features.filter((feature) => feature.properties?._tabel === 'gis_area' && (pilihJenis === 'semua' || feature.properties?.jenis === pilihJenis)),
     [features, pilihJenis],

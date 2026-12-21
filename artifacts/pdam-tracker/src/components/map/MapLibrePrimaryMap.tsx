@@ -1686,8 +1686,20 @@ export default function MapLibrePrimaryMap({
 
       map.on('mousemove', (e: any) => {
         if (!styleReadyRef.current) return;
+        const kursorAlat = map.getContainer().dataset.kursorAlat;
+        const cursorManagedByTool = kursorAlat === 'gambar' || kursorAlat === 'bentuk';
         if (suppressGisPopupsRef.current) {
-          map.getCanvas().style.cursor = '';
+          if (kursorAlat === 'pilih') {
+            const pickLayers = interactiveLayers.filter((id) => (
+              !id.startsWith('pdam-customers-') && Boolean(map.getLayer(id))
+            ));
+            const features = pickLayers.length > 0
+              ? map.queryRenderedFeatures(e.point, { layers: pickLayers })
+              : [];
+            map.getCanvas().style.cursor = features.length > 0 ? 'pointer' : '';
+          } else if (!cursorManagedByTool) {
+            map.getCanvas().style.cursor = '';
+          }
           hoverPopup.remove();
           return;
         }
@@ -1696,12 +1708,12 @@ export default function MapLibrePrimaryMap({
 
         const features = map.queryRenderedFeatures(e.point, { layers: availableLayers });
         if (!features || features.length === 0) {
-          map.getCanvas().style.cursor = '';
+          if (!cursorManagedByTool) map.getCanvas().style.cursor = '';
           hoverPopup.remove();
           return;
         }
 
-        map.getCanvas().style.cursor = 'pointer';
+        if (!cursorManagedByTool) map.getCanvas().style.cursor = 'pointer';
         const topFeature = features[0];
         const layerId = topFeature.layer.id;
         const props = topFeature.properties || {};

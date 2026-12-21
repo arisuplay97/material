@@ -259,6 +259,14 @@ svg.leaflet-zoom-animated {
   outline: none !important;
 }
 
+.maplibregl-map[data-kursor-alat="gambar"] .maplibregl-canvas {
+  cursor: crosshair;
+}
+
+.maplibregl-map[data-kursor-alat="pilih"] .maplibregl-canvas {
+  cursor: default;
+}
+
 .maplibregl-canvas:focus,
 .maplibregl-canvas-container:focus {
   outline: none !important;

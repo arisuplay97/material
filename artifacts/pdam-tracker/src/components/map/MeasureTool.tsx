@@ -176,6 +176,7 @@ export function MeasureTool({ map, onClose }: MeasureToolProps) {
     const previousDoubleClickZoom = map.doubleClickZoom.isEnabled();
     map.doubleClickZoom.disable();
     map.getCanvas().style.cursor = 'crosshair';
+    map.getContainer().dataset.kursorAlat = 'gambar';
 
     const handleClick = (event: any) => {
       if (event.originalEvent?.detail >= 2) return;
@@ -215,6 +216,7 @@ export function MeasureTool({ map, onClose }: MeasureToolProps) {
       map.off('dblclick', handleDoubleClick);
       window.removeEventListener('keydown', handleKey);
       map.getCanvas().style.cursor = '';
+      delete map.getContainer().dataset.kursorAlat;
       if (previousDoubleClickZoom) map.doubleClickZoom.enable();
     };
   }, [clear, finish, finished, map, mode]);
