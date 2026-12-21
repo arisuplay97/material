@@ -1,4 +1,4 @@
-import { neon } from '@neondatabase/serverless';
+import { createSql, type Sql } from './db.js';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 /**
@@ -66,11 +66,11 @@ export function bolehBak(user: SessionUser, bakId: number): boolean {
 const COOKIE_NAME = 'pdam_session';
 const SESSION_TTL_SECONDS = 8 * 60 * 60;
 
-export type Sql = ReturnType<typeof neon>;
+export type { Sql } from './db.js';
 
 export function getSql(): Sql | null {
   const url = process.env.DATABASE_URL;
-  return url ? neon(url) : null;
+  return url ? createSql(url) : null;
 }
 
 function sessionSecret(): string | null {

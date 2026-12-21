@@ -1,4 +1,4 @@
-import { neon } from '@neondatabase/serverless';
+import { createSql } from '../_lib/db.js';
 import { publicDbError, requireUser } from '../_lib/auth.js';
 
 function teks(v: unknown): string | undefined {
@@ -88,13 +88,13 @@ export default async function handler(req: any, res: any) {
   }
 
   // Wajib login; menulis data hanya untuk akun dengan akses Master & database.
-  const sessionUser = await requireUser(req, res, neon(databaseUrl), req.method === 'POST' ? { module: 'master' } : {});
+  const sessionUser = await requireUser(req, res, createSql(databaseUrl), req.method === 'POST' ? { module: 'master' } : {});
   if (!sessionUser) return;
 
   // Handle POST: Upload GeoJSON directly to Neon database
   if (req.method === 'POST') {
     try {
-      const sql = neon(databaseUrl);
+      const sql = createSql(databaseUrl);
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
       const features = Array.isArray(body?.features) ? body.features : [];
 
@@ -296,7 +296,7 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const sql = neon(databaseUrl);
+    const sql = createSql(databaseUrl);
 
     // Periksa tabel apa saja yang tersedia di Neon
     const tableCheck = await sql.query(`

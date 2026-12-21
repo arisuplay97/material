@@ -8,11 +8,15 @@
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
   },
   "private": true,
+  "packageManager": "pnpm@10.28.2",
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
-    "@replit/connectors-sdk": "^0.4.1"
+    "@replit/connectors-sdk": "^0.4.1",
+    "pg": "^8.23.1",
+    "tsx": "catalog:"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "prettier": "^3.9.5",
     "typescript": "~5.9.3"
   }

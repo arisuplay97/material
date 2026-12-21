@@ -1,4 +1,4 @@
-import { neon } from '@neondatabase/serverless';
+import { createSql } from '../_lib/db.js';
 import { publicDbError, requireUser } from '../_lib/auth.js';
 
 let tableEnsured = false;
@@ -33,7 +33,7 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  const sql = neon(databaseUrl);
+  const sql = createSql(databaseUrl);
 
   // Wajib login; menulis data hanya untuk akun dengan akses Master & database.
   const sessionUser = await requireUser(req, res, sql, req.method === 'POST' ? { module: 'master' } : {});

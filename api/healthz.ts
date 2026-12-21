@@ -1,4 +1,4 @@
-import { neon } from '@neondatabase/serverless';
+import { createSql } from './_lib/db.js';
 
 export default async function handler(_req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
@@ -6,7 +6,7 @@ export default async function handler(_req: any, res: any) {
   let database = 'not-configured';
   if (databaseUrl) {
     try {
-      await neon(databaseUrl).query('SELECT 1');
+      await createSql(databaseUrl).query('SELECT 1');
       database = 'connected';
     } catch {
       database = 'error';
