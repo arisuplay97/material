@@ -1,0 +1,31 @@
+@import "@fontsource-variable/plus-jakarta-sans";
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#aebcbb;color:#eef2ec;font:500 13px/1.4 "Plus Jakarta Sans Variable",system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+button:focus-visible{outline:2px solid #f2c14e;outline-offset:2px}
+header{position:fixed;left:24px;top:20px;text-shadow:0 1px 10px #10201988;pointer-events:none}
+h1{font-size:24px;font-weight:750;letter-spacing:-.02em;line-height:1.15}
+header p{opacity:.9}
+nav,#legenda,#detail{position:fixed;background:#14201bf0;border-radius:12px;box-shadow:0 8px 28px #0b151155}
+nav{left:24px;bottom:24px;padding:8px;display:grid;gap:6px;width:auto}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:#0c1512;border-radius:8px;padding:3px}
+.seg button{padding:8px;border-radius:6px;color:#b4c0b8}
+.seg button[aria-pressed=true]{background:#eef2ec;color:#14201b;font-weight:700}
+.pergi{display:flex;flex-wrap:wrap;gap:2px;justify-content:space-between}
+.pergi button{white-space:nowrap;padding:7px 8px;border-radius:6px;font-size:12px;color:#cdd7d0}
+.pergi button:hover{background:#263a32;color:#fff}
+#legenda{right:24px;bottom:44px;padding:14px 16px;width:216px}
+#legenda h2,#detail h2{font-size:13px;font-weight:700}
+#legenda table{width:100%;border-collapse:collapse;margin-top:6px;font-variant-numeric:tabular-nums}
+#legenda td{padding:3px 0}#legenda td:last-child{text-align:right;color:#b4c0b8}
+#legenda i{display:inline-block;width:20px;height:6px;border-radius:3px;margin-right:9px;vertical-align:2px}
+#detail{right:24px;top:76px;width:300px;padding:16px}
+#detail h2{font-size:16px;margin-bottom:8px;padding-right:28px}
+#detail dl{display:grid;grid-template-columns:96px 1fr;gap:5px 10px}#detail dt{color:#a9b6ae}#detail dd{font-weight:600}
+#detail button{position:absolute;right:8px;top:8px;width:32px;height:32px;font-size:18px}
+#utara{position:fixed;right:24px;top:20px;width:44px;height:44px;border-radius:50%;background:#14201bf0}
+footer{position:fixed;right:24px;bottom:16px;font-size:11px;text-shadow:0 1px 5px #102019}footer a{color:inherit}
+#label{position:fixed;left:0;top:0;padding:5px 10px;border-radius:7px;background:#14201bf0;font-weight:700;font-size:12px;pointer-events:none;white-space:nowrap}
+[hidden]{display:none!important}
+@media(max-width:700px){#legenda{bottom:150px;right:12px;width:180px;padding:10px 12px}nav{left:12px;right:12px;bottom:36px;width:auto}#detail{left:12px;right:12px;width:auto}header{left:14px;top:14px}#utara{right:12px;top:12px}footer{right:14px;bottom:12px}}
