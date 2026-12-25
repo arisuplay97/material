@@ -1,5 +1,5 @@
 node_modules/
 dist/
 ref/
-data/
+/data/
 public/data/jaringan.json
