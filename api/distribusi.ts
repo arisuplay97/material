@@ -306,7 +306,7 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
     sql.query('SELECT kode_wilayah, valve_id, is_demo FROM dist_zona ORDER BY kode_wilayah'),
     sql.query(
       `SELECT id, bak_id, waktu, tinggi_m, tekanan_bar, catatan, petugas_nama, is_demo, petugas_id, created_at, diedit_pada, diedit_oleh, sebelum
-       FROM dist_pembacaan WHERE waktu > now() - ($1 || ' days')::interval ORDER BY waktu ASC`,
+       FROM dist_pembacaan WHERE waktu > now() - ($1 || ' days')::interval ORDER BY waktu ASC, id ASC`,
       [String(hari)],
     ),
     sql.query(
@@ -344,7 +344,7 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
   );
   const lastBak: any = await sql.query(
     `SELECT DISTINCT ON (bak_id) id, bak_id, waktu, tinggi_m, tekanan_bar, catatan, petugas_nama, is_demo, petugas_id, created_at, diedit_pada, diedit_oleh, sebelum
-     FROM dist_pembacaan ORDER BY bak_id, waktu DESC`,
+     FROM dist_pembacaan ORDER BY bak_id, waktu DESC, id DESC`,
   );
   const mapReading = (r: any) => ({
     id: Number(r.id),

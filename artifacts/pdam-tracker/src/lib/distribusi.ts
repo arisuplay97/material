@@ -763,14 +763,14 @@ export function adaDataDemo(state: DistribusiState): boolean {
 }
 
 async function request(url: string, init?: RequestInit) {
-  const res = await fetch(url, { credentials: 'same-origin', ...init });
+  const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) throw new Error(data?.error || `Permintaan gagal (HTTP ${res.status}).`);
   return data;
 }
 
-export const ambilDistribusi = async (hari: number): Promise<DistribusiState> => {
-  const hasil = await request(`/api/distribusi?hari=${hari}`);
+export const ambilDistribusi = async (hari: number, signal?: AbortSignal): Promise<DistribusiState> => {
+  const hasil = await request(`/api/distribusi?hari=${hari}`, {signal});
   return {
     ...hasil,
     areaValve: Array.isArray(hasil.areaValve) ? hasil.areaValve : [],
@@ -778,12 +778,21 @@ export const ambilDistribusi = async (hari: number): Promise<DistribusiState> =>
   };
 };
 
-export const kirimDistribusi = (action: 'pembacaan' | 'valve' | 'sumber' | 'edit-pembacaan' | 'edit-valve' | 'edit-sumber' | 'master' | 'aktifkan-valve' | 'aktifkan-sumber' | 'hapus-bak' | 'hapus-demo', body: unknown = {}) =>
-  request(`/api/distribusi?action=${action}`, {
+export const SALURAN_DISTRIBUSI = 'webgis-distribusi';
+export const kirimDistribusi = async (action: 'pembacaan' | 'valve' | 'sumber' | 'edit-pembacaan' | 'edit-valve' | 'edit-sumber' | 'master' | 'aktifkan-valve' | 'aktifkan-sumber' | 'hapus-bak' | 'hapus-demo', body: unknown = {}) => {
+  const result = await request(`/api/distribusi?action=${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  // Hanya sinyal. Tiap tab mengambil data sendiri dengan hak akses sesi aktif.
+  try {
+    const channel = new BroadcastChannel(SALURAN_DISTRIBUSI);
+    channel.postMessage('tersimpan');
+    channel.close();
+  } catch { /* Peramban lama tetap memeriksa versi di server. */ }
+  return result;
+};
 
 export function useDistribusi(hari: number, aktif = true) {
   const [data, setData] = useState<DistribusiState | null>(null);
@@ -792,25 +801,37 @@ export function useDistribusi(hari: number, aktif = true) {
 
   const versi = useRef<string | null>(null);
 
-  const muat = useCallback(async () => {
+  const berjalan = useRef<AbortController | null>(null);
+  const muat = useCallback(async (paksa = false) => {
+    berjalan.current?.abort();
+    const controller = new AbortController();
+    const {signal} = controller;
+    berjalan.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), 45000);
     try {
       // Muat ulang berkala hanya menarik riwayat bila tanda perubahan di server berbeda.
-      if (versi.current) {
-        const cek = await request(`/api/distribusi?versi=1`);
+      if (!paksa && versi.current) {
+        const cek = await request(`/api/distribusi?versi=1`, {signal});
+        if (signal.aborted) return;
         if (cek.versi === versi.current) {
           setData((d) => (d ? { ...d } : d));
           setError(null);
           return;
         }
       }
-      const hasil = await ambilDistribusi(hari);
+      const hasil = await ambilDistribusi(hari, signal);
+      if (signal.aborted) return;
       versi.current = typeof (hasil as { versi?: unknown }).versi === 'string' ? ((hasil as { versi?: string }).versi ?? null) : null;
       setData(hasil);
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (berjalan.current === controller) setError(signal.aborted ? 'Waktu koneksi habis.' : (e as Error).message);
     } finally {
-      setLoading(false);
+      clearTimeout(timer);
+      if (berjalan.current === controller) {
+        berjalan.current = null;
+        setLoading(false);
+      }
     }
   }, [hari]);
 
@@ -819,6 +840,10 @@ export function useDistribusi(hari: number, aktif = true) {
     versi.current = null;
     setLoading(true);
     void muat();
+    return () => {
+      berjalan.current?.abort();
+      berjalan.current = null;
+    };
   }, [aktif, muat]);
 
   return { data, error, loading, muat };

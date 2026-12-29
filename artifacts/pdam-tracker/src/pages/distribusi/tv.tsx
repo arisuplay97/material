@@ -15,6 +15,7 @@ import {
   perkiraanBatas,
   ringkasSemuaBak,
   type Neraca,
+  SALURAN_DISTRIBUSI,
   useDistribusi,
 } from '@/lib/distribusi';
 
@@ -26,7 +27,7 @@ function perkiraanTeks(n: Neraca, waktuBaca: string, sampai: 'batas' | 'ambang' 
 }
 import './tv.css';
 
-const SEGAR_MS = 30000;
+const SEGAR_MS = 10000;
 const GILIR_MS = 20000;
 const LAMA_MS = 12 * 3600000;
 const TOAST_MS = 12000;
@@ -148,6 +149,7 @@ function Jam() {
 }
 
 interface Catatan {
+  edit: { pada: string; oleh: string } | null;
   kunci: string;
   simpul: string;
   jenis: string;
@@ -163,29 +165,32 @@ function semuaCatatan(d: DistribusiState): Catatan[] {
   const namaValve = new Map([...d.valves, ...d.valvesArsip].map((v) => [v.id, v.nama]));
   return [
     ...d.sumberInputs.map((i) => ({
-      kunci: 's' + i.id,
+      kunci: 's' + i.id + '/' + (i.edit?.pada ?? ''),
       simpul: 'sumber:' + i.sumberId,
       jenis: 'Sumber',
       nama: namaSumber.get(i.sumberId) ?? 'Sumber',
       nilai: i.debit === 0 ? 'Mati' : angka(i.debit, 1) + ' L/detik',
+      edit: i.edit,
       petugas: i.petugas,
       waktu: i.waktu,
     })),
     ...d.pembacaan.map((p) => ({
-      kunci: 'b' + p.id,
+      kunci: 'b' + p.id + '/' + (p.edit?.pada ?? ''),
       simpul: 'bak:' + p.bakId,
       jenis: 'Bak',
       nama: namaBak.get(p.bakId) ?? 'Bak',
       nilai: angka(p.tinggi, 2) + ' m',
+      edit: p.edit,
       petugas: p.petugas,
       waktu: p.waktu,
     })),
     ...d.valveInputs.map((v) => ({
-      kunci: 'v' + v.id,
+      kunci: 'v' + v.id + '/' + (v.edit?.pada ?? ''),
       simpul: 'valve:' + v.valveId,
       jenis: 'Valve',
       nama: namaValve.get(v.valveId) ?? 'Valve',
       nilai: angka(v.putaran, 1) + ' putaran',
+      edit: v.edit,
       petugas: v.petugas,
       waktu: v.waktu,
     })),
@@ -260,10 +265,42 @@ export default function ModeTv() {
 
   useEffect(() => {
     if (!boleh) return;
-    const id = window.setInterval(() => void muat(), SEGAR_MS);
+    // Jangan tumpuk permintaan saat jaringan lambat. Perubahan saat memuat masuk antrean.
+    let stop = false, sibuk = false, ulang = false;
+    let timer: number;
+    let penuh = Date.now();
+    const cek = async (paksa = false) => {
+      if (stop) return;
+      if (sibuk) { ulang = true; return; }
+      clearTimeout(timer);
+      sibuk = true;
+      const lengkap = paksa || Date.now() - penuh >= 120000;
+      if (lengkap) penuh = Date.now();
+      await muat(lengkap);
+      sibuk = false;
+      if (stop) return;
+      if (ulang) { ulang = false; void cek(true); }
+      else timer = window.setTimeout(() => void cek(), SEGAR_MS);
+    };
+    const segarkan = () => void cek(true);
+    const kembali = () => { if (document.visibilityState === 'visible') segarkan(); };
+    let channel: BroadcastChannel | undefined;
+    try {
+      channel = new BroadcastChannel(SALURAN_DISTRIBUSI);
+      channel.onmessage = segarkan;
+    } catch { /* Tetap gunakan pemeriksaan berkala. */ }
+    window.addEventListener('online', segarkan);
+    window.addEventListener('pageshow', segarkan);
+    document.addEventListener('visibilitychange', kembali);
+    timer = window.setTimeout(() => void cek(), SEGAR_MS);
     const detik = window.setInterval(() => setKini(Date.now()), 15000);
     return () => {
-      window.clearInterval(id);
+      stop = true;
+      clearTimeout(timer);
+      channel?.close();
+      window.removeEventListener('online', segarkan);
+      window.removeEventListener('pageshow', segarkan);
+      document.removeEventListener('visibilitychange', kembali);
       window.clearInterval(detik);
     };
   }, [boleh, muat]);
@@ -281,16 +318,21 @@ export default function ModeTv() {
     }
     const masuk = catatan.filter((c) => !dikenal.current!.has(c.kunci));
     if (masuk.length === 0) return;
-    for (const c of masuk) dikenal.current.add(c.kunci);
+    dikenal.current = new Set(catatan.map((c) => c.kunci));
     const tampil = masuk.slice(0, 3);
-    setToast((t) => [...tampil, ...t].slice(0, 3));
+    setToast(tampil);
     setBaru(new Set(masuk.map((c) => c.simpul)));
+  }, [data, catatan]);
+
+  // Polling yang tidak mengubah data tidak boleh membatalkan timer notifikasi.
+  useEffect(() => {
+    if (!toast.length) return;
     const id = window.setTimeout(() => {
-      setToast((t) => t.filter((x) => !tampil.includes(x)));
+      setToast([]);
       setBaru(new Set());
     }, TOAST_MS);
     return () => window.clearTimeout(id);
-  }, [data, catatan]);
+  }, [toast]);
 
   const jumlahBak = data?.bak.length ?? 0;
   useEffect(() => {
@@ -603,11 +645,11 @@ export default function ModeTv() {
       <div className="tv-toast" aria-live="polite">
         {toast.map((c) => (
           <div key={c.kunci}>
-            <small>Catatan baru · {c.jenis}</small>
+            <small>{c.edit ? 'Koreksi' : 'Catatan baru'} · {c.jenis}</small>
             <b>{c.nama}</b>
             <strong>{c.nilai}</strong>
             <span>
-              dicatat {c.petugas} · {umur(c.waktu, kini)}
+              {c.edit ? 'Dikoreksi ' + c.edit.oleh : 'Dicatat ' + c.petugas} · {umur(c.edit?.pada ?? c.waktu, kini)}
             </span>
             <u style={{ animationDuration: TOAST_MS + 'ms' }} />
           </div>
