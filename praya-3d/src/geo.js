@@ -92,13 +92,32 @@ export function pita(daftar, y) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(p.length).map((_, i) => i%3 === 1 ? 1 : 0), 3)); g.setIndex(idx); return g;
 }
 function gumpal(bagian, detail, batang, bw) {
-  const p = [], n = [], c = [], a = new THREE.Color('#2c4a20'), b = new THREE.Color('#6d8b3d'), t = new THREE.Color(), v = new THREE.Vector3(), ymin = Math.min(...bagian.map(q => q[1]-q[3])), ymax = Math.max(...bagian.map(q => q[1]+q[3]*.8));
+  const p = [], n = [], c = [], a = new THREE.Color('#1e4129'), b = new THREE.Color('#779c45'), t = new THREE.Color(), v = new THREE.Vector3(), ymin = Math.min(...bagian.map(q => q[1]-q[3])), ymax = Math.max(...bagian.map(q => q[1]+q[3]*.8));
   bagian.forEach(([x,y,z,r,py=.8], bi) => {
     const g = new THREE.IcosahedronGeometry(1, detail), P = g.attributes.position;
     for (let i = 0; i < P.count; i++) {
       v.fromBufferAttribute(P, i); const h = 1 + .17*Math.sin(v.x*5.1+bi*2.3)*Math.sin(v.y*4.7+bi)*Math.sin(v.z*5.3+bi*1.7) + (acak(Math.round(v.x*90)*3.1+Math.round(v.y*90)*7.7+Math.round(v.z*90)*5.3+bi)-.5)*.2;
       p.push(x+v.x*r*h, y+v.y*r*py*h, z+v.z*r*h); const l = Math.hypot(v.x, v.y+.35, v.z)||1; n.push(v.x/l, (v.y+.35)/l, v.z/l);
       const k = THREE.MathUtils.clamp((y+v.y*r*py-ymin)/(ymax-ymin), 0, 1); t.copy(a).lerp(b, k*k); c.push(t.r, t.g, t.b);
+    }
+    // Pinggiran tajuk pecah menjadi rumpun kecil pada tingkat detail dekat.
+    if (detail > 1) {
+      for (let i=0; i<72; i++) {
+        const a=i*2.39996+bi, h=2*(i+.5)/72-1, d=Math.sqrt(1-h*h);
+        const nx=d*Math.cos(a), nz=d*Math.sin(a), m=acak(i*3.78+bi);
+        const u=x+nx*r*.98, v=y+h*py*r, w=z+nz*r*.98, k=r*(.12+.18*m);
+        const daun=new THREE.Color('#24482b').lerp(new THREE.Color('#83a74b'),(.6+.4*h)*(.22+.73*m));
+        const ujung=[u+nx*k*.88,v+k*(h+.28),w+nz*k*.88];
+        const pts=[];
+        for(let j=0;j<4;j++) {
+          const phi=a+j*Math.PI/2;
+          pts.push([u+k*Math.cos(phi),v+k*.68*Math.sin(phi*2+a)-k*.45,w+k*Math.sin(phi)]);
+        }
+        for(let j=0;j<4;j++) for(const pt of [pts[(j+1)%4],pts[j],ujung]) {
+          p.push(...pt); n.push(nx,h+.65,nz);
+          const l=pt===ujung?1.08:.7;c.push(daun.r*l,daun.g*l,daun.b*l);
+        }
+      }
     }
   });
   if (batang) silinder(p, n, c, batang, bw, [0,0], new THREE.Color('#57483a'));
@@ -112,11 +131,25 @@ function silinder(p, n, c, t, r, lengkung, w, seg = 1) {
 }
 function palem(lod) {
   const p = [], n = [], c = [], T = 10.5, L = [1.1,.5]; silinder(p, n, c, T, .22, L, new THREE.Color('#7d6e5a'), lod ? 1 : 4);
-  const NF = lod ? 9 : 15, S = lod ? 3 : 6, a = new THREE.Color('#37541f'), b = new THREE.Color('#7f9445');
+  const NF = lod ? 9 : 19, S = lod ? 3 : 17, a = new THREE.Color('#37541f'), b = new THREE.Color('#7f9445');
   for (let i = 0; i < NF; i++) {
-    const q = i*2.39996, up = i < 5 ? .85 : i < 10 ? .45 : .05, len = 4.1 + acak(i)*.9, cx = Math.cos(q), cz = Math.sin(q);
+    const q = i*2.39996, up = i < 5 ? .85 : i < 12 ? .45 : .10, len = 4.1 + acak(i)*.9, cx = Math.cos(q), cz = Math.sin(q);
     const pt = (k, sisi) => { const u = k/S, d = u*len, lb = Math.sin(Math.min(1, u*1.06+.06)*Math.PI)*.78+.05; return [L[0]+cx*d*(1-.12*u) - cz*sisi*lb, T + d*up - u*u*len*(.72+.1*up) - Math.abs(sisi)*lb*.42, L[1]+cz*d*(1-.12*u) + cx*sisi*lb]; };
-    for (let k = 0; k < S; k++) for (const s of [-1,1]) { const A = pt(k,0), B = pt(k+1,0), C = pt(k+1,s), D = pt(k,s), w = a.clone().lerp(b, (k/S)*.6+(i<5?.4:.1)); for (const x of [A,B,C,A,C,D]) { p.push(...x); n.push(cx*.35, .9, cz*.35); c.push(w.r,w.g,w.b); } }
+    for(let k=0;k<S;k++) for(const sign of [-1,1]) {
+      const A=pt(k,0),B=pt(k+1,0),D=pt(k,sign),C=pt(k+1,sign);
+      const w = a.clone().lerp(b,(k/S)*.52+(i<5?.38:.06));
+      if(!lod){
+        // Setiap anak daun mengikuti lengkungan tulang pelepah.
+        const offset=.21+acak(i*31+k)*.24;
+        for(const q of [D,C]){ q[0]+=cx*offset; q[1]-=offset*.7; q[2]+=cz*offset; }
+        for(let j=0;j<3;j++) C[j]=D[j]*.64+C[j]*.36;
+      }
+      const list=sign>0?[A,D,C,A,C,B]:[A,B,C,A,C,D];
+      for(const q of list) {
+        p.push(...q); n.push(cx*.35-cz*sign*.38,.9,cz*.35+cx*sign*.38);
+        c.push(w.r,w.g,w.b);
+      }
+    }
   }
   return bungkus(p, n, c);
 }

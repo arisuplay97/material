@@ -29,3 +29,9 @@ footer{position:fixed;right:24px;bottom:16px;font-size:11px;text-shadow:0 1px 5p
 #label{position:fixed;left:0;top:0;padding:5px 10px;border-radius:7px;background:#14201bf0;font-weight:700;font-size:12px;pointer-events:none;white-space:nowrap}
 [hidden]{display:none!important}
 @media(max-width:700px){#legenda{bottom:150px;right:12px;width:180px;padding:10px 12px}nav{left:12px;right:12px;bottom:36px;width:auto}#detail{left:12px;right:12px;width:auto}header{left:14px;top:14px}#utara{right:12px;top:12px}footer{right:14px;bottom:12px}}
+#fokus{position:fixed;right:24px;top:72px;background:#14201bf0;color:#d7dfd8;border-radius:50%;width:44px;height:44px;display:grid;place-items:center}
+#fokus[aria-pressed=true]{background:#f0f5ed;color:#152c24}
+#detail:not([hidden])~#fokus{display:none}
+#legenda p{color:#cdd7d0;margin-top:6px}
+@media(max-width:700px){#fokus{right:12px;top:66px}.pergi{justify-content:center}#legenda{bottom:180px}}
+body.bersih :is(header,nav,#utara,#fokus,#legenda,#detail,#label){display:none}

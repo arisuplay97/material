@@ -103,3 +103,25 @@ export function pipa(skala, garis) {
   return m;
 }
 export const pilihan = { value: -1 };
+
+// Serat semen dan rumput berbasis koordinat dunia, tidak ikut berubah saat kamera bergerak.
+export const batu = () => ubah(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.76}), {fs:`
+  vec2 p=vW.xz+vec2(vW.y*.59,vW.y*.87);
+  float semen=fb(p*.36)*.6+fb(p*2.3)*.29+ns(p*10.)*.11;
+  float datar=smoothstep(.9,1.,abs(normalize(cross(dFdx(vW),dFdy(vW))).y));
+  diffuseColor.rgb*=1.+(semen-.5)*(.23+datar*.94);
+  diffuseColor.rgb*=mix(.74,1.,smoothstep(.02,1.5,vW.y));` });
+
+export const pelataran = (map,opsi={}) => ubah(new THREE.MeshStandardMaterial({map,roughness:.94,...opsi}),{fs:`
+  vec2 p=vW.xz;
+  float rumput=smoothstep(.009,.046,diffuseColor.g-diffuseColor.r);
+  float rinci=pudar(p.x*2.);
+  float biji=ns(p*5.7)*.6+ns(p*10.)*.4;
+  float noda=fb(p*.106)+.35*(fb(p*.61)-.5)+.16*(biji-.5)*rinci;
+  vec3 warna=diffuseColor.rgb;
+  vec3 kering=mix(warna,vec3(.30,.22,.123),smoothstep(.48,.82,noda)*.78);
+  warna=mix(warna,kering,rumput);
+  warna*=1.+(noda-.5)*mix(.27,.67,rumput)+(biji-.5)*rinci*mix(.25,.65,rumput);
+  vec2 kisi=abs(fract(mat2(.912,.411,-.411,.912)*p/.65)-.5);
+  warna*=1.-(1.-rumput)*.14*rinci*smoothstep(.43,.49,max(kisi.x,kisi.y));
+  diffuseColor.rgb=warna;` });
