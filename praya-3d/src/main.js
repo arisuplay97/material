@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as G from './geo.js';
 import * as M from './bahan.js';
+import { kelas as KELAS, kelasPipa as kls, valid, tinggiPipa } from './pipa.js';
 import * as L from './landmark.js';
 
 const $ = s => document.querySelector(s), par = new URLSearchParams(location.search);
@@ -17,7 +18,9 @@ const [K, J, peta] = await Promise.all([fetch('/data/kota.json').then(r => r.jso
 K.bangunan = K.bangunan.filter(b => !L.dalam.rumah(b.o[0], b.o[1]));
 K.jalan = K.jalan.filter(j => { const i = Math.floor(j.p.length/4)*2; return j.k !== 'service' || !L.dalam.pohon(j.p[i], j.p[i+1]); });
 { const q = []; for (let i = 0; i < K.pohon.length; i += 4) if (!L.dalam.pohon(K.pohon[i], K.pohon[i+1])) q.push(...K.pohon.slice(i, i+4)); for (const t of L.pohon) q.push(...t); K.pohon = q; }
-const [X0, Z0, X1, Z1] = K.batas; peta.flipY = false; peta.generateMipmaps = false; peta.minFilter = THREE.LinearFilter;
+// Tambahan tanah di barat hanya untuk tepi kompleks Bupati. UV kota tetap di batas OSM asal.
+const [barat, Z0, X1, Z1] = K.batas;
+const X0 = barat - 390; peta.flipY = false; peta.generateMipmaps = false; peta.minFilter = THREE.LinearFilter;
 
 const ren = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: false, powerPreference: 'high-performance' });
 ren.setPixelRatio(Math.min(devicePixelRatio, ringan ? 1.25 : 2)); ren.shadowMap.enabled = true; ren.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -36,8 +39,8 @@ kota.add(new THREE.HemisphereLight('#aac5ed', '#736350', 1.06));
 const sn = new THREE.DirectionalLight('#fff0d8', 2.6); sn.position.copy(ARAH); net.add(sn, new THREE.HemisphereLight('#dfe9f0', '#6a6a5a', 1.5));
 
 // tanah
-const lantai = new THREE.PlaneGeometry(X1-X0, Z1-Z0).rotateX(-Math.PI/2), mt = new THREE.Mesh(lantai, M.tanah(peta, new THREE.Vector4(X0, Z0, X1, Z1))); mt.receiveShadow = true; kota.add(mt);
-const alas = new THREE.Mesh(new THREE.BoxGeometry(X1-X0, 60, Z1-Z0), new THREE.MeshStandardMaterial({ color: '#6b5138', roughness: 1 })); alas.position.y = -30.4; kota.add(alas);
+const lantai = new THREE.PlaneGeometry(X1-X0, Z1-Z0).rotateX(-Math.PI/2), mt = new THREE.Mesh(lantai, M.tanah(peta, new THREE.Vector4(barat, Z0, X1, Z1))); mt.position.x = (X0+X1)/2; mt.receiveShadow = true; kota.add(mt);
+const alas = new THREE.Mesh(new THREE.BoxGeometry(X1-X0, 60, Z1-Z0), new THREE.MeshStandardMaterial({ color: '#6b5138', roughness: 1 })); alas.position.set((X0+X1)/2,-30.4,0); kota.add(alas);
 // air dan jalan
 const mAir = M.air(), datar = (pp, y) => { const g = new THREE.ShapeGeometry(pp.map(p => { const v = []; for (let i = 0; i < p.length; i += 2) v.push(new THREE.Vector2(p[i], -p[i+1])); return new THREE.Shape(v); })); return g.rotateX(-Math.PI/2).translate(0, y, 0); };
 const tambah = (g, m) => { const o = new THREE.Mesh(g, m); o.receiveShadow = true; kota.add(o); return o; };
@@ -82,9 +85,9 @@ armada[0][1].forEach((_, i) => armada[0][0].setColorAt(i, cat[Math.floor(G.acak(
 function jalankan(dt) { for (const [o, d] of armada) { d.forEach((k, i) => { const { p, L, w } = k.r, T = L.at(-1); k.s = (k.s + k.d*k.v*dt + T) % T; let j = 1; while (j < L.length-1 && L[j] < k.s) j++; const f = (k.s-L[j-1])/((L[j]-L[j-1])||1), x = p[j*2-2], z = p[j*2-1], ex = p[j*2]-x, ez = p[j*2+1]-z, l = Math.hypot(ex,ez)||1, ox = -ez/l*k.d*w*(k.m ? -.36 : -.23)*-1, oz = ex/l*k.d*w*(k.m ? -.36 : -.23)*-1; dm.position.set(x+ex*f-ox, .34, z+ez*f-oz); dm.rotation.set(0, -Math.atan2(ez*k.d, ex*k.d), 0); dm.scale.set(1,1,1); dm.updateMatrix(); o.setMatrixAt(i, dm.matrix); }); o.instanceMatrix.needsUpdate = true; } }
 
 // jaringan pipa
-const KELAS = [[25,'≤ 25 mm','#b9c7c4',.62],[40,'37,5 mm','#58b3a4',.72],[63,'50–63 mm','#3f86c4',.86],[75,'75 mm','#7fae3e',1],[100,'100 mm','#e8c13c',1.18],[150,'150 mm','#ec8a2f',1.4],[250,'200–250 mm','#d8432f',1.7],[1e9,'≥ 300 mm','#a83a86',2]];
-const kls = d => KELAS.find(k => d <= k[0]);
-J.pipa.sort((a, b) => a.d - b.d); J.pipa.forEach(p => { const k = kls(p.d); p.w = new THREE.Color(k[2]); p.r = k[3]; });
+J.pipa = Array.isArray(J.pipa) ? J.pipa.filter(valid) : [];
+if (!J.bak?.[0]?.p) J.bak = [{nama:'Bak Gerunung', p:[660.2,-22.1]}];
+J.pipa.sort((a, b) => kls(a.d)[3] - kls(b.d)[3]); J.pipa.forEach(p => { const k = kls(p.d); p.w = new THREE.Color(k[2]); p.r = k[3]; });
 const skala = { value: 1 }, gp = G.tabung(J.pipa), garis = new THREE.Mesh(gp, M.pipa(skala, true)), tub = new THREE.Mesh(gp, M.pipa(skala, false)); garis.frustumCulled = tub.frustumCulled = false; garis.renderOrder = 1; net.add(garis, tub);
 // bak: bangunan reservoir
 const bak = new THREE.Group(), beton = new THREE.MeshStandardMaterial({ color: '#e4e3da', roughness: .7 }), biru = new THREE.MeshStandardMaterial({ color: '#2f79b5', roughness: .35 });
@@ -131,7 +134,7 @@ function pergi(v) { const b = letak(v), a = { t: ctl.target.clone(), s: new THRE
 ren.domElement.addEventListener('pointerdown', () => terbang = null); ren.domElement.addEventListener('wheel', () => terbang = null, { passive: true });
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => mode(b.dataset.mode)); document.querySelectorAll('[data-ke]').forEach(b => b.onclick = () => {
   if (b.dataset.ke === 'bak') mode('jaringan');
-  else if (['masjid','lap','sma','pdam'].includes(b.dataset.ke)) mode('kota');
+  else if (['masjid','lap','sma','pdam','bupati'].includes(b.dataset.ke)) mode('kota');
   pergi(bingkai(TUJU[b.dataset.ke]));
 });
 $('#utara').onclick = () => { const s = new THREE.Spherical().setFromVector3(kam.position.clone().sub(ctl.target)); pergi([ctl.target.x, ctl.target.z, s.radius, 0, s.phi]); };
@@ -142,11 +145,11 @@ const ang = (n, d = 1) => n.toLocaleString('id-ID', { minimumFractionDigits: d, 
 $('#legenda').innerHTML = `<h2>Diameter pipa</h2>${J.pipa.length ? '' : '<p>Data jaringan belum dimuat.</p>'}<table>${[...KELAS].reverse().filter(k => pj.has(k[1])).map(k => `<tr><td><i style="background:${k[2]}"></i>${k[1]}</td><td>${ang(pj.get(k[1])/1000)} km</td></tr>`).join('')}</table>`;
 const isiBaris = v => v == null || v === '' || v === '-' ? 'Belum diisi' : v, aman = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 function tutup() { $('#detail').hidden = true; M.pilihan.value = -1; }
-function buka(i) { const p = J.pipa[i]; M.pilihan.value = i; const bahan = /^(PVC|HDPE|GI|ACP|STEEL|DCI)/i.test(p.kategori) ? p.kategori : null, d = [['ID', p.id], ['Diameter', ang(p.d, p.d % 1 ? 1 : 0) + ' mm'], ['Material', bahan], ['Panjang', ang(p.panjang, 0) + ' m'], ['Status', p.status], ['Tahun pasang', p.tahun], ['Zona', p.zona], ['Sumber air', p.sumber], ['Foto', null]];
+function buka(i) { const p = J.pipa[i]; M.pilihan.value = i; const bahan = /^(PVC|HDPE|GI|ACP|STEEL|DCI)/i.test(p.kategori) ? p.kategori : null, d = [['ID', p.id], ['Diameter', kls(p.d)[0] == null ? null : ang(p.d, p.d % 1 ? 1 : 0) + ' mm'], ['Material', bahan], ['Panjang', Number.isFinite(p.panjang) ? ang(p.panjang, 1) + ' m' : null], ['Status', p.status], ['Tahun pasang', p.tahun], ['Zona', p.zona], ['Sumber air', p.sumber], ['Foto', null]];
   $('#detail').innerHTML = `<button aria-label="Tutup">×</button><h2>${aman(isiBaris(p.nama))} · ${aman(isiBaris(p.kode))}</h2><dl>${d.map(([a, b]) => `<dt>${a}</dt><dd>${aman(isiBaris(b))}</dd>`).join('')}</dl>`; $('#detail').hidden = false; $('#detail button').onclick = tutup; }
 let tekan; ren.domElement.addEventListener('pointerdown', e => tekan = [e.clientX, e.clientY]);
-ren.domElement.addEventListener('click', e => { if (!jaringan || Math.hypot(e.clientX-tekan[0], e.clientY-tekan[1]) > 5) return; const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(e.clientX/innerWidth*2-1, 1-e.clientY/innerHeight*2), kam); const h = rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0), -1), new THREE.Vector3()); if (!h) return; let mb = 1e9, mi = -1;
-  J.pipa.forEach((p, k) => { for (let i = 2; i < p.p.length; i += 2) { const x = p.p[i-2], z = p.p[i-1], ex = p.p[i]-x, ez = p.p[i+1]-z, t = Math.max(0, Math.min(1, ((h.x-x)*ex+(h.z-z)*ez)/(ex*ex+ez*ez||1))), d = Math.hypot(h.x-x-ex*t, h.z-z-ez*t); if (d < mb) { mb = d; mi = k; } } }); const px = 2*kam.position.distanceTo(ctl.target)*Math.tan(kam.fov*Math.PI/360)/innerHeight; mb < px*12 ? buka(mi) : tutup(); });
+ren.domElement.addEventListener('click', e => { if (!jaringan || !tekan || Math.hypot(e.clientX-tekan[0], e.clientY-tekan[1]) > 5) return; const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(e.clientX/innerWidth*2-1, 1-e.clientY/innerHeight*2), kam); const h = rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0), -tinggiPipa), new THREE.Vector3()); if (!h) return; let mb = 1e9, mi = -1;
+  J.pipa.forEach((p, k) => { for (let i = 2; i < p.p.length; i += 2) { const x = p.p[i-2], z = p.p[i-1], ex = p.p[i]-x, ez = p.p[i+1]-z, t = Math.max(0, Math.min(1, ((h.x-x)*ex+(h.z-z)*ez)/(ex*ex+ez*ez||1))), d = Math.hypot(h.x-x-ex*t, h.z-z-ez*t); if (d < mb) { mb = d; mi = k; } } }); mb < skala.value*12 ? buka(mi) : tutup(); });
 
 function ukur() { const w = innerWidth, h = innerHeight; kam.aspect = w/h; kam.updateProjectionMatrix(); ren.setSize(w, h, false); kom.setPixelRatio(ren.getPixelRatio()); kom.setSize(w, h); sama.uR.value.set(w, h).multiplyScalar(ren.getPixelRatio()); } addEventListener('resize', ukur);
 const v3 = new THREE.Vector3(), jam = new THREE.Clock();
@@ -157,7 +160,7 @@ function gambar(dt) {
   kam.near = Math.max(5, r*.12); kam.far = r*4 + 2500; kam.updateProjectionMatrix(); kota.fog.near = r*1.1; kota.fog.far = r*3.4 + 1500;
   const s = Math.min(3300, r*.50), sc = surya.shadow.camera, tx = s*2/resolusi*4; surya.target.position.set(Math.round(T.x/tx)*tx, 0, Math.round(T.z/tx)*tx); surya.position.copy(surya.target.position).addScaledVector(ARAH, s*2.2+200); if (Math.abs(sc.right-s) > s*.02) { sc.left = sc.bottom = -s; sc.right = sc.top = s; sc.near = 10; sc.far = s*4.4+500; sc.updateProjectionMatrix(); surya.shadow.normalBias = s*.0009; }
   for (const [a, b, c] of petakPohon) { const dekat = !ringan && r < 760 && c.distanceToSquared(T) < 300*300; a.visible = dekat; b.visible = !dekat; }
-  skala.value = Math.max(.85, r/420); sama.uK.value = fokus ? THREE.MathUtils.clamp(1.25 - r/9000, .45, 1.1) : 0; bak.scale.setScalar(Math.max(1, r/700));
+  skala.value = 2*r*Math.tan(kam.fov*Math.PI/360)/innerHeight; sama.uK.value = fokus ? THREE.MathUtils.clamp(1.25 - r/9000, .45, 1.1) : 0; bak.scale.setScalar(Math.max(1, r/700));
   kom.render(dt);
   v3.set(bak.position.x, 9*bak.scale.x, bak.position.z).project(kam); $('#label').style.transform = `translate(${(v3.x*.5+.5)*innerWidth}px,${(.5-v3.y*.5)*innerHeight}px) translate(-50%,-100%)`; $('#utara svg').style.transform = `rotate(${ctl.getAzimuthalAngle()}rad)`;
 }

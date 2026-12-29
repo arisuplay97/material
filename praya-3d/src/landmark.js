@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as Bupati from './bupati.js';
 import * as Masjid from './masjid.js';
 import { batu, pelataran } from './bahan.js';
 import * as G from './geo.js';
@@ -80,6 +81,18 @@ function sekolah(atap) {
     r.k(Math.min(s*1.2, s*3.2), Math.max(s*1.2, s*3.2), 1.95, 2.03, zg-.03, zg+.03, '#dcdcd6'); for (let x = 1.4; x < 3.25; x += .22) r.k(s*x-.03, s*x+.03, .1, 2.2, zg-.03, zg+.03, '#dcdcd6');
     for (let x = 8.2; x < 60; x += 4.2) { const u = s*x; r.k(u-.3, u+.3, 0, 2.5, zg-.3, zg+.3, '#bdb8b2').k(u-.45, u+.45, 2.5, 2.7, zg-.45, zg+.45, '#cfcac3').s(u, zg, 2.7, 3.1, .16, '#40423f', .2, 8); if (x+4.2 > 60) break; const v0 = Math.min(u, u+s*4.2), v1 = v0+4.2; r.k(v0, v1, 0, .55, zg-.12, zg+.12, '#a9a49d').k(v0, v1, 1.95, 2.02, zg-.03, zg+.03, '#e2e2dd'); for (let y = v0+.45; y < v1-.3; y += .3) r.k(y-.028, y+.028, .5, 2.2, zg-.03, zg+.03, '#e2e2dd'); }
   }
+  // Lis lantai teras dan jalur air mancur di depan pintu SMAN 1.
+  for(const u of [-1,1]) {
+    const x0=u<0?-61.7:9.9,x1=u<0?-9.9:61.7;
+    r.k(x0,x1,.1,.22,0,1.34,'#bdb5a8').k(x0,x1,4.16,4.22,0,1.06,'#cac7bb');
+    for(let x=11;x<60;x+=3.64)r.k(x*u-.07,x*u+.07,4.18,4.98,.88,1.03,AB);
+    for(const y of [4.47,4.72,4.97])r.k(x0,x1,y,y+.055,.91,1,HJ);
+  }
+  r.s(0,9.6,.523,.54,2.54,'#4e888b',2.54,48);
+  for(let i=0;i<14;i++){
+    const a=i*TAU/14;
+    r.t(new THREE.ConeGeometry(.055,.65,6).translate(Math.cos(a)*1.85,.86,9.6+Math.sin(a)*1.85),'#dbe7e4');
+  }
   // sayap barat
   const wA = M(SEK, [441,188]), wB = M(SEK, [394,324]); { const a = Math.atan2(wB[1]-wA[1], wB[0]-wA[0]), L = Math.hypot(wB[0]-wA[0], wB[1]-wA[1]), f = rangka(wA, a), h = new Rakit(); h.k(0, L, 0, 4, -9.6, 0, P).k(-.3, L+.3, 0, .4, -9.9, .3, '#77756f'); for (let x = 2.4; x < L-1; x += 3.4) { jendela(h, x, 1.1, 0, 1.9, 1.3); h.k(x+1.55, x+1.85, 0, 4, 0, .3, AB).k(x+1.55, x+1.85, 0, 4, -9.9, -9.6, AB); jendela(h, x, 1.1, -9.75, 1.9, 1.3); } limas(atap, f, 0, L, -9.6, 0, 4, 2.9, .9, '#8f6250', .77); gr.userData.barat = taruh(new THREE.Group(), wA, a); gr.userData.bar = h; }
   return { gr, r, tekstur() {
@@ -106,6 +119,37 @@ function kantor(atap, dunia) {
   jendela(r, 4.4, .75, 0, 3.6, 2.35, 4, '#8fb2c0'); r.k(8, 12.8, .3, 3.15, 0, .15, KC); for (const x of [8, 9.6, 11.2, 12.75]) r.k(x, x+.07, .3, 3.15, .1, .2, '#9fb4bd'); r.k(-1.2, .8, 3.35, 3.9, 0, .1, KC); jendela(r, 16, 1.1, 0, 1.7, 1.5, 2, '#8fb2c0');
   // muka timur menghadap Jalan Ahmad Yani
   const t = new Rakit(); t.k(-5.5, 5.5, 3.6, 4.1, 0, 2.2, BT).k(-5.5, -4.8, 0, 3.7, 0, 2.2, BT).k(4.8, 5.5, 0, 3.7, 0, 2.2, BT).k(-.35, .35, 0, 3.7, 0, 2.2, BT); t.k(.9, 3.6, .3, 3, 0, .16, KC); jendela(t, -2.7, .9, 0, 2, 1.9, 2, '#8fb2c0'); jendela(t, 8.4, .9, 0, 3.2, 1.9, 4, '#d9d3bd'); jendela(t, -9, .9, 0, 2.6, 1.9, 3, '#d9d3bd'); for (const g of t.g) r.g.push(g.rotateY(Math.PI/2).translate(17.5, 0, -10));
+  // Teras timur, lisplang, talang dan sambungan atap kantor.
+  r.k(-18.55,18.55,4.32,4.53,.8,1.08,'#273346');
+  for(const x of [-17.4,-1.45,16.75]){
+    r.s(x,.22,.18,4.28,.075,'#a1b7c1',.075,8);
+    for(const y of [.62,3.5])r.s(x,.22,y,y+.08,.105,'#556c7f',.105,8);
+  }
+  for(const x of [8,9.6,11.2,12.75]) {
+    r.k(x,x+.07,.31,3.12,.15,.24,'#c4cdd3');
+    if(x<12) r.k(x+.07,x+1.54,.44,1.23,.15,.22,'#385568');
+  }
+  r.k(7.98,12.9,2.65,2.72,.19,.26,'#c4cdd3').k(7.9,13,.08,.18,2.45,3.18,'#bdb8ae');
+  for(const x of [9.46,9.79])r.s(x,.29,1.12,1.65,.03,'#d1d6d8');
+  for(const x of [2.6,12.6])r.k(x-.42,x+.42,3.83,3.89,.96,1.22,'#e6e1cb');
+  for(const z of [-22.9,-14.1])r.k(-6.25,5.7,5.78,6,z-.12,z+.12,'#acb3b3');
+  for(const x of [-6.2,5.65])r.k(x-.1,x+.1,5.78,6,-23,-14,'#acb3b3');
+  // Kanopi sempit di sisi barat dan petak parkir terlihat dari atas.
+  r.k(-24.5,-19.1,2.86,3.06,-21.7,-2.8,'#a3b4b9');
+  for(let z=-21.5;z<-2.8;z+=4.55)for(const x of [-24.25,-19.35])r.s(x,z,0,2.9,.075,'#435363');
+  for(let z=-21.5;z<-2.8;z+=.4)r.k(-24.5,-19.1,3.05,3.1,z,z+.055,'#d0d3cf');
+  for(const [x,z,w] of [[-21.7,-6,'#303b43'],[-21.7,-13,'#c1c8c9'],[22.6,-18.6,'#ebebe4'],[22.6,-24.4,'#35373a']]){
+    r.k(x-.95,x+.95,.25,1,z-2.13,z+2.13,w).k(x-.87,x+.87,1,1.64,z-1.72,z+1.28,KC);
+    r.k(x-.87,x+.87,1.64,1.73,z-1.72,z+1.28,w).k(x-.84,x+.84,.13,.29,z-1.92,z+1.92,'#191c21');
+    for(const q of [-1,1]){
+      r.k(x+q*.61-.15,x+q*.61+.15,.68,.92,z+2.12,z+2.16,'#f4eed1');
+      for(const dz of [-1.44,1.35]) r.t(new THREE.CylinderGeometry(.32,.32,.23,12).rotateZ(Math.PI/2).translate(x+q*.88,.34,z+dz),'#202327');
+    }
+  }
+  for(const x of [-16,-14.8,2,6.6,14.6,15.9]){
+    r.s(x,3.4,.08,.65,.29,'#545a5a',.46).b(x,1.12,3.4,.55,'#486a29',1.35);
+    r.b(x+.08,1.52,3.42,.32,'#75933c');
+  }
   // tiang bendera
   r.s(21, 5, 0, .5, .9, '#c9cac6').s(21, 5, .5, 10.5, .06, '#dadcdc', .045, 8).k(21, 22.7, 9.7, 10.25, 4.98, 5.02, '#b3262b').k(21, 22.7, 9.15, 9.7, 4.98, 5.02, '#ececea');
   // papan nama marmer
@@ -115,7 +159,7 @@ function kantor(atap, dunia) {
   for (const [c, L, D, w, gt, s] of [[[283,207],31,8,'#b9cbd8','#4c302b',.5],[[312,178],14,12,'#cfd0ca','#38322f',.9]]) { const o = M(SEK, c), a = .32, f = rangka(o, a), h = new Rakit(); h.k(-L/2, L/2, 0, 3.7, -D/2, D/2, w); for (let x = -L/2+2; x < L/2-1; x += 3.4) jendela(h, x, 1, D/2, 1.8, 1.5, 2, '#7f9ba0'); const m = new THREE.Matrix4().makeRotationY(-a).setPosition(o[0], 0, o[1]); dunia.g.push(...h.g.map(g => g.applyMatrix4(m))); limas(atap, f, -L/2, L/2, -D/2, D/2, 3.7, D*.3, .8, gt, s); }
   return { gr, r, tekstur() {
     const isi = (w, h, bg, teks, tepi) => kanvas(w, h, c => { c.fillStyle = bg; c.fillRect(0,0,w,h); if (tepi) { c.strokeStyle = '#3c3f4a'; c.lineWidth = 26; c.strokeRect(13,13,w-26,h-26); } logoAir(c, w*.15, h*.5, h/145); c.fillStyle = teks; c.textAlign = 'center'; c.font = `700 ${h*.15}px Georgia,serif`; c.fillText('PERUSAHAAN DAERAH AIR MINUM', w*.6, h*.27, w*.68); c.font = `700 ${h*.21}px Georgia,serif`; c.fillText('TIRTA ARDHIA RINJANI', w*.6, h*.51, w*.66); c.font = `700 ${h*.16}px Georgia,serif`; c.fillText('LOMBOK TENGAH', w*.6, h*.71); if (tepi) { c.font = `italic ${h*.085}px Georgia,serif`; c.fillText('Jl. Ahmad Yani No. 11 Praya', w*.6, h*.86); } });
-    const p = papan(7, 2, isi(1024, 292, '#a89a88', '#5d4420', 1)); p.rotation.x = -.12; p.position.set(xs, 1.8, zs+.37); gr.add(p);
+    const p = papan(7, 2, isi(1024, 292, '#a89a88', '#5d4420', 1)); p.rotation.x = -.12; p.position.set(xs, 1.8, zs+.397); gr.add(p);
     const a = M(SEK, [296,402]), b = M(SEK, [341,276]), n = Math.atan2(b[1]-a[1], b[0]-a[0]), o = [a[0]+(b[0]-a[0])*.36, a[1]+(b[1]-a[1])*.36], g = new THREE.Group(); g.position.set(o[0], 0, o[1]); g.rotation.y = -n; const k = new Rakit().k(-3.7, 3.7, 0, 2.6, -.1, .35, '#c5bfb0').mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8 })); const q = papan(7, 2, isi(1024, 292, '#c5bfb0', '#23285f')); q.position.set(0, 1.5, .37); g.add(k, q); gr.userData.papan = g;
   } };
 }
@@ -281,7 +325,7 @@ function tanahSekolah(c) {
 }
 export const dalam = (() => { const isi = (p, x, z) => { let a = false; for (let i = 0, j = p.length-1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0]-p[i][0])*(z-p[i][1])/(p[j][1]-p[i][1])+p[i][0]) a = !a; return a; };
   const L = [[322,80],[690,205],[775,195],[600,740],[545,785],[190,655],[125,590],[195,385],[270,250]].map(LP), S = [FS(-64,24), FS(64,24), FS(72,-42), FS(48,-64), FS(-22,-90), FS(-50,-75)], K = [[20,318],[300,418],[352,276],[322,228],[250,190],[165,155]].map(p => M(SEK, p)), D = [FS(-63,2), FS(63,2), FS(63,-14), FS(-63,-14)], B = [[436,184],[476,196],[436,345],[388,326]].map(p => M(SEK, p));
-  return { pohon: (x, z) => Masjid.dalam(x,z) || isi(L,x,z) || isi(S,x,z) || isi(K,x,z), rumah: (x, z) => blokBarat.some(([a,b]) => Math.hypot(x-a,z-b)<.1) || Masjid.dalam(x,z) || isi(L,x,z) || isi(D,x,z) || isi(B,x,z) || isi(K,x,z) }; })();
+  return { pohon: (x, z) => Bupati.dalam(x,z) || Masjid.dalam(x,z) || isi(L,x,z) || isi(S,x,z) || isi(K,x,z), rumah: (x, z) => blokBarat.some(([a,b]) => Math.hypot(x-a,z-b)<.1) || Bupati.dalam(x,z) || Masjid.dalam(x,z) || isi(L,x,z) || isi(D,x,z) || isi(B,x,z) || isi(K,x,z) }; })();
 /* pohon tambahan: [x, z, jenis, skala] */
 export const pohon = (() => { const h = [], P = (d, p, j, s, k = 0) => { const q = M(d, p); h.push([q[0]+(acak(h.length*3.1)-.5)*k, q[1]+(acak(h.length*5.7)-.5)*k, j, s]); }, baris = (d, a, b, n, j, s, k) => { for (let i = 0; i <= n; i++) P(d, [a[0]+(b[0]-a[0])*i/(n||1), a[1]+(b[1]-a[1])*i/(n||1)], typeof j === 'number' ? j : j[Math.floor(acak(h.length*2.3)*j.length)], s*(.85+acak(h.length)*.3), k); };
   baris(LAP, [335,92], [675,208], 15, [0,0,1], 1.35, 5); baris(LAP, [322,122], [650,175], 10, [0,1], 1.2, 5); baris(LAP, [308,130], [265,265], 7, 0, 1.4, 4); baris(LAP, [200,400], [135,575], 9, [0,0,1], 1.4, 4); baris(LAP, [150,615], [265,672], 7, [0,0,3], 1.35, 4); baris(LAP, [365,712], [540,775], 9, [0,1,0], 1.35, 5); baris(LAP, [680,240], [590,520], 8, [0,1], .95, 4); baris(LAP, [230,665], [330,730], 0, 0, 1.2, 0);
@@ -306,12 +350,14 @@ export const pohon = (() => { const h = [], P = (d, p, j, s, k = 0) => { const q
     }
   }
   const F = (x, z, j, s) => { const q = FS(x, z); h.push([q[0], q[1], j, s]); }; for (let x = -58; x <= 58; x += 5.6) if (Math.abs(x) > 9) F(x, 20.6, 3, .95+acak(x)*.2); for (const x of [-13, -10.5, 11.5, 14.5]) F(x, 13, 1, .95); for (let i = 0; i < 26; i++) { const x = (acak(i*4.4)-.5)*110; if (Math.abs(x) > 16) F(x, 4+acak(i*9.1)*10, 2, .45+acak(i)*.4); } for (let i = 0; i < 24; i++) F(-45+acak(i*6.6)*100, -17-acak(i*8.8)*42, [0,2,1][i%3], .75+acak(i*2)*.4);
-  const K = (x, z, j, s) => { const q = FP(x, z); h.push([q[0], q[1], j, s]); }; for (const x of [-20, -2.4, 6, 14.5, 23]) K(x, 17.3, 3, .92); baris(SEK, [306,392], [349,282], 5, 3, .92, 1); for (const [x, z, s] of [[28,12,1.05],[33,8,1.15],[-22,5,.9],[24,-14,.95],[-24,-14,1]]) K(x, z, 0, s); for (let i = 0; i < 22; i++) K(-16+i*1.95+acak(i), 12.6+acak(i*4), 2, .3+acak(i*7)*.25); const [gx, gz] = FS(0, 27); const [kx,kz] = LP(kolam);
-  return [...h.filter(([x,z]) => Math.hypot(x-gx,z-gz)>13 && Math.hypot(x-kx,z-kz)>12.2), ...Masjid.pohon]; })();
-export const TUJU = { masjid: Masjid.tujuan, sma: [asalS[0]-3, asalS[1]+9, 135, -.3, 1.0], lap: [...LP([410,440]), 449, .54, .83], pdam: [asalP[0]+3, asalP[1]+3, 125, -.2, .95] };
-export const LABEL = [['Masjid Agung Praya', Masjid.pusat], ['SMAN 1 Praya', [asalS[0], 17, asalS[1]]], ['Lapangan Muhajirin', [LP(panggung)[0], 8, LP(panggung)[1]]], ['Kantor PDAM', [asalP[0], 11, asalP[1]]]];
+  const K = (x, z, j, s) => { const q = FP(x, z); h.push([q[0], q[1], j, s]); }; for (const x of [-20, -2.4, 6, 14.5, 23]) K(x, 16.2, 3, .83); baris(SEK, [306,392], [349,282], 5, 3, .92, 1); for (const [x, z, s] of [[27,10,1.1],[31,6,1.16],[-23,4,.96],[26,-13,.93],[-28,-14,1.1],[-17,-28,1.1]]) K(x, z, 0, s); for (let i = 0; i < 22; i++) K(-16+i*1.95+acak(i), 12.6+acak(i*4), 2, .3+acak(i*7)*.25); const [gx, gz] = FS(0, 27); const [kx,kz] = LP(kolam);
+  return [...h.filter(([x,z]) => Math.hypot(x-gx,z-gz)>13 && Math.hypot(x-kx,z-kz)>12.2), ...Masjid.pohon, ...Bupati.pohon]; })();
+export const TUJU = { bupati: Bupati.tujuan, masjid: Masjid.tujuan, sma: [asalS[0]-1, asalS[1]+4, 216, -.19, .98], lap: [...LP([410,440]), 449, .54, .83], pdam: [asalP[0]+2, asalP[1]+1, 104, -.07, 1.01] };
+export const LABEL = [['Kantor Bupati', Bupati.pusat], ['Masjid Agung Praya', Masjid.pusat], ['SMAN 1 Praya', [asalS[0], 17, asalS[1]]], ['Lapangan Muhajirin', [LP(panggung)[0], 8, LP(panggung)[1]]], ['Kantor PDAM', [asalP[0], 11, asalP[1]]]];
 export function buat(mBgn, mAir) {
   const gr = new THREE.Group(), atap = new G.Jaring(), dunia = new Rakit(), mP = batu(), tanah = new THREE.Group();
+  const bupati = Bupati.buatBupati({Rakit, kanvas, material:mP, pelataran});
+  gr.add(bupati.gr); tanah.add(bupati.alas);
   const masjid = Masjid.buatMasjid({Rakit, kanvas, air:mAir, material:mP, pelataran});
   gr.add(masjid.gr); tanah.add(masjid.alas);
   const s = sekolah(atap), k = kantor(atap, dunia); s.gr.add(s.r.mesh(mP)); s.tekstur(); taruh(s.gr, asalS, sudutS); s.gr.userData.barat.add(s.gr.userData.bar.mesh(mP)); k.gr.add(k.r.mesh(mP)); k.tekstur(); taruh(k.gr, asalP, sudutP); lapangan(dunia); detailTaman(dunia); barat(dunia, atap);

@@ -164,19 +164,68 @@ export function jenisPohon(lod) {
   ];
 }
 /* tabung pipa: posisi = as, normal = arah radial; jari-jari diterapkan di shader */
-export function tabung(daftar, N = 8) {
-  const p = [], n = [], c = [], r = [], id = [], idx = [];
-  daftar.forEach((d, k) => {
-    const q = d.p, m = q.length/2; let mulai = -1;
-    for (let i = 0; i < m; i++) {
-      const x = q[i*2], z = q[i*2+1], a = Math.max(0,i-1), b = Math.min(m-1,i+1); let tx = q[b*2]-q[a*2], tz = q[b*2+1]-q[a*2+1]; const l = Math.hypot(tx,tz)||1; tx/=l; tz/=l;
-      const o = p.length/3; for (let j = 0; j < N; j++) { const s = j/N*Math.PI*2, cs = Math.cos(s), sn = Math.sin(s); p.push(x,0,z); n.push(-tz*cs, sn, tx*cs); c.push(d.w.r,d.w.g,d.w.b); r.push(d.r); id.push(k); if (mulai >= 0) { const e = (j+1)%N; idx.push(mulai+j, o+j, mulai+e, mulai+e, o+j, o+e); } }
-      mulai = o;
+// Posisi asal tetap pada as pipa hasil GIS. Shader memperbesar jari-jari simbol saat zoom jauh.
+export function tabung(daftar, N = 12) {
+  const p=[], n=[], c=[], r=[], id=[], idx=[];
+  const sudut=Array.from({length:N},(_,j)=>[Math.cos(j*2*Math.PI/N),Math.sin(j*2*Math.PI/N)]);
+  function sambung(a,b) {
+    for(let j=0;j<N;j++){
+      const e=(j+1)%N;
+      idx.push(a+j,b+j,a+e, a+e,b+j,b+e);
     }
-    for (const i of [0, m-1]) { // ujung bulat
-      const o = p.length/3; for (let v = 0; v <= 4; v++) for (let j = 0; j <= N; j++) { const f = v/4*Math.PI, s = j/N*Math.PI*2; p.push(q[i*2],0,q[i*2+1]); n.push(Math.sin(f)*Math.cos(s), Math.cos(f), Math.sin(f)*Math.sin(s)); c.push(d.w.r,d.w.g,d.w.b); r.push(d.r); id.push(k); if (v && j) { const e = o+v*(N+1)+j, g = e-N-1; idx.push(g-1, g, e-1, g, e, e-1); } }
+  }
+  daftar.forEach((d,k)=>{
+    const vertex=(x,z,nx,ny,nz)=>{
+      p.push(x,0,z); n.push(nx,ny,nz); c.push(d.w.r,d.w.g,d.w.b); r.push(d.r); id.push(k);
+    };
+    function ring(x,z,tx,tz,s=0){
+      const awal=id.length, f=Math.cos(s), g=Math.sin(s);
+      for(const [u,v] of sudut) vertex(x,z,tx*g-tz*u*f,v*f,tz*g+tx*u*f);
+      return awal;
+    }
+    function tutup(x,z,tx,tz,ujung,arah){
+      for(let q=1;q<3;q++){
+        const next=ring(x,z,tx,tz,arah*Math.PI*q/6);
+        if (arah>0) sambung(ujung,next); else sambung(next,ujung);
+        ujung=next;
+      }
+      const kutub=id.length;
+      vertex(x,z,tx*arah,0,tz*arah);
+      for(let j=0;j<N;j++){
+        const a=ujung+j, b=ujung+(j+1)%N;
+        if(arah>0)idx.push(a,kutub,b);else idx.push(b,kutub,a);
+      }
+    }
+    const q=d.p;
+    let tx=0,tz=0,awal=-1;
+    for(let i=2;i<q.length;i+=2){
+      const x=q[i-2],z=q[i-1],dx=q[i]-x,dz=q[i+1]-z,l=Math.hypot(dx,dz);
+      if (!l) continue;
+      const u=dx/l,v=dz/l;
+      if(awal>=0 && u*tx+v*tz>.96){
+        // Rata-rata dua arah satuan agar ruas pendek tidak gepeng di sebelah ruas panjang.
+        const t=Math.hypot(tx+u,tz+v);
+        const akhir=ring(x,z,(tx+u)/t,(tz+v)/t);
+        sambung(awal,akhir);awal=akhir;
+      }else{
+        // Pada belokan tajam pakai dua tutup hemisfer. Tidak ada sudut tajam menembus jalan.
+        if(awal>=0){
+          const akhir=ring(x,z,tx,tz);
+          sambung(awal,akhir);tutup(x,z,tx,tz,akhir,1);
+        }
+        awal=ring(x,z,u,v);
+        tutup(x,z,u,v,awal,-1);
+      }
+      tx=u;tz=v;
+    }
+    if(awal>=0) {
+      const x=q.at(-2),z=q.at(-1),akhir=ring(x,z,tx,tz);
+      sambung(awal,akhir);tutup(x,z,tx,tz,akhir,1);
     }
   });
-  const g = new THREE.BufferGeometry(); const f = (x, s) => new THREE.Float32BufferAttribute(x, s);
-  g.setAttribute('position', f(p,3)); g.setAttribute('normal', f(n,3)); g.setAttribute('color', f(c,3)); g.setAttribute('aR', f(r,1)); g.setAttribute('aId', f(id,1)); g.setIndex(idx); return g;
+  const g=new THREE.BufferGeometry();
+  for(const [atribut,data,ukuran] of [['position',p,3],['normal',n,3],['color',c,3],['aR',r,1],['aId',id,1]])
+    g.setAttribute(atribut,new THREE.Float32BufferAttribute(data,ukuran));
+  g.setIndex(idx);
+  return g;
 }

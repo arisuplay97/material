@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tinggiPipa } from './pipa.js';
 export const waktu = { value: 0 };
 const N = `
 float h1(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
@@ -64,7 +65,7 @@ export const tanah = (peta, b) => ubah(new THREE.MeshStandardMaterial({ roughnes
   float bs=dot(w,r2>.5?vec2(1.,0.):vec2(0.,1.))/.9;pd*=1.-.22*pudar(bs)*smoothstep(.45,.9,fract(bs))*(1.-air);
   pd*=.84+.32*fb(q*.09+r*9.);
   pd=mix(vec3(.16,.165,.07)*(.8+.4*n3),pd,smoothstep(.55,1.05,tp));
-  float sw=smoothstep(.35,.65,tt.r);k=mix(k,pd,sw);kasar=mix(.97,.18,air*sw*step(1.,tp));
+  float sw=mix(smoothstep(.35,.65,tt.r),1.,smoothstep(0.,80.,uB.x-q.x));k=mix(k,pd,sw);kasar=mix(.97,.18,air*sw*step(1.,tp));
   diffuseColor.rgb=k;` });
 export const aspal = () => ubah(new THREE.MeshStandardMaterial({ roughness: .93 }), { atribut: true, fs: `
   float n=fb(vW.xz*.22);vec3 k=vec3(.105,.106,.108)*(.8+.42*n)*(.92+.16*ns(vW.xz*3.));
@@ -95,7 +96,13 @@ export function pipa(skala, garis) {
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uS: skala, uPilih: pilihan });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aR;attribute float aId;uniform float uS;uniform float uPilih;varying float vP;')
-      .replace('#include <begin_vertex>', `vP=step(abs(aId-uPilih),.5);float jr=aR*uS*(1.+vP*.7)${garis ? '+uS*.32' : ''};vec3 transformed=position+normal*jr+vec3(0.,.5+aR*uS*.6,0.);`);
+      .replace('#include <begin_vertex>', `
+        vP=step(abs(aId-uPilih),.5);
+        // uS = meter per piksel CSS di pusat pandangan.
+        float jr=clamp(aR*.24, uS*(1.05+aR*1.05), uS*(1.42+aR*2.2));
+        jr+=vP*uS*1.5${garis ? '+uS*(.82+vP*.55)' : ''};
+        vec3 transformed=position+normal*jr+vec3(0.,${tinggiPipa},0.);
+      `);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vP;')
       .replace('#include <color_fragment>', garis ? 'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.),vP);' : '#include <color_fragment>');
   };
