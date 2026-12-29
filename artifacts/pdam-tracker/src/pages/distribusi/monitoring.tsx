@@ -21,6 +21,7 @@ import {
   Bak,
   Pembacaan,
   angka,
+  meterKeCmTeks, meterBak, selisihCm,
   bertanda,
   dariBar,
   durasi,
@@ -59,7 +60,8 @@ function Tren({ bak, rows }: { bak: Bak; rows: Pembacaan[] }) {
   const t0 = new Date(rows[0].waktu).getTime();
   const span = Math.max(now - t0, 1);
   const X = (iso: string) => ((new Date(iso).getTime() - t0) / span) * 100;
-  const Y = (m: number) => 100 - (m / bak.tinggi) * 100;
+  const skala = rows.reduce((max, r) => Math.max(max, r.tinggi), bak.tinggi);
+  const Y = (m: number) => 100 - (m / skala) * 100;
   const pts = rows.map((r) => [X(r.waktu), Y(r.tinggi)] as const);
   const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('');
   const last = pts[pts.length - 1];
@@ -72,9 +74,9 @@ function Tren({ bak, rows }: { bak: Bak; rows: Pembacaan[] }) {
   return (
     <div>
       <div className="flex">
-        <div className={cn('flex w-9 shrink-0 flex-col justify-between pr-2 text-right text-[11px] tabular-nums', MUTED)}>
-          <span>{angka(bak.tinggi, 0)} m</span>
-          <span>{angka(bak.tinggi / 2, 1)}</span>
+        <div className={cn('flex min-w-14 shrink-0 flex-col justify-between pr-2 text-right text-[11px] tabular-nums', MUTED)}>
+          <span>{meterKeCmTeks(skala)} cm</span>
+          <span>{meterKeCmTeks(skala / 2)}</span>
           <span>0</span>
         </div>
         <div className="relative h-[190px] flex-1">
@@ -95,7 +97,7 @@ function Tren({ bak, rows }: { bak: Bak; rows: Pembacaan[] }) {
           {pts.map(([x, y], i) => (
             <span
               key={rows[i].id}
-              title={`${waktuTeks(rows[i].waktu)}: ${angka(rows[i].tinggi)} m`}
+              title={`${waktuTeks(rows[i].waktu)}: ${meterKeCmTeks(rows[i].tinggi)} cm`}
               className="absolute h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#1368f6] dark:border-zinc-900"
               style={{ left: `${x}%`, top: `${y}%` }}
             />
@@ -146,7 +148,7 @@ export default function MonitoringBak() {
   const simpan = async (e: React.FormEvent) => {
     e.preventDefault();
     const h = cmKeMeter(tinggi);
-    if (!(h >= 0 && h <= bak.tinggi)) return setPesan(`Isi tinggi air antara 0 dan ${angka(bak.tinggi * 100, 0)} cm.`);
+    if (!(h >= 0 && h <= bak.tinggi)) return setPesan(`Isi tinggi air antara 0 dan ${meterKeCmTeks(bak.tinggi)} cm.`);
     let p: number | null = null;
     if (tekanan.trim() !== '') {
       const v = parseFloat(tekanan.replace(',', '.'));
@@ -212,9 +214,7 @@ export default function MonitoringBak() {
         <div className="space-y-1.5">
           <Label htmlFor="bak-tinggi" className="text-[12.5px] font-normal">Tinggi air (cm)</Label>
           <Input id="bak-tinggi" inputMode="decimal" placeholder="0" value={tinggi} onChange={(e) => setTinggi(e.target.value)} className={cn('tabular-nums', FIELD)} />
-          {Number.isFinite(cmKeMeter(tinggi)) && (
-            <p className={cn('text-[12px] tabular-nums', MUTED)}>= {angka(cmKeMeter(tinggi))} m</p>
-          )}
+          <p className={cn('text-[12px] tabular-nums', MUTED)}>Maksimal {meterKeCmTeks(bak.tinggi)} cm</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="bak-tekanan" className="text-[12.5px] font-normal">Tekanan ({u}), opsional</Label>
@@ -282,21 +282,22 @@ export default function MonitoringBak() {
           <div className="flex items-end justify-between gap-3">
             <div>
               <div className="text-[56px] font-semibold leading-[0.95] tracking-[-0.04em] tabular-nums">
-                {angka((L / bak.tinggi) * 100, 1)}
+                {L > bak.tinggi ? "–" : angka((L / bak.tinggi) * 100, 1)}
                 <span className={cn('ml-1 text-[22px] font-medium tracking-normal', MUTED)}>%</span>
               </div>
               <div className="mt-3"><StatusDot tingkat={st.tingkat} label={st.label} /></div>
             </div>
             <div className={cn('text-right text-[12.5px]', MUTED)}>
               Tinggi air
-              <b className="block text-[18px] font-semibold text-[#18181b] dark:text-zinc-100 tabular-nums">{angka(L)} m</b>
-              dari {angka(bak.tinggi)} m
+              <b className="block text-[18px] font-semibold text-[#18181b] dark:text-zinc-100 tabular-nums">{meterBak(L)} m</b>
+              dari {meterBak(bak.tinggi)} m
             </div>
           </div>
           <p className={cn('mt-2 text-[12.5px]', usang ? 'text-[#b45309] dark:text-amber-400' : MUTED)}>
             Dibaca {usia < 60000 ? 'baru saja' : `${durasi(usia)} lalu`} oleh {terakhir.isDemo ? 'data contoh' : terakhir.petugas}
             {usang ? ', sebaiknya diperbarui' : ''}
           </p>
+          {L > bak.tinggi && <p className="mt-2 text-[13px] text-amber-600">Pembacaan lama melebihi kapasitas saat ini. Catat tinggi terbaru.</p>}
           <div className="mt-4 mx-auto max-w-[400px]">
             <TankVisual tinggi={L} kapasitas={bak.tinggi} batasBawah={bak.batasBawah} batasAtas={bak.batasAtas} arah={n?.arah ?? 'stabil'} laju={n?.laju ?? 0} />
           </div>
@@ -306,8 +307,8 @@ export default function MonitoringBak() {
 
         <div className="space-y-5 min-w-0">
           <section className={cn(PANEL, 'grid grid-cols-2 xl:grid-cols-4 [&>div]:border-[#f0f0f1] dark:[&>div]:border-zinc-800 [&>div]:border-t [&>div:nth-child(-n+2)]:border-t-0 xl:[&>div:nth-child(-n+4)]:border-t-0 [&>div:nth-child(even)]:border-l xl:[&>div:not(:nth-child(4n+1))]:border-l')}>
-            <Stat label="Volume terisi" value={angka(L * bak.luasDasar, 0)} unit="m³" hint={`dari ${angka(bak.tinggi * bak.luasDasar, 0)} m³`} />
-            <Stat label="Perubahan tinggi" value={n ? bertanda(n.dh) : '-'} unit={n ? 'm' : undefined} hint={n ? `${bertanda(n.dv, 0)} m³` : undefined} />
+            <Stat label="Volume terisi" value={L > bak.tinggi ? "–" : angka(L * bak.luasDasar, 0)} unit="m³" hint={`dari ${angka(bak.tinggi * bak.luasDasar, 0)} m³`} />
+            <Stat label="Perubahan tinggi" value={n ? selisihCm(n.dh) : '-'} unit={n ? 'cm' : undefined} hint={n ? `${bertanda(n.dv, 0)} m³` : undefined} />
             <Stat label="Laju bersih rata-rata" value={n ? bertanda(n.laju, 1) : '-'} unit={n ? 'L/detik' : undefined} hint={n ? `selang ${durasi(n.dms)}` : undefined} />
             {n && n.arah !== 'stabil' ? (
               statPerkiraan(naik ? 'Perkiraan penuh' : 'Perkiraan habis', 'batas', '-')
@@ -325,11 +326,11 @@ export default function MonitoringBak() {
               }
             />
             <Stat label="Tekanan hidrostatik" value={angka(dariBar(L * BAR_PER_METER, bak))} unit={u} hint="dari tinggi air" />
-            <Stat label="Batas bawah" value={angka(bak.batasBawah)} unit="m" />
-            <Stat label="Batas atas" value={angka(bak.batasAtas)} unit="m" />
+            <Stat label="Batas bawah" value={meterKeCmTeks(bak.batasBawah)} unit="cm" />
+            <Stat label="Batas atas" value={meterKeCmTeks(bak.batasAtas)} unit="cm" />
             {n && n.arah !== 'stabil' &&
               statPerkiraan(
-                naik ? `Sampai batas atas (${angka(bak.batasAtas)} m)` : `Sampai batas bawah (${angka(bak.batasBawah)} m)`,
+                naik ? `Sampai batas atas (${meterKeCmTeks(bak.batasAtas)} cm)` : `Sampai batas bawah (${meterKeCmTeks(bak.batasBawah)} cm)`,
                 'ambang',
                 sudahLewatAmbang ? 'Sudah terlewati' : '-',
               )}
@@ -387,9 +388,9 @@ export default function MonitoringBak() {
                 return (
                   <tr key={r.id} className={ROW}>
                     <td className={cn(TD, 'whitespace-nowrap tabular-nums')}>{waktuTeks(r.waktu)}</td>
-                    <td className={cn(TD, 'text-right tabular-nums font-medium')}>{angka(r.tinggi)} m</td>
+                    <td className={cn(TD, 'text-right tabular-nums font-medium')}>{meterKeCmTeks(r.tinggi)} cm</td>
                     <td className={cn(TD, 'text-right tabular-nums hidden sm:table-cell', MUTED)}>
-                      {dh === null ? '-' : `${bertanda(dh)} m, ${bertanda(dh * bak.luasDasar, 0)} m³`}
+                      {dh === null ? '-' : `${selisihCm(dh)} cm, ${bertanda(dh * bak.luasDasar, 0)} m³`}
                     </td>
                     <td className={cn(TD, 'text-right tabular-nums')}>{r.tekanan === null ? '-' : `${angka(dariBar(r.tekanan, bak))} ${u}`}</td>
                     <td className={TD}>{r.isDemo ? <DemoBadge /> : r.petugas}</td>

@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { MUTED } from '@/components/distribusi/parts';
-import { Bak, DistribusiState, Produksi, Sumber, angka, awalTampil, waktuTeks } from '@/lib/distribusi';
+import { Bak, DistribusiState, Produksi, Sumber, angka, meterKeCmTeks, awalTampil, waktuTeks } from '@/lib/distribusi';
 import './tren.css';
 
 const BIRU = '#1368f6';
@@ -330,7 +330,7 @@ export function TrenHuluHilir({
               <div className="flex items-baseline justify-between gap-3">
                 <Legenda warna={JINGGA} bentuk="garis">Bak</Legenda>
                 <span className="tabular-nums font-medium">
-                  {diKursor.baca ? angka(diKursor.baca.r.tinggi) + ' m · ' + angka(isi(diKursor.baca.r.tinggi), 0) + '%' : 'belum dicatat'}
+                  {diKursor.baca ? meterKeCmTeks(diKursor.baca.r.tinggi) + ' cm · ' + angka(isi(diKursor.baca.r.tinggi), 0) + '%' : 'belum dicatat'}
                 </span>
               </div>
               {diKursor.baca && <div className={cn('text-right text-[11px]', MUTED)}>dibaca {waktuTeks(diKursor.baca.r.waktu)}</div>}

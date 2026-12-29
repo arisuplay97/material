@@ -1,8 +1,10 @@
+import { grupTv, perubahanBak } from '../src/lib/distribusi-tv.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   awalTampil,
   cmKeMeter,
+  rekomendasi, ketidakcocokan,
   meterKeCmTeks,
   daftarSpam,
   diagnosa,
@@ -339,4 +341,82 @@ test('simulasi valve dari peta: kaitan kode dan dampak pengandaian putaran ke zo
   assert.equal(andai.get('W2'), 'normal');
   assert.equal(wilayahSemuaBak(state).get('W1'), 'normal');
   assert.equal(state.valveTerakhir[0].putaran, 20);
+});
+
+test('kapasitas dikoreksi ke 300 cm tanpa memaksakan tren dari pembacaan 350 cm', () => {
+  const b = { ...bak, tinggi: 3, batasAtas: 2.7, batasBawah: 0.6 };
+  assert.equal(statusBak(b, 3.5).label, 'Melebihi kapasitas');
+  assert.equal(statusBak(b, 0.7).label, 'Normal');
+  assert.equal(statusBak(b, 0.45).label, 'Rendah');
+  assert.equal(statusBak({ ...b, batasBawah: 0 }, 0).label, 'Kritis');
+  assert.equal(neraca(b, baca(2, JAM, 1.7), baca(1, 0, 3.5)), null);
+  assert.equal(neraca(b, baca(2, JAM, 1.7), baca(1, JAM, 1.6)), null);
+  assert.equal(cmKeMeter('112,55'), 1.1255);
+  assert.equal(meterKeCmTeks(1.1255), '112,55');
+  assert.ok(Number.isNaN(cmKeMeter('112,555')));
+});
+
+const kondisiTv = (): DistribusiState => ({
+  sumber: [], sumberArsip: [], sumberInputs: [], sumberTerakhir: [], bak: [bak],
+  valves: [], valvesArsip: [], zona: [], areaValve: [], pelangganAreaValve: [],
+  pembacaan: [], valveInputs: [], pembacaanTerakhir: [], valveTerakhir: [],
+});
+
+test('Mode TV menampung 100 valve, termasuk yang belum dicatat, tanpa duplikasi SPAM', () => {
+  const data = kondisiTv();
+  data.bak.push({ ...bak, id: 2 }, { ...bak, id: 3, spam: 'SPAM B' });
+  data.valves = Array.from({ length: 100 }, (_, i) => valve(i + 1, 1 + i % 3));
+  data.valveTerakhir = data.valves.slice(0, 99).map((v, i) => ({
+    id: i + 1, valveId: v.id, waktu: new Date(0).toISOString(), putaran: i === 0 ? 0 : i === 1 ? 4 : 12,
+    catatan: null, petugas: 'uji', isDemo: false, bisaEdit: false, edit: null,
+  }));
+  const grup = grupTv(data);
+  assert.deepEqual(grup.map((g) => g.valves.length), [67, 33]);
+  assert.deepEqual(grup[0].total, { terganggu: 1, waspada: 1, kosong: 1, normal: 64 });
+  assert.deepEqual(grup[0].valves.slice(0, 3).map((v) => v.status), ['terganggu', 'waspada', 'kosong']);
+  assert.equal(new Set(grup.flatMap((g) => g.valves.map((v) => v.valve.id))).size, 100);
+});
+
+test('popup hanya muncul pada pembaruan baru atau koreksi, termasuk dua bak bersamaan', () => {
+  const data = kondisiTv();
+  data.bak.push({ ...bak, id: 2 });
+  const p = baca(1, JAM, 0.7);
+  const q = baca(2, JAM, 1, 2);
+  data.pembacaanTerakhir = [p, q];
+  assert.equal(perubahanBak([p, q], data).length, 0);
+  const edit = { oleh: 'Petugas', pada: new Date(2*JAM).toISOString(), sebelum: p };
+  data.pembacaanTerakhir = [{ ...p, tinggi: 0.45, edit }, baca(3, 2*JAM, 1.35, 2)];
+  const perubahan = perubahanBak([p, q], data);
+  assert.deepEqual(perubahan.map((r) => [r.awal, r.baca.tinggi]), [[0.7, 0.45], [1, 1.35]]);
+  assert.equal(perubahanBak(data.pembacaanTerakhir, data).length, 0);
+});
+
+test('peringatan kehilangan tidak memakai posisi valve yang dicatat setelah interval', () => {
+  const data = kondisiTv();
+  data.sumber = [sumber];
+  data.sumberTerakhir = [debit(1, JAM, 20)];
+  data.valves = [valve(1)];
+  data.pembacaan = [baca(1, 2 * JAM, 3), baca(2, 3 * JAM, 3)];
+  data.valveTerakhir = [{
+    id: 1, valveId: 1, waktu: new Date(4 * JAM).toISOString(), putaran: 0, catatan: null, petugas: 'uji',
+    isDemo: false, bisaEdit: false, edit: null,
+  }];
+  assert.equal(ketidakcocokan(data, bak, 5 * JAM), null);
+  data.valveTerakhir[0].waktu = new Date(JAM).toISOString();
+  assert.equal(ketidakcocokan(data, bak, 5 * JAM)?.judul, 'Air hilang sebelum atau di bak');
+});
+
+test('saran meminta data baru jika perkiraan batas bawah sudah terlewati', () => {
+  const t = Date.now();
+  const hasil = rekomendasi({ ...bak, targetTahan: 2, batasBawah: 1.2 }, baca(2, t - 4*JAM, 2.7),
+    baca(1, t - 5*JAM, 3.2), [valve(1)], new Map([[1, 5]]), new Map());
+  assert.equal(hasil.jenis, 'kurang-data');
+  assert.equal(hasil.items.length, 0);
+});
+
+test('laporan SPAM tetap ditandai bila hanya catatan debit yang demo', () => {
+  const data = kondisiTv();
+  data.sumber = [sumber];
+  data.sumberInputs = [{ ...debit(1, JAM, 10), isDemo: true }];
+  assert.equal(daftarSpam(data)[0].isDemo, true);
 });

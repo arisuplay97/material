@@ -21,6 +21,7 @@ import {
   Network,
   Waves,
   Gauge,
+  SlidersHorizontal,
   Workflow,
   Stethoscope,
   History,
@@ -318,6 +319,7 @@ export function Sidebar() {
                 <MenuAnak href="/distribusi/spam" aktif={location.startsWith('/distribusi/spam')} ikon={Network} label="SPAM" onClick={handleNavClick} />
                 <MenuAnak href="/distribusi/sumber" aktif={location.startsWith('/distribusi/sumber')} ikon={Waves} label="Sumber air" onClick={handleNavClick} />
                 <MenuAnak href="/distribusi/monitoring" aktif={location.startsWith('/distribusi/monitoring')} ikon={Gauge} label="Monitoring bak" onClick={handleNavClick} />
+                <MenuAnak href="/distribusi/valve" aktif={location.startsWith('/distribusi/valve')} ikon={SlidersHorizontal} label="Valve" onClick={handleNavClick} />
                 <MenuAnak href="/distribusi/alur" aktif={location.startsWith('/distribusi/alur')} ikon={Workflow} label="Alur distribusi" onClick={handleNavClick} />
                 <MenuAnak href="/distribusi/diagnosis" aktif={location.startsWith('/distribusi/diagnosis')} ikon={Stethoscope} label="Diagnosis distribusi" onClick={handleNavClick} />
                 <MenuAnak href="/distribusi/riwayat" aktif={location.startsWith('/distribusi/riwayat')} ikon={History} label="Riwayat input" onClick={handleNavClick} />

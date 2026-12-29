@@ -1,5 +1,5 @@
 import React, { useId, useMemo } from 'react';
-import { angka } from '@/lib/distribusi';
+import { meterBak } from '@/lib/distribusi';
 import './tank.css';
 
 interface Props {
@@ -55,7 +55,7 @@ export function TankVisual({ tinggi, kapasitas, batasBawah, batasAtas, arah, laj
   const yAtas = yOf(batasAtas);
 
   return (
-    <svg className="bak-tank" viewBox="0 0 340 410" role="img" aria-label={`Tinggi air ${angka(tinggi)} meter dari ${angka(kapasitas)} meter`}>
+    <svg className="bak-tank" viewBox="0 0 340 410" role="img" aria-label={`Tinggi air ${meterBak(tinggi)} meter dari ${meterBak(kapasitas)} meter`}>
       <defs>
         <linearGradient id={wg} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#3fd8f5" />
@@ -124,7 +124,7 @@ export function TankVisual({ tinggi, kapasitas, batasBawah, batasAtas, arah, laj
         <path d="M52 -6L60 0L52 6Z" fill="var(--bak-ink)" />
         <rect x="-6" y="-11" width="60" height="22" rx="11" fill="var(--bak-ink)" />
         <text x="24" y="4" textAnchor="middle" fill="var(--bak-paper)" fontSize="12" fontWeight="600">
-          {angka(tinggi)} m
+          {meterBak(tinggi)} m
         </text>
       </g>
     </svg>

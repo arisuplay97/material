@@ -82,7 +82,7 @@ export default function SumberAir() {
 
   // Tanpa pilihan, buka sumber yang ditugaskan ke akun ini lebih dulu.
   const sumber = data?.sumber.find((s) => s.id === pilih) ?? data?.sumber.find((s) => bolehIsiSumber(s.id)) ?? data?.sumber[0];
-  const semua = useMemo(() => (data && sumber ? data.sumberInputs.filter((i) => i.sumberId === sumber.id) : []), [data, sumber]);
+  const semua = useMemo(() => (data && sumber ? [...(data.sumberSebelum ?? []), ...data.sumberInputs].filter((i) => i.sumberId === sumber.id) : []), [data, sumber]);
 
   const dalamRentang = useMemo(() => {
     const batas = Date.now() - rentang * 86400000;
@@ -112,7 +112,8 @@ export default function SumberAir() {
   const bolehInput = can('in_sumber') && bolehIsiSumber(sumber.id);
 
   const simpan = async (nilai: string) => {
-    const q = parseFloat(nilai.replace(',', '.'));
+    if (!/^\d+([.,]\d{1,2})?$/.test(nilai.trim())) return setPesan('Isi debit dengan angka dan maksimal dua desimal.');
+    const q = Number(nilai.replace(',', '.'));
     if (!(q >= 0 && q <= 5000)) return setPesan('Isi debit antara 0 dan 5.000 L/detik. Isi 0 kalau sumber mati.');
     const d = new Date(waktu);
     if (Number.isNaN(d.getTime())) return setPesan('Isi waktu catat.');
@@ -158,7 +159,16 @@ export default function SumberAir() {
             <button
               key={s.id}
               type="button"
-              onClick={() => setPilih(s.id)}
+              disabled={menyimpan}
+              onClick={() => {
+                if (sumber.id === s.id) return;
+                if ((debit || catatan) && !window.confirm('Pindah sumber dan hapus isian yang belum disimpan?')) return;
+                setDebit('');
+                setCatatan('');
+                setWaktu(waktuLokalSekarang());
+                setPesan(null);
+                setPilih(s.id);
+              }}
               aria-pressed={s.id === sumber.id}
               className={cn(
                 'h-9 rounded-lg border px-3 text-[13px] transition-colors',

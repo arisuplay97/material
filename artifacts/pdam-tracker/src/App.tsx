@@ -8,6 +8,7 @@ import { Toaster } from '@/components/ui/sonner';
 
 // New PDAM Tirta Ardhia Rinjani GIS & Dashboard Pages
 import Login from '@/pages/login';
+import ValvePage from '@/pages/distribusi/valve';
 import MonitoringBak from '@/pages/distribusi/monitoring';
 import DiagnosisDistribusi from '@/pages/distribusi/diagnosis';
 import RiwayatInput from '@/pages/distribusi/riwayat';
@@ -53,6 +54,7 @@ function Router() {
       <ProtectedRoute path="/distribusi/spam" component={HalamanSpam} />
       <ProtectedRoute path="/distribusi/sumber" component={SumberAir} />
       <ProtectedRoute path="/distribusi/monitoring" component={MonitoringBak} />
+      <ProtectedRoute path="/distribusi/valve" component={ValvePage} />
       <ProtectedRoute path="/distribusi/alur" component={AlurDistribusi} />
       <ProtectedRoute path="/distribusi/diagnosis" component={DiagnosisDistribusi} />
       <ProtectedRoute path="/distribusi/riwayat" component={RiwayatInput} />

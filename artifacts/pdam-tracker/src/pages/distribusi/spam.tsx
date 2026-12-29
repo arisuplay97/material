@@ -14,6 +14,7 @@ import {
   TINGKAT_WARNA,
   Tingkat,
   angka,
+  meterKeCmTeks,
   daftarSpam,
   diagnosaTersimpan,
   jadwalUkurSumber,
@@ -83,7 +84,7 @@ export default function HalamanSpam() {
     const kini = Date.now();
     const awal = kini - rentang * 86400000;
     const valves = spam.lokasi.flatMap((l) => diagnosaTersimpan(data, l.bak).valves.map((v) => ({ bak: l.bak, v })));
-    const produksi = spam.sumber.map((s) => ({ s, p: produksiSumber(s, data.sumberInputs, awal, kini) }));
+    const produksi = spam.sumber.map((s) => ({ s, p: produksiSumber(s, [...(data.sumberSebelum ?? []), ...data.sumberInputs], awal, kini) }));
     return { valves, produksi, awal, kini, kode: valves.flatMap((x) => x.v.zona) };
   }, [data, spam, rentang]);
 
@@ -246,9 +247,9 @@ export default function HalamanSpam() {
                 return (
                   <tr key={l.bak.id} className={ROW}>
                     <td className={TD}><div className="flex items-center gap-2 font-medium">{l.bak.nama}{l.bak.isDemo && <DemoBadge />}</div></td>
-                    <td className={cn(TD, 'text-right tabular-nums')}>{l.baca ? angka(l.baca.tinggi) + ' m' : '-'}</td>
+                    <td className={cn(TD, 'text-right tabular-nums')}>{l.baca ? meterKeCmTeks(l.baca.tinggi) + ' cm' : '-'}</td>
                     <td className={cn(TD, 'text-right tabular-nums')}>{l.persen === null ? '-' : angka(l.persen, 0) + '%'}</td>
-                    <td className={cn(TD, 'text-right tabular-nums')}>{l.baca ? angka(l.baca.tinggi * l.bak.luasDasar, 0) + ' m³' : '-'}</td>
+                    <td className={cn(TD, 'text-right tabular-nums')}>{l.baca && l.baca.tinggi <= l.bak.tinggi ? angka(l.baca.tinggi * l.bak.luasDasar, 0) + ' m³' : '-'}</td>
                     <td className={TD}>{st ? <StatusDot tingkat={st.tingkat} label={st.label} /> : <Kosong>Belum dicatat</Kosong>}</td>
                     <td className={cn(TD, 'tabular-nums', MUTED)}>{l.baca ? waktuTeks(l.baca.waktu) : '-'}</td>
                   </tr>

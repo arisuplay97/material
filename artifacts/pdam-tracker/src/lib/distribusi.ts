@@ -120,10 +120,12 @@ export interface ValveInput {
 }
 
 export interface DistribusiState {
+  versiMaster?: string;
   sumber: Sumber[];
   /** Sumber nonaktif; hanya untuk nama di riwayat dan mengaktifkan lagi. */
   sumberArsip: Sumber[];
   sumberInputs: SumberInput[];
+  sumberSebelum?: SumberInput[];
   sumberTerakhir: SumberInput[];
   bak: Bak[];
   valves: Valve[];
@@ -190,7 +192,7 @@ export function pelangganValve(
 
 export type Tingkat = 'normal' | 'waspada' | 'terganggu';
 export type StatusSumber = 'Mati' | 'Turun' | 'Normal';
-export type StatusBak = 'Kritis' | 'Rendah' | 'Normal' | 'Hampir penuh';
+export type StatusBak = 'Melebihi kapasitas' | 'Kritis' | 'Rendah' | 'Normal' | 'Hampir penuh';
 
 export const TINGKAT_LABEL: Record<Tingkat, string> = {
   normal: 'Normal',
@@ -226,16 +228,26 @@ export function bertanda(n: number, desimal = 2): string {
   return (n > 0 ? '+' : '−') + s;
 }
 
-/** Tinggi air diketik petugas dalam cm; disimpan dan ditampilkan dalam meter. NaN bila bukan angka. */
+/** Tinggi air diketik petugas dalam cm; API dan rumus hidrolika memakai meter. NaN bila bukan angka. */
 export function cmKeMeter(teks: string): number {
   const s = teks.trim().replace(',', '.');
-  if (s === '' || !/^\d+(\.\d+)?$/.test(s)) return NaN;
+  if (s === '' || !/^\d+(\.\d{1,2})?$/.test(s)) return NaN;
   return Math.round(Number(s) * 100) / 10000;
 }
 
 /** Meter ke teks cm untuk mengisi kolom input, mis. 3.34 menjadi "334". */
 export function meterKeCmTeks(m: number): string {
-  return String(Math.round(m * 1000) / 10).replace('.', ',');
+  return String(Math.round(m * 10000) / 100).replace('.', ',');
+}
+
+/** Angka meter pada gambar bak, termasuk pecahan sentimeter bila ada. */
+export function meterBak(m: number): string {
+  return m.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
+export function selisihCm(m: number): string {
+  const nilai = meterKeCmTeks(m);
+  return m > 0 && nilai !== '0' ? '+' + nilai : nilai;
 }
 
 export function durasi(ms: number): string {
@@ -289,7 +301,8 @@ export function waktuTeks(iso: string): string {
 }
 
 export function statusBak(bak: Bak, tinggi: number): { label: StatusBak; tingkat: Tingkat } {
-  if (tinggi < bak.batasBawah / 2) return { label: 'Kritis', tingkat: 'terganggu' };
+  if (tinggi > bak.tinggi) return { label: 'Melebihi kapasitas', tingkat: 'waspada' };
+  if (tinggi === 0 || tinggi < bak.batasBawah / 2) return { label: 'Kritis', tingkat: 'terganggu' };
   if (tinggi < bak.batasBawah) return { label: 'Rendah', tingkat: 'waspada' };
   if (tinggi > bak.batasAtas) return { label: 'Hampir penuh', tingkat: 'waspada' };
   return { label: 'Normal', tingkat: 'normal' };
@@ -340,11 +353,12 @@ export interface Neraca {
 }
 
 export function neraca(bak: Bak, terakhir: Pembacaan, sebelumnya: Pembacaan | null): Neraca | null {
-  if (!sebelumnya) return null;
+  if (!sebelumnya || terakhir.tinggi > bak.tinggi || sebelumnya.tinggi > bak.tinggi) return null;
   const dh = terakhir.tinggi - sebelumnya.tinggi;
   const dv = dh * bak.luasDasar;
   const dms = new Date(terakhir.waktu).getTime() - new Date(sebelumnya.waktu).getTime();
-  const laju = dms > 0 ? (dv * 1000) / (dms / 1000) : 0;
+  if (!(dms > 0)) return null;
+  const laju = (dv * 1000) / (dms / 1000);
   const arah = laju > 0.3 ? 'naik' : laju < -0.3 ? 'turun' : 'stabil';
   const sisa = laju > 0 ? (bak.tinggi - terakhir.tinggi) * bak.luasDasar : terakhir.tinggi * bak.luasDasar;
   const jamSampaiBatas = arah === 'stabil' ? null : sisa / (Math.abs(laju) * 3.6);
@@ -425,7 +439,7 @@ export function diagnosa(
 ): Diagnosis {
   const bakStatus = bak && tinggi !== null && Number.isFinite(tinggi) ? statusBak(bak, tinggi) : null;
   const dariBak: Tingkat =
-    bakStatus?.label === 'Kritis' ? 'terganggu' : bakStatus?.label === 'Rendah' ? 'waspada' : 'normal';
+    bakStatus?.label === 'Kritis' ? 'terganggu' : bakStatus?.label === 'Rendah' || bakStatus?.label === 'Melebihi kapasitas' ? 'waspada' : 'normal';
   const perWilayah = new Map<string, Tingkat>();
   const hasil = valves
     .filter((v) => !bak || v.bakId === bak.id)
@@ -497,9 +511,13 @@ export function rekomendasi(
 ): Rekomendasi {
   const kosong = (ringkas: string): Rekomendasi => ({ jenis: 'kurang-data', ringkas, sisaJam: null, pengurangan: 0, items: [] });
   if (!terakhir || !sebelumnya) return kosong('Perlu minimal dua pembacaan tinggi bak untuk menghitung laju.');
+  if (terakhir.tinggi > bak.tinggi || sebelumnya.tinggi > bak.tinggi) {
+    return kosong('Pembacaan melampaui tinggi bak saat ini. Perlu dua pembacaan yang sesuai kapasitas.');
+  }
   const n = neraca(bak, terakhir, sebelumnya);
   if (!n || n.dms < 30 * 60000) return kosong('Dua pembacaan terakhir berjarak kurang dari 30 menit, laju belum bisa dipercaya.');
-  if (Date.now() - new Date(terakhir.waktu).getTime() > 24 * 3600000) {
+  const umurJam = Math.max(0, (Date.now() - new Date(terakhir.waktu).getTime()) / 3600000);
+  if (umurJam > 24) {
     return kosong('Pembacaan terakhir sudah lebih dari 24 jam. Catat tinggi bak terbaru dulu.');
   }
   const terisi = valves.filter((v) => putaran.has(v.id));
@@ -513,7 +531,10 @@ export function rekomendasi(
   const target = bak.targetTahan;
 
   if (n.arah === 'turun') {
-    const sisaJam = Math.max(0, ((terakhir.tinggi - bak.batasBawah) * bak.luasDasar * 1000) / (Math.abs(n.laju) * 3600));
+    if (n.jamSampaiAmbang !== null && umurJam >= n.jamSampaiAmbang) {
+      return kosong('Perkiraan waktu batas bawah sudah lewat. Catat tinggi bak terbaru dulu.');
+    }
+    const sisaJam = Math.max(0, (n.jamSampaiAmbang ?? 0) - umurJam);
     if (sisaJam >= target) {
       return {
         jenis: 'aman',
@@ -607,6 +628,9 @@ export function ketidakcocokan(state: DistribusiState, bak: Bak, kini = Date.now
   const n = neraca(bak, terakhir, sebelumnya);
   if (!n || n.dms < 10 * 60000 || n.dms > 24 * 3600000) return null;
 
+  // Pengukuran yang lebih baru dari awal interval tidak mewakili seluruh interval.
+  const awal = new Date(sebelumnya.waktu).getTime();
+  if (pasokan.sumber.some((s) => new Date(s.input!.waktu).getTime() > awal)) return null;
   const masuk = pasokan.sumber.reduce((t, s) => t + s.input!.debit, 0);
   const keluar = masuk - n.laju;
   const gerak = n.arah === 'stabil' ? 'bak tidak berubah' : 'bak ' + n.arah + ' setara ' + angka(Math.abs(n.laju), 1) + ' L/detik';
@@ -623,8 +647,11 @@ export function ketidakcocokan(state: DistribusiState, bak: Bak, kini = Date.now
   }
 
   const valveBak = state.valves.filter((v) => v.bakId === bak.id);
-  const putaran = new Map(state.valveTerakhir.map((v) => [v.valveId, v.putaran]));
-  const semuaTutup = valveBak.length > 0 && valveBak.every((v) => putaran.get(v.id) === 0);
+  const catatan = new Map(state.valveTerakhir.map((v) => [v.valveId, v]));
+  const semuaTutup = valveBak.length > 0 && valveBak.every((v) => {
+    const r = catatan.get(v.id);
+    return r?.putaran === 0 && new Date(r.waktu).getTime() <= awal;
+  });
   // Semua valve tertutup, jadi seluruh debit sumber seharusnya menaikkan bak.
   if (semuaTutup && masuk > 0 && keluar > toleransi) {
     return {
@@ -678,7 +705,7 @@ export function ringkasSemuaBak(state: DistribusiState): RingkasBak[] {
     return {
       bak,
       baca,
-      persen: baca ? Math.min(100, Math.max(0, (baca.tinggi / bak.tinggi) * 100)) : null,
+      persen: baca && baca.tinggi <= bak.tinggi ? (baca.tinggi / bak.tinggi) * 100 : null,
       tingkat: adaCatatan ? tingkat : null,
       masalah,
       jumlahValve: d.valves.length,
@@ -691,7 +718,7 @@ export function ringkasSemuaBak(state: DistribusiState): RingkasBak[] {
 export function tingkatBak(state: DistribusiState, bak: Bak): Tingkat | null {
   const d = diagnosaTersimpan(state, bak);
   if (!d.bakStatus) return null;
-  const dariBak: Tingkat = d.bakStatus.label === 'Kritis' ? 'terganggu' : d.bakStatus.label === 'Rendah' ? 'waspada' : 'normal';
+  const dariBak: Tingkat = d.bakStatus.label === 'Kritis' ? 'terganggu' : d.bakStatus.label === 'Rendah' || d.bakStatus.label === 'Melebihi kapasitas' ? 'waspada' : 'normal';
   return terburuk(dariBak, d.pasokan?.tingkat ?? 'normal');
 }
 
@@ -754,6 +781,7 @@ export function useBakTerpilih(daftar: Bak[] | undefined): [Bak | undefined, (id
 export function adaDataDemo(state: DistribusiState): boolean {
   return (
     state.sumber.some((s) => s.isDemo) ||
+    state.sumberInputs.some((s) => s.isDemo) ||
     state.bak.some((b) => b.isDemo) ||
     state.valves.some((v) => v.isDemo) ||
     state.zona.some((z) => z.isDemo) ||
@@ -985,6 +1013,7 @@ export function daftarSpam(state: DistribusiState): RingkasSpam[] {
     .map(([kunci, lokasi]) => {
       const ids = new Set(lokasi.map((l) => l.bak.id));
       const sumber = state.sumber.filter((s) => s.bakIds.some((id) => ids.has(id)));
+      const valveDemo = new Set(state.valveInputs.filter((i) => i.isDemo).map((i) => i.valveId));
       let tingkat: Tingkat | null = null;
       for (const l of lokasi) if (l.tingkat) tingkat = tingkat ? terburuk(tingkat, l.tingkat) : l.tingkat;
       return {
@@ -994,7 +1023,10 @@ export function daftarSpam(state: DistribusiState): RingkasSpam[] {
         lokasi,
         sumber,
         tingkat,
-        isDemo: lokasi.some((l) => l.bak.isDemo) || sumber.some((s) => s.isDemo),
+        isDemo: lokasi.some((l) => l.bak.isDemo || l.baca?.isDemo) || sumber.some((s) => s.isDemo)
+          || state.pembacaan.some((r) => r.isDemo && ids.has(r.bakId))
+          || [...(state.sumberSebelum ?? []), ...state.sumberInputs].some((r) => r.isDemo && sumber.some((s) => s.id === r.sumberId))
+          || state.valves.some((v) => ids.has(v.bakId) && (v.isDemo || valveDemo.has(v.id))),
       };
     });
 }

@@ -355,7 +355,7 @@
 .tv-bak-isi {
   display: flex;
   align-items: center;
-  gap: .85em;
+  gap: 0.85em;
   margin-top: 1em;
 }
 .tv-tangki {
@@ -390,7 +390,7 @@
 .tv-bak dl {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 0.3em .6em;
+  gap: 0.3em 0.6em;
   margin-top: 0.8em;
   font-size: 0.95em;
 }
@@ -635,9 +635,11 @@
 
 /* Notifikasi catatan baru */
 .tv-toast {
-  position: absolute;
-  right: 1.75em;
-  bottom: 1.5em;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 94vw;
   display: flex;
   flex-direction: column;
   gap: 0.75em;
@@ -702,10 +704,14 @@
 }
 @keyframes tv-kilau {
   from {
-    background-position: -40% 0, 0 0;
+    background-position:
+      -40% 0,
+      0 0;
   }
   to {
-    background-position: 140% 0, 0 0;
+    background-position:
+      140% 0,
+      0 0;
   }
 }
 @keyframes tv-ombak {
@@ -782,10 +788,7 @@
     display: none;
   }
   .tv-toast {
-    position: fixed;
-    width: auto;
-    left: 1em;
-    right: 1em;
+    width: min(25em, 94vw);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -793,5 +796,564 @@
   .tv *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Ringkasan seluruh SPAM dan halaman rincian valve */
+.tv-atas {
+  grid-template-columns: minmax(0, 1fr) repeat(5, auto);
+  gap: 1.3em;
+}
+.tv-judul {
+  min-width: 0;
+}
+.tv-judul h1 {
+  font-size: 1.65em;
+  overflow-wrap: anywhere;
+}
+.tv-jam {
+  padding-left: 1.2em;
+}
+.tv-mode,
+.tv-mode button,
+.tv-audio,
+.vt-nav button,
+.vt-nav select {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  color: #adbbcb;
+  padding: 0.65em 1em;
+  border-radius: 0.55em;
+  white-space: nowrap;
+  background: #101923;
+  border: 1px solid #233346;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tv-mode {
+  padding: 0.22em;
+  gap: 0.12em;
+  font-size: 0.95em;
+}
+.tv-mode button {
+  border: 0;
+  background: transparent;
+}
+.tv-mode button[aria-pressed='true'] {
+  color: #dcf3ff;
+  background: #1a3955;
+}
+.tv-audio {
+  font-size: 0.9em;
+}
+.tv-audio svg,
+.vt svg {
+  height: 1.18em;
+  width: 1.18em;
+  flex-shrink: 0;
+}
+.tv-audio[aria-pressed='true'] {
+  color: #76d5fc;
+}
+.tv-mode button:hover,
+.vt button:not(:disabled):hover,
+.tv-audio:hover {
+  background: #1c3045;
+  color: #f3faff;
+}
+.tv.diam .tv-kontrol {
+  opacity: 0.75;
+}
+.vt {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 1.2em;
+  min-height: 0;
+  min-width: 0;
+}
+.vt .normal,
+.tv-update.normal {
+  --tone: #4bdab1;
+}
+.vt .terganggu,
+.tv-update.terganggu {
+  --tone: #ff7e80;
+}
+.vt .waspada,
+.tv-update.waspada {
+  --tone: #ffc467;
+}
+.vt .kosong {
+  --tone: #9aafc6;
+}
+.vt-stat {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  background: #0f1823;
+  border: 1px solid #233043;
+  border-radius: 0.9em;
+  overflow: hidden;
+}
+.vt-stat button {
+  padding: 1.15em 1.7em;
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  cursor: pointer;
+  --tone: #e5eef8;
+}
+.vt-stat button + button {
+  border-left: 1px solid #243040;
+}
+.vt-stat button:disabled {
+  cursor: default;
+}
+.vt-stat button[aria-pressed='true'] {
+  background: #15273b;
+  box-shadow: inset 0 -3px var(--tone);
+}
+.vt-stat strong {
+  font-size: 2.4em;
+  color: var(--tone);
+  letter-spacing: -0.04em;
+  font-weight: 600;
+}
+.vt-stat span {
+  color: #c1ccda;
+  font-size: 1.12em;
+}
+.vt-nav,
+.vt-bak,
+.vt-nama,
+.vt-catatan,
+.vt-valve > div,
+.vt-kaki {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  min-width: 0;
+}
+.vt-nav {
+  min-height: 2.85em;
+}
+.vt-nav > b:first-child {
+  font-size: 1.25em;
+  font-weight: 550;
+}
+.vt-nav select {
+  font-size: 1.16em;
+  padding: 0.5em 1em;
+  max-width: 28em;
+}
+.vt-nav button {
+  padding: 0.55em 0.8em;
+}
+.vt-range {
+  color: #b9c6d6;
+  margin-left: auto;
+}
+.vt-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--kolom), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--baris), minmax(0, 1fr));
+  gap: 1em;
+}
+.vt-grup,
+.vt-valve {
+  border: 1px solid #223041;
+  background: #0f1722;
+  border-radius: 0.9em;
+  padding: 1.5em 1.65em;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  min-width: 0;
+}
+.vt-grup {
+  cursor: pointer;
+  max-height: 25em;
+}
+.vt-nama strong,
+.vt-bak span,
+.vt-valve strong,
+.vt-valve small,
+.vt-catatan span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.vt-nama strong {
+  font-size: 1.62em;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+}
+.vt-nama span {
+  white-space: nowrap;
+  color: #b6c6d8;
+  font-size: 1.08em;
+  margin-left: auto;
+}
+.vt-nama svg,
+.vt-bak svg {
+  color: #79ccfe;
+}
+.vt-bak {
+  font-size: 1.1em;
+  color: #bccbdb;
+}
+.vt-bak small {
+  font-size: 0.85em;
+}
+.vt-bak b {
+  color: var(--tone);
+  white-space: nowrap;
+}
+.vt-level {
+  border-radius: 0.3em;
+  height: 0.46em;
+  width: 5em;
+  background: #263649;
+}
+.vt-level i {
+  display: block;
+  background: #55bafb;
+  height: 100%;
+}
+.vt-segmen {
+  display: flex;
+  gap: 3px;
+  height: 0.66em;
+  overflow: hidden;
+  border-radius: 0.18em;
+  background: #223143;
+}
+.vt-segmen i {
+  background: var(--tone);
+}
+.vt-hitung {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.3em;
+}
+.vt-hitung b {
+  display: block;
+  font-size: 1.85em;
+  font-weight: 600;
+  color: var(--tone);
+}
+.vt-hitung span,
+.vt-catatan,
+.vt-kaki {
+  color: #abbacc;
+}
+.vt-hitung span {
+  font-size: 0.96em;
+}
+.vt-catatan {
+  padding-top: 0.85em;
+  border-top: 1px solid #223041;
+}
+.vt-catatan span:last-child {
+  margin-left: auto;
+  color: var(--tone);
+  max-width: 60%;
+}
+.vt-kaki {
+  justify-content: space-between;
+  font-size: 0.96em;
+}
+.vt-detail {
+  gap: 0.72em;
+}
+.vt-valve {
+  padding: 0.78em 1.2em;
+  border-radius: 0.6em;
+}
+.vt-valve > div {
+  justify-content: space-between;
+}
+.vt-valve strong {
+  font-weight: 580;
+  letter-spacing: -0.01em;
+  font-size: 1.18em;
+}
+.vt-valve b {
+  font-size: 1.35em;
+  font-weight: 600;
+}
+.vt-valve b,
+.vt-valve span {
+  color: var(--tone);
+}
+.vt-valve small {
+  color: #a9b9cd;
+  font-size: 0.93em;
+}
+.vt-valve i {
+  display: block;
+  background: #223144;
+  height: 0.32em;
+  border-radius: 0.5em;
+  overflow: hidden;
+  margin: 0.15em 0;
+}
+.vt-valve u {
+  display: block;
+  background: var(--tone);
+  height: 100%;
+}
+.vt-valve.baru {
+  border-color: #69caff;
+}
+.vt-kosong {
+  grid-column: 1/-1;
+  align-self: center;
+  text-align: center;
+  color: #b2c0d1;
+}
+
+/* Pembaruan tinggi air tetap di tengah ketika skema berganti. */
+.tv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: rgba(2, 7, 15, 0.68);
+  backdrop-filter: blur(5px);
+}
+.tv-update {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 2.4em;
+  padding: 2.4em 3.8em 2.4em 2.4em;
+  border: 1px solid #37506a;
+  border-radius: 1.35em;
+  background: #0f1926;
+  font-size: 1.3em;
+  max-width: 94vw;
+  box-shadow: 0 2em 7em #0007;
+  animation: tv-muncul 0.35s ease-out;
+}
+.tv-update button {
+  position: absolute;
+  right: 0.75em;
+  top: 0.75em;
+  color: #a9bbce;
+  cursor: pointer;
+  padding: 0.4em;
+}
+.tv-update button svg {
+  height: 1.3em;
+  width: 1.3em;
+}
+.tv-update-isi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tv-update small {
+  color: #9ab3cd;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  font-weight: 550;
+}
+.tv .tv-update h3 {
+  color: #f5f9ff !important;
+  font-size: 1.9em;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+  margin: 0.25em 0;
+}
+.tv-update-angka,
+.tv-update-batas,
+.tv-update-angka b {
+  display: flex;
+  gap: 1em;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.tv-update-angka strong {
+  font-size: 3.65em;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.25;
+}
+.tv-update-angka strong span {
+  font-size: 0.52em;
+  font-weight: 450;
+  letter-spacing: 0;
+}
+.tv-update-angka b {
+  color: #83d7ff;
+  gap: 0.3em;
+  font-weight: 550;
+}
+.tv-update-angka svg {
+  height: 1.25em;
+  width: 1.25em;
+}
+.tv-update-batas {
+  margin: 1em 0 1.15em;
+  color: #bdc9d9;
+}
+.tv-update-batas b {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  padding: 0.25em 0.75em;
+  border-radius: 0.4em;
+}
+.tv-update p {
+  font-size: 1em;
+  color: #abc1d7;
+}
+.tv-update p b {
+  font-weight: 600;
+  color: #eef6ff;
+}
+.tv-update u {
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.22em;
+  background: var(--tone);
+  transform-origin: left;
+  animation: tv-mundur var(--durasi) linear forwards;
+}
+.tv-meter {
+  width: 7.2em;
+  height: 13.5em;
+  flex-shrink: 0;
+  background: #172a3d;
+  border: 2px solid #42627e;
+  border-radius: 0.8em;
+  overflow: hidden;
+  position: relative;
+}
+.tv-meter i {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--akhir);
+  background: linear-gradient(#35baff, #1265cf);
+  border-top: 0.2em solid #9de5ff;
+  animation: tv-permukaan 1.3s ease-in-out both;
+}
+.tv-meter b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 2px dashed #e8f6ff9c;
+}
+@keyframes tv-muncul {
+  from {
+    transform: translateY(1em);
+    opacity: 0;
+  }
+}
+@keyframes tv-permukaan {
+  from {
+    height: var(--awal);
+  }
+  to {
+    height: var(--akhir);
+  }
+}
+@keyframes tv-mundur {
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (min-width: 1101px) and (min-aspect-ratio: 19/10) {
+  .tv {
+    font-size: 1.48vh;
+  }
+}
+@media (max-width: 1100px) {
+  .tv-atas,
+  .vt-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6em;
+    justify-content: space-between;
+  }
+  .tv-mode {
+    order: 5;
+  }
+  .vt-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
+  }
+  .vt-grup {
+    min-height: 19em;
+  }
+  .vt-valve {
+    min-height: 8em;
+  }
+  .vt-stat button {
+    padding: 0.65em;
+    flex-direction: column;
+    gap: 0.1em;
+  }
+  .vt-stat span {
+    font-size: 0.94em;
+  }
+  .vt-stat strong {
+    font-size: 1.55em;
+  }
+  .vt-kaki {
+    flex-wrap: wrap;
+  }
+  .vt-range {
+    margin-left: 0;
+  }
+}
+@media (max-width: 660px) {
+  .tv {
+    padding: 1em;
+  }
+  .tv-atas {
+    min-width: 0;
+  }
+  .tv-judul {
+    width: 100%;
+  }
+  .tv-mode {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .tv-mode button {
+    padding: 0.5em;
+  }
+  .vt-grid {
+    grid-template-columns: 1fr;
+  }
+  .vt-stat {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .vt-stat span {
+    font-size: 0.85em;
+  }
+  .vt-nav select {
+    max-width: 100%;
+  }
+  .tv-update {
+    padding: 1.4em;
+    gap: 1em;
+    font-size: 1em;
+  }
+  .tv-meter {
+    width: 3em;
+  }
+  .tv-update-angka strong {
+    font-size: 2.6em;
+  }
+  .tv-update-batas {
+    gap: 0.45em;
+  }
+  .tv-update small {
+    display: block;
+    padding-right: 1.8em;
   }
 }

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { DemoBadge, LoadState, MUTED, PANEL, ROW, TD, TH } from '@/components/distribusi/parts';
-import { JENIS_SUMBER_LABEL, JenisSumber, adaDataDemo, angka, kirimDistribusi, useDistribusi } from '@/lib/distribusi';
+import { JENIS_SUMBER_LABEL, JenisSumber, adaDataDemo, angka, cmKeMeter, meterKeCmTeks, kirimDistribusi, useDistribusi } from '@/lib/distribusi';
 
 const teks = (n: number | null) => (n === null || n === undefined ? '' : String(n).replace('.', ','));
 const desimal = (s: string) => parseFloat(String(s).replace(',', '.'));
@@ -52,6 +52,7 @@ export function MasterDistribusi() {
   const { pelanggan, wilayah } = usePdamData();
   const [bak, setBak] = useState(BAK_KOSONG);
   /** Bak yang sedang diedit; 0 berarti bak baru yang belum disimpan. */
+  const [batasDiedit, setBatasDiedit] = useState(false);
   const [pilihId, setPilihId] = useState<number | null>(null);
   const pilihTerbaru = useRef(false);
   const [sumber, setSumber] = useState<SumberForm[]>([]);
@@ -103,16 +104,17 @@ export function MasterDistribusi() {
       return;
     }
     const b = pilihId === 0 ? null : (data.bak.find((x) => x.id === pilihId) ?? data.bak[0]);
+    setBatasDiedit(false);
     if (!b) setBak(BAK_KOSONG);
     if (b) {
       setBak({
         nama: b.nama,
         spam: b.spam ?? '',
         reservoirPeta: b.reservoirPeta ?? '',
-        tinggi: teks(b.tinggi),
+        tinggi: meterKeCmTeks(b.tinggi),
         luasDasar: teks(b.luasDasar),
-        batasBawah: teks(b.batasBawah),
-        batasAtas: teks(b.batasAtas),
+        batasBawah: meterKeCmTeks(b.batasBawah),
+        batasAtas: meterKeCmTeks(b.batasAtas),
         satuanTekanan: b.satuanTekanan,
         lat: teks(b.lat),
         lng: teks(b.lng),
@@ -164,8 +166,25 @@ export function MasterDistribusi() {
     if (v.id !== null) setZona((s) => Object.fromEntries(Object.entries(s).filter(([, id]) => id !== String(v.id))));
   };
 
+  const tinggi = cmKeMeter(bak.tinggi);
+  const terkini = data.pembacaanTerakhir.find((r) => r.bakId === bakAsli?.id);
+  // Bila batas lama tidak muat, tawarkan batas dengan proporsi semula sampai petugas mengeditnya.
+  const sesuaikan = bakAsli && !batasDiedit && tinggi > 0 && tinggi < bakAsli.batasAtas;
+  const proporsi = (batas: number) => meterKeCmTeks(tinggi * batas / bakAsli!.tinggi);
+  const bawah = sesuaikan ? proporsi(bakAsli.batasBawah) : bak.batasBawah;
+  const atas = sesuaikan ? proporsi(bakAsli.batasAtas) : bak.batasAtas;
+  const ubahBatas = (key: 'batasBawah' | 'batasAtas', nilai: string) => {
+    setBatasDiedit(true);
+    setBak((b) => ({ ...b, batasBawah: bawah, batasAtas: atas, [key]: nilai }));
+  };
+
   const simpan = async (e: React.FormEvent) => {
     e.preventDefault();
+    const batasBawah = cmKeMeter(bawah), batasAtas = cmKeMeter(atas);
+    if (!(tinggi > 0 && tinggi <= 100)) return setPesan('Isi tinggi bak lebih dari 0 hingga 10.000 cm, maksimal dua desimal.');
+    if (!(batasBawah >= 0 && batasBawah < batasAtas && batasAtas <= tinggi)) {
+      return setPesan('Batas bawah harus lebih kecil dari batas atas. Batas atas maksimal ' + meterKeCmTeks(tinggi) + ' cm.');
+    }
     const koordinatTerisi = bak.lat.trim() !== '' || bak.lng.trim() !== '';
     if (koordinatTerisi && !(Math.abs(desimal(bak.lat)) <= 90 && Math.abs(desimal(bak.lng)) <= 180)) {
       return setPesan('Isi latitude dan longitude bak, atau kosongkan keduanya.');
@@ -180,6 +199,7 @@ export function MasterDistribusi() {
     setMenyimpan(true);
     try {
       await kirimDistribusi('master', {
+        versiMaster: data.versiMaster,
         sumber: sumber.map((s) => {
           const terisi = s.lat.trim() !== '' || s.lng.trim() !== '';
           return {
@@ -198,10 +218,10 @@ export function MasterDistribusi() {
           nama: bak.nama,
           spam: bak.spam,
           reservoirPeta: bak.reservoirPeta,
-          tinggi: desimal(bak.tinggi),
+          tinggi,
           luasDasar: desimal(bak.luasDasar),
-          batasBawah: desimal(bak.batasBawah),
-          batasAtas: desimal(bak.batasAtas),
+          batasBawah,
+          batasAtas,
           satuanTekanan: bak.satuanTekanan,
           lat: koordinatTerisi ? desimal(bak.lat) : null,
           lng: koordinatTerisi ? desimal(bak.lng) : null,
@@ -379,7 +399,7 @@ export function MasterDistribusi() {
         <div className="mt-4 grid gap-x-4 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <Field id="mb-spam" label="Nama SPAM"><Input id="mb-spam" placeholder="Misalnya SPAM Lempanas" value={bak.spam} onChange={set('spam')} maxLength={120} /></Field>
           <Field id="mb-nama" label="Nama bak"><Input id="mb-nama" value={bak.nama} onChange={set('nama')} maxLength={120} /></Field>
-          <Field id="mb-tinggi" label="Tinggi bak (m)"><Input id="mb-tinggi" inputMode="decimal" value={bak.tinggi} onChange={set('tinggi')} className="tabular-nums" /></Field>
+          <Field id="mb-tinggi" label="Tinggi bak (cm)"><Input id="mb-tinggi" inputMode="decimal" value={bak.tinggi} onChange={set('tinggi')} className="tabular-nums" /></Field>
           <Field id="mb-luas" label="Luas dasar (m²)"><Input id="mb-luas" inputMode="decimal" value={bak.luasDasar} onChange={set('luasDasar')} className="tabular-nums" /></Field>
           <Field id="mb-satuan" label="Satuan tekanan">
             <select id="mb-satuan" value={bak.satuanTekanan} onChange={set('satuanTekanan')} className={SELECT}>
@@ -387,9 +407,19 @@ export function MasterDistribusi() {
               <option value="kg">kg/cm²</option>
             </select>
           </Field>
-          <Field id="mb-lo" label="Batas bawah (m)"><Input id="mb-lo" inputMode="decimal" value={bak.batasBawah} onChange={set('batasBawah')} className="tabular-nums" /></Field>
-          <Field id="mb-hi" label="Batas atas (m)"><Input id="mb-hi" inputMode="decimal" value={bak.batasAtas} onChange={set('batasAtas')} className="tabular-nums" /></Field>
+          <Field id="mb-lo" label="Batas bawah (cm)"><Input id="mb-lo" inputMode="decimal" value={bawah} onChange={(e) => ubahBatas('batasBawah', e.target.value)} className="tabular-nums" /></Field>
+          <Field id="mb-hi" label="Batas atas (cm)"><Input id="mb-hi" inputMode="decimal" value={atas} onChange={(e) => ubahBatas('batasAtas', e.target.value)} className="tabular-nums" /></Field>
           <Field id="mb-target" label="Target tahan (jam)"><Input id="mb-target" inputMode="decimal" value={bak.targetTahan} onChange={set('targetTahan')} className="tabular-nums" /></Field>
+          {sesuaikan && (
+            <p role="status" className="col-span-full text-[13px] text-sky-700 dark:text-sky-300">
+              Batas lama melebihi tinggi baru. Batas bawah dan atas disesuaikan mengikuti proporsi lama menjadi {bawah} dan {atas} cm. Periksa atau ubah sebelum menyimpan.
+            </p>
+          )}
+          {terkini && tinggi > 0 && terkini.tinggi > tinggi && (
+            <p role="status" className="col-span-full text-[13px] text-amber-700 dark:text-amber-300">
+              Pembacaan terakhir {meterKeCmTeks(terkini.tinggi)} cm melebihi tinggi bak. Riwayat tetap disimpan. Catat tinggi air terbaru setelah menyimpan.
+            </p>
+          )}
           <Field id="mb-lat" label="Latitude bak"><Input id="mb-lat" inputMode="decimal" placeholder="-8,7073" value={bak.lat} onChange={set('lat')} className="tabular-nums" /></Field>
           <Field id="mb-lng" label="Longitude bak"><Input id="mb-lng" inputMode="decimal" placeholder="116,2810" value={bak.lng} onChange={set('lng')} className="tabular-nums" /></Field>
           <Field id="mb-reservoir" label="Titik reservoir di peta">

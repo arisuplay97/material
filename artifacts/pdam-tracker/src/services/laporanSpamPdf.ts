@@ -9,6 +9,7 @@ import {
   Sumber,
   SumberInput,
   angka,
+  meterKeCmTeks,
   awalTampil,
   diagnosaTersimpan,
   produksiSumber,
@@ -414,7 +415,7 @@ export function buatLaporanSpamPdf(opts: {
   const valves = diag.flatMap((x) => x.d.valves.map((v) => ({ bak: x.lokasi.bak, v })));
   const valveIds = new Set(valves.map((x) => x.v.valve.id));
   const sumberIds = new Set(spam.sumber.map((s) => s.id));
-  const produksi = spam.sumber.map((s) => ({ s, p: produksiSumber(s, state.sumberInputs, t0, sekarang.getTime()) }));
+  const produksi = spam.sumber.map((s) => ({ s, p: produksiSumber(s, [...(state.sumberSebelum ?? []), ...state.sumberInputs], t0, sekarang.getTime()) }));
   const kode = valves.flatMap((x) => x.v.zona);
   const pelanggan = (k: string[]) => (pelangganPerWilayah ? k.reduce((n, x) => n + (pelangganPerWilayah.get(x) || 0), 0) : null);
   const namaBak = new Map(state.bak.map((b) => [b.id, b.nama]));
@@ -490,18 +491,18 @@ export function buatLaporanSpamPdf(opts: {
   autoTable(doc, {
     ...GAYA,
     startY: y,
-    head: [['Bak', 'Tinggi terakhir (m)', 'Isi (%)', 'Volume (m³)', 'Status', 'Terendah (m)', 'Tertinggi (m)', 'Pembacaan', 'Dibaca']],
+    head: [['Bak', 'Tinggi terakhir (cm)', 'Isi (%)', 'Volume (m³)', 'Status', 'Terendah (cm)', 'Tertinggi (cm)', 'Pembacaan', 'Dibaca']],
     body: spam.lokasi.map((l) => {
       const rows = state.pembacaan.filter((p) => p.bakId === l.bak.id && dalam(p.waktu));
       const t = rows.map((r) => r.tinggi);
       return [
         l.bak.nama + (l.bak.isDemo ? ' (DEMO)' : ''),
-        l.baca ? angka(l.baca.tinggi) : '-',
+        l.baca ? meterKeCmTeks(l.baca.tinggi) : '-',
         l.persen === null ? '-' : angka(l.persen, 1),
-        l.baca ? angka(l.baca.tinggi * l.bak.luasDasar, 0) : '-',
+        l.baca && l.baca.tinggi <= l.bak.tinggi ? angka(l.baca.tinggi * l.bak.luasDasar, 0) : '-',
         l.baca ? statusBak(l.bak, l.baca.tinggi).label : 'Belum dicatat',
-        t.length > 0 ? angka(Math.min(...t)) : '-',
-        t.length > 0 ? angka(Math.max(...t)) : '-',
+        t.length > 0 ? meterKeCmTeks(Math.min(...t)) : '-',
+        t.length > 0 ? meterKeCmTeks(Math.max(...t)) : '-',
         String(rows.length),
         l.baca ? tglJam(l.baca.waktu) : '-',
       ];
@@ -591,7 +592,7 @@ export function buatLaporanSpamPdf(opts: {
     })),
     ...state.pembacaan.filter((p) => bakIds.has(p.bakId) && dalam(p.waktu)).map((p) => ({
       t: p.waktu,
-      r: [tglJam(p.waktu), 'Bak', namaBak.get(p.bakId) ?? '-', `${angka(p.tinggi)} m`, petugas(p), p.catatan || ''],
+      r: [tglJam(p.waktu), 'Bak', namaBak.get(p.bakId) ?? '-', `${meterKeCmTeks(p.tinggi)} cm`, petugas(p), p.catatan || ''],
     })),
     ...state.valveInputs.filter((v) => valveIds.has(v.valveId) && dalam(v.waktu)).map((v) => ({
       t: v.waktu,

@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { PDAM_LOGO_BASE64 } from './logoBase64';
-import { Bak, Pembacaan, angka, bertanda, dariBar, satuanLabel, statusBak } from '@/lib/distribusi';
+import { Bak, Pembacaan, angka, bertanda, meterKeCmTeks, selisihCm, dariBar, satuanLabel, statusBak } from '@/lib/distribusi';
 
 export type PeriodeLaporan = 'hari' | 'minggu' | 'bulan';
 
@@ -78,9 +78,9 @@ export function buatLaporanBakPdf(opts: {
 
   const u = satuanLabel(bak);
   const ringkas: [string, string][] = [
-    ['Tinggi bak', `${angka(bak.tinggi)} m`],
+    ['Tinggi bak', `${meterKeCmTeks(bak.tinggi)} cm`],
     ['Luas dasar', `${angka(bak.luasDasar, 0)} m²`],
-    ['Batas bawah / atas', `${angka(bak.batasBawah)} m / ${angka(bak.batasAtas)} m`],
+    ['Batas bawah / atas', `${meterKeCmTeks(bak.batasBawah)} cm / ${meterKeCmTeks(bak.batasAtas)} cm`],
     ['Jumlah pembacaan', String(rows.length)],
   ];
   if (rows.length > 0) {
@@ -89,12 +89,12 @@ export function buatLaporanBakPdf(opts: {
     const max = rows[t.indexOf(Math.max(...t))];
     const akhir = rows[rows.length - 1];
     ringkas.push(
-      ['Tinggi terendah', `${angka(min.tinggi)} m (${tglJam(min.waktu)})`],
-      ['Tinggi tertinggi', `${angka(max.tinggi)} m (${tglJam(max.waktu)})`],
-      ['Rata-rata tinggi', `${angka(t.reduce((a, b) => a + b, 0) / t.length)} m`],
+      ['Tinggi terendah', `${meterKeCmTeks(min.tinggi)} cm (${tglJam(min.waktu)})`],
+      ['Tinggi tertinggi', `${meterKeCmTeks(max.tinggi)} cm (${tglJam(max.waktu)})`],
+      ['Rata-rata tinggi', `${meterKeCmTeks(t.reduce((a, b) => a + b, 0) / t.length)} cm`],
       [
         'Pembacaan terakhir',
-        `${angka(akhir.tinggi)} m, ${angka((akhir.tinggi / bak.tinggi) * 100, 1)}%, ${statusBak(bak, akhir.tinggi).label}`,
+        `${meterKeCmTeks(akhir.tinggi)} cm, ${akhir.tinggi > bak.tinggi ? '-' : angka((akhir.tinggi / bak.tinggi) * 100, 1) + '%'}, ${statusBak(bak, akhir.tinggi).label}`,
       ],
     );
   }
@@ -112,20 +112,21 @@ export function buatLaporanBakPdf(opts: {
 
   // Grafik tinggi air terhadap waktu
   if (rows.length > 1) {
-    const gx = M + 9;
-    const gw = W - M * 2 - 9;
+    const skala = rows.reduce((max, r) => Math.max(max, r.tinggi), bak.tinggi);
+    const gx = M + 15;
+    const gw = W - M * 2 - 15;
     const gh = 38;
     const t0 = new Date(rows[0].waktu).getTime();
     const t1 = new Date(rows[rows.length - 1].waktu).getTime();
     const X = (iso: string) => gx + ((new Date(iso).getTime() - t0) / Math.max(1, t1 - t0)) * gw;
-    const Y = (m: number) => y + gh - (m / bak.tinggi) * gh;
+    const Y = (m: number) => y + gh - (m / skala) * gh;
     doc.setFontSize(7);
     doc.setTextColor(113, 113, 122);
     doc.setDrawColor(236, 236, 238);
     doc.setLineWidth(0.2);
-    for (const m of [0, bak.tinggi / 2, bak.tinggi]) {
+    for (const m of [0, skala / 2, skala]) {
       doc.line(gx, Y(m), gx + gw, Y(m));
-      doc.text(`${angka(m, 1)} m`, gx - 1.5, Y(m) + 1, { align: 'right' });
+      doc.text(`${meterKeCmTeks(m)} cm`, gx - 1.5, Y(m) + 1, { align: 'right' });
     }
     doc.setDrawColor(190, 190, 196);
     doc.setLineDashPattern([1, 1], 0);
@@ -152,17 +153,17 @@ export function buatLaporanBakPdf(opts: {
     const laju = dh !== null && dms > 0 ? (dh * bak.luasDasar * 1000) / (dms / 1000) : null;
     return [
       tglJam(r.waktu),
-      angka(r.tinggi),
-      angka((r.tinggi / bak.tinggi) * 100, 1),
-      angka(r.tinggi * bak.luasDasar, 0),
-      dh === null ? '-' : bertanda(dh),
+      meterKeCmTeks(r.tinggi),
+      r.tinggi > bak.tinggi ? '-' : angka((r.tinggi / bak.tinggi) * 100, 1),
+      r.tinggi > bak.tinggi ? '-' : angka(r.tinggi * bak.luasDasar, 0),
+      dh === null ? '-' : selisihCm(dh),
       laju === null ? '-' : bertanda(laju, 1),
       r.tekanan === null ? '-' : angka(dariBar(r.tekanan, bak)),
       statusBak(bak, r.tinggi).label,
       r.isDemo ? 'Data contoh (DEMO)' : r.petugas,
       [
         r.catatan || '',
-        r.edit ? `Diedit ${tglJam(r.edit.pada)} oleh ${r.edit.oleh}; sebelumnya ${angka(r.edit.sebelum.tinggi)} m, ${tglJam(r.edit.sebelum.waktu)}` : '',
+        r.edit ? `Diedit ${tglJam(r.edit.pada)} oleh ${r.edit.oleh}; sebelumnya ${meterKeCmTeks(r.edit.sebelum.tinggi)} cm, ${tglJam(r.edit.sebelum.waktu)}` : '',
       ].filter(Boolean).join('\n'),
     ];
   });
@@ -171,7 +172,7 @@ export function buatLaporanBakPdf(opts: {
     startY: y,
     margin: { left: M, right: M },
     head: [[
-      'Tanggal & jam', 'Tinggi (m)', 'Isi (%)', 'Volume (m³)', 'Selisih (m)', 'Laju (L/dtk)', `Tekanan (${u})`, 'Status', 'Petugas', 'Catatan',
+      'Tanggal & jam', 'Tinggi (cm)', 'Isi (%)', 'Volume (m³)', 'Selisih (cm)', 'Laju (L/dtk)', `Tekanan (${u})`, 'Status', 'Petugas', 'Catatan',
     ]],
     body: body.length > 0 ? body : [[{ content: 'Tidak ada pembacaan pada periode ini.', colSpan: 10, styles: { halign: 'center' } }]],
     theme: 'plain',

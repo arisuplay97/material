@@ -65,7 +65,7 @@ import {
 /** Warna titik pelanggan yang tidak punya pipa dalam batas jarak. */
 const WARNA_JAUH = '#52525B';
 import { RingkasanAset } from '@/components/map/RingkasanAset';
-import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, wilayahSemuaBak, tingkatBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
+import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, meterKeCmTeks, wilayahSemuaBak, tingkatBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
   Search,
   Layers,
@@ -1390,7 +1390,7 @@ export default function GisMap() {
               (baca && st
                 ? '<div class="gis-sumber-value">' + angka((baca.tinggi / bak.tinggi) * 100, 1) + '%</div>' +
                   '<div class="gis-sumber-status"><i style="background:' + TINGKAT_WARNA[st.tingkat] + '"></i>' + st.label + '</div>' +
-                  '<dl><dt>Tinggi air</dt><dd>' + angka(baca.tinggi) + ' m dari ' + angka(bak.tinggi) + ' m</dd>' +
+                  '<dl><dt>Tinggi air</dt><dd>' + meterKeCmTeks(baca.tinggi) + ' cm dari ' + meterKeCmTeks(bak.tinggi) + ' cm</dd>' +
                   '<dt>Dibaca</dt><dd>' + escapeHtml(waktuTeks(baca.waktu)) + '</dd></dl>'
                 : '<div class="gis-sumber-empty">Belum ada pembacaan.</div>') +
               (bak.isDemo ? '<p>Lokasi dan angka masih contoh.</p>' : '') +

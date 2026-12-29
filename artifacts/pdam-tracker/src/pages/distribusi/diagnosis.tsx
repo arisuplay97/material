@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { toast } from 'sonner';
 import { Users } from 'lucide-react';
@@ -30,7 +30,7 @@ import {
   waktuTeks,
 } from '@/lib/distribusi';
 
-const desimal = (s: string) => parseFloat(s.replace(',', '.'));
+const desimal = (s: string) => /^\d+([.,]\d)?$/.test(s.trim()) ? Number(s.replace(',', '.')) : NaN;
 const teks = (n: number) => String(n).replace('.', ',');
 
 export default function DiagnosisDistribusi() {
@@ -55,10 +55,14 @@ export default function DiagnosisDistribusi() {
     [data],
   );
 
-  // Form diisi dari kondisi tersimpan terakhir setiap kali data dimuat ulang.
+  const ulangValve = useRef<number | null>(null);
+  // Setelah simpan sebagian, draf valve dan pesan gagal tetap ada untuk dicoba ulang.
   useEffect(() => {
     if (!data) return;
     setTinggi(bacaTerakhir ? meterKeCmTeks(bacaTerakhir.tinggi) : '');
+    const lanjut = ulangValve.current === bak?.id;
+    ulangValve.current = null;
+    if (lanjut) return;
     setPutaran(Object.fromEntries(valves.map((v) => [v.id, valveTerakhir.has(v.id) ? teks(valveTerakhir.get(v.id)!.putaran) : ''])));
     setPesan(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -112,7 +116,7 @@ export default function DiagnosisDistribusi() {
     );
   }
 
-  const tinggiBerubah = h !== null && (!bacaTerakhir || Math.abs(h - bacaTerakhir.tinggi) > 0.0001);
+  const tinggiBerubah = h !== null && (!bacaTerakhir || h !== bacaTerakhir.tinggi);
   const valveBerubah = valves.filter((v) => {
     const p = putaranAngka.get(v.id);
     const lama = valveTerakhir.get(v.id);
@@ -153,7 +157,7 @@ export default function DiagnosisDistribusi() {
 
   const simpan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (h !== null && !(h >= 0 && h <= bak.tinggi)) return setPesan('Isi tinggi air antara 0 dan ' + angka(bak.tinggi * 100, 0) + ' cm.');
+    if (h !== null && tinggiBerubah && !(h >= 0 && h <= bak.tinggi)) return setPesan('Isi tinggi air antara 0 dan ' + meterKeCmTeks(bak.tinggi) + ' cm.');
     for (const v of valves) {
       const p = putaranAngka.get(v.id);
       if (p !== null && p !== undefined && !(p >= 0 && p <= v.putaranPenuh)) {
@@ -186,7 +190,8 @@ export default function DiagnosisDistribusi() {
     } catch (err) {
       if (bakTersimpan) {
         // Tinggi air sudah masuk. Muat ulang supaya simpan berikutnya hanya mengirim putaran valve, bukan tinggi air lagi.
-        await muat().catch(() => undefined);
+        ulangValve.current = bak.id;
+        await muat(true).catch(() => undefined);
         setPesan('Tinggi air sudah tersimpan, tetapi putaran valve belum: ' + (err as Error).message + ' Tekan Simpan lagi untuk mengirim putaran valve.');
       } else {
         setPesan((err as Error).message);
@@ -220,8 +225,7 @@ export default function DiagnosisDistribusi() {
             <Label htmlFor="dx-tinggi" className="text-[12.5px] font-normal">Tinggi air {bak.nama} (cm)</Label>
             <Input id="dx-tinggi" inputMode="decimal" placeholder="0" value={tinggi} onChange={(e) => setTinggi(e.target.value)} disabled={!bolehBak} className={cn('tabular-nums', FIELD)} />
             <p className={cn('text-[12px]', MUTED)}>
-              {h !== null && Number.isFinite(h) ? '= ' + angka(h) + ' m. ' : ''}
-              {bacaTerakhir ? 'Tersimpan ' + angka(bacaTerakhir.tinggi) + ' m, ' + waktuTeks(bacaTerakhir.waktu) : 'Belum ada pembacaan tersimpan'}
+              {bacaTerakhir ? 'Tersimpan ' + meterKeCmTeks(bacaTerakhir.tinggi) + ' cm, ' + waktuTeks(bacaTerakhir.waktu) : 'Belum ada pembacaan tersimpan'}
             </p>
           </div>
 
@@ -277,7 +281,7 @@ export default function DiagnosisDistribusi() {
 
         <div className="space-y-5 min-w-0">
           <section className={cn(PANEL, 'grid grid-cols-2 xl:grid-cols-4 [&>div]:border-[#f0f0f1] dark:[&>div]:border-zinc-800 [&>div:nth-child(n+3)]:border-t xl:[&>div:nth-child(n+3)]:border-t-0 [&>div:nth-child(even)]:border-l xl:[&>div:not(:first-child)]:border-l')}>
-            <Stat label="Status bak" value={hasil.bakStatus ? <StatusDot tingkat={hasil.bakStatus.tingkat} label={hasil.bakStatus.label} /> : '-'} hint={h !== null && Number.isFinite(h) ? angka(h) + ' m dari ' + angka(bak.tinggi) + ' m' : 'Tinggi air belum diisi'} />
+            <Stat label="Status bak" value={hasil.bakStatus ? <StatusDot tingkat={hasil.bakStatus.tingkat} label={hasil.bakStatus.label} /> : '-'} hint={h !== null && Number.isFinite(h) ? meterKeCmTeks(h) + ' cm dari ' + meterKeCmTeks(bak.tinggi) + ' cm' : 'Tinggi air belum diisi'} />
             {(['terganggu', 'waspada', 'normal'] as Tingkat[]).map((t) => (
               <Stat key={t} label={'Pelanggan ' + TINGKAT_LABEL[t].toLowerCase()} value={angka(total[t], 0)} hint={<StatusDot tingkat={t} label={TINGKAT_LABEL[t]} />} />
             ))}

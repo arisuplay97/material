@@ -1,6 +1,9 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, Redirect } from 'wouter';
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Maximize2, Minus, X } from 'lucide-react';
+import { grupTv } from '@/lib/distribusi-tv';
+import { PanelValveTv } from './PanelValveTv';
+import { NotifikasiBak } from './NotifikasiBak';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   Bak,
@@ -9,6 +12,7 @@ import {
   Tingkat,
   adaDataDemo,
   angka,
+  meterKeCmTeks,
   diagnosaTersimpan,
   ketidakcocokan,
   neraca,
@@ -179,7 +183,7 @@ function semuaCatatan(d: DistribusiState): Catatan[] {
       simpul: 'bak:' + p.bakId,
       jenis: 'Bak',
       nama: namaBak.get(p.bakId) ?? 'Bak',
-      nilai: angka(p.tinggi, 2) + ' m',
+      nilai: meterKeCmTeks(p.tinggi) + ' cm',
       edit: p.edit,
       petugas: p.petugas,
       waktu: p.waktu,
@@ -212,6 +216,10 @@ function semuaPeringatan(d: DistribusiState, kini: number): Peringatan[] {
     const diag = diagnosaTersimpan(d, bak);
     const baca = d.pembacaanTerakhir.find((p) => p.bakId === bak.id);
     for (const s of diag.pasokan?.sumber ?? []) {
+      if (!s.input && !sumberTercatat.has(s.sumber.id)) {
+        sumberTercatat.add(s.sumber.id);
+        hasil.push({ tingkat: 'waspada', lokasi: s.sumber.nama, judul: 'Debit belum dicatat', detail: 'Belum ada pengukuran sumber' });
+      }
       if (s.status && s.status.tingkat !== 'normal' && !sumberTercatat.has(s.sumber.id)) {
         sumberTercatat.add(s.sumber.id);
         hasil.push({
@@ -227,11 +235,15 @@ function semuaPeringatan(d: DistribusiState, kini: number): Peringatan[] {
         tingkat: diag.bakStatus.tingkat,
         lokasi: bak.nama,
         judul: 'Bak ' + diag.bakStatus.label.toLowerCase(),
-        detail: 'Tinggi air ' + angka(baca.tinggi, 2) + ' m, batas bawah ' + angka(bak.batasBawah, 2) + ' m',
+        detail: 'Tinggi air ' + meterKeCmTeks(baca.tinggi) + ' cm, ' + (baca.tinggi > bak.tinggi
+          ? 'kapasitas ' + meterKeCmTeks(bak.tinggi)
+          : baca.tinggi > bak.batasAtas ? 'batas atas ' + meterKeCmTeks(bak.batasAtas) : 'batas bawah ' + meterKeCmTeks(bak.batasBawah)) + ' cm',
       });
     }
     for (const v of diag.valves) {
-      if (v.tingkatValve !== 'normal') {
+      if (v.putaran === null) {
+        hasil.push({ tingkat: 'waspada', lokasi: v.valve.nama, judul: 'Putaran belum dicatat', detail: bak.nama });
+      } else if (v.tingkatValve !== 'normal') {
         hasil.push({
           tingkat: v.tingkatValve,
           lokasi: v.valve.nama,
@@ -257,6 +269,12 @@ export default function ModeTv() {
   const { data, error, muat } = useDistribusi(7, boleh);
   const [kini, setKini] = useState(() => Date.now());
   const [dimuat, setDimuat] = useState<number | null>(null);
+  const grup = useMemo(() => data ? grupTv(data) : [], [data]);
+  const [layar, setLayar] = useState<'skema' | 'semua' | 'spam' | null>(null);
+  const [kunci, setKunci] = useState<string | null>(null);
+  const mode = layar ?? (grup.length > 1 || (data?.valves.length ?? 0) > 4 ? 'semua' : 'skema');
+  const fokus = mode === 'spam' ? grup.find((g) => g.kunci === kunci) ?? grup[0] : null;
+  const buka = (id: string) => { setKunci(id); setLayar('spam'); };
   const [urutan, setUrutan] = useState(0);
   const [toast, setToast] = useState<Catatan[]>([]);
   const [baru, setBaru] = useState<Set<string>>(() => new Set());
@@ -319,7 +337,7 @@ export default function ModeTv() {
     const masuk = catatan.filter((c) => !dikenal.current!.has(c.kunci));
     if (masuk.length === 0) return;
     dikenal.current = new Set(catatan.map((c) => c.kunci));
-    const tampil = masuk.slice(0, 3);
+    const tampil = masuk.filter((c) => c.jenis !== "Bak").slice(0, 3);
     setToast(tampil);
     setBaru(new Set(masuk.map((c) => c.simpul)));
   }, [data, catatan]);
@@ -334,12 +352,18 @@ export default function ModeTv() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  const jumlahBak = data?.bak.length ?? 0;
+  const halamanBak = useMemo(() => data?.bak.flatMap((bak) => {
+    const n = data.valves.filter((v) => v.bakId === bak.id).length;
+    const s = data.sumber.filter((x) => x.bakIds.includes(bak.id)).length;
+    const jumlah = Math.max(1, Math.ceil(n / 4), Math.ceil(s / 3));
+    return Array.from({length: jumlah}, (_, i) => ({bak, i, jumlah}));
+  }) ?? [], [data]);
+  const jumlahBak = halamanBak.length;
   useEffect(() => {
-    if (jumlahBak < 2) return;
+    if (mode !== 'skema' || jumlahBak < 2) return;
     const id = window.setInterval(() => setUrutan((u) => u + 1), GILIR_MS);
     return () => window.clearInterval(id);
-  }, [jumlahBak]);
+  }, [jumlahBak, mode]);
 
   useEffect(() => {
     let id = 0;
@@ -349,6 +373,7 @@ export default function ModeTv() {
       id = window.setTimeout(() => setDiam(true), 4000);
     };
     const tombol = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLSelectElement) return;
       if (e.key === 'ArrowRight') setUrutan((u) => u + 1);
       if (e.key === 'ArrowLeft') setUrutan((u) => Math.max(0, u - 1));
       if (e.key === 'f' || e.key === 'F') layarPenuh();
@@ -376,7 +401,9 @@ export default function ModeTv() {
     };
   }, []);
 
-  const peringatan = useMemo(() => (data ? semuaPeringatan(data, kini) : []), [data, kini]);
+  const peringatan = useMemo(() => data ? semuaPeringatan(
+    fokus ? { ...data, bak: fokus.lokasi.map((l) => l.bak) } : data, kini,
+  ) : [], [data, kini, fokus]);
   const lokasi = useMemo(() => (data ? ringkasSemuaBak(data) : []), [data]);
 
   if (memeriksa) return <div className="tv tv-pesan">Memeriksa sesi…</div>;
@@ -384,7 +411,8 @@ export default function ModeTv() {
   if (!boleh) return <div className="tv tv-pesan">Akun ini belum punya akses Distribusi.</div>;
   if (!data) return <div className="tv tv-pesan">{error ? 'Data belum bisa dimuat: ' + error : 'Memuat data distribusi…'}</div>;
 
-  const bak = data.bak[jumlahBak ? urutan % jumlahBak : 0];
+  const halaman = halamanBak[jumlahBak ? urutan % jumlahBak : 0];
+  const bak = halaman?.bak;
   if (!bak) return <div className="tv tv-pesan">Master bak belum tersedia.</div>;
 
   const diag = diagnosaTersimpan(data, bak);
@@ -392,7 +420,13 @@ export default function ModeTv() {
   const baca = data.pembacaanTerakhir.find((p) => p.bakId === bak.id) ?? null;
   const sebelumnya = baca && bacaan.length > 1 && bacaan[bacaan.length - 1].id === baca.id ? bacaan[bacaan.length - 2] : null;
   const laju = baca ? neraca(bak, baca, sebelumnya) : null;
-  const sumber = diag.pasokan?.sumber ?? [];
+  const semuaSumber = diag.pasokan?.sumber ?? [];
+  const kelompok = <T,>(rows: T[], ukuran: number) => {
+    const offset = (halaman.i % Math.max(1, Math.ceil(rows.length / ukuran))) * ukuran;
+    return rows.slice(offset, offset + ukuran);
+  };
+  const sumber = kelompok(semuaSumber, 3);
+  const valveTampil = kelompok(diag.valves, 4);
   const tBak = diag.bakStatus?.tingkat ?? null;
   const wBak = WARNA[tBak ?? 'kosong'];
   const adaAir = Boolean(baca && baca.tinggi > 0);
@@ -407,10 +441,15 @@ export default function ModeTv() {
         <div className="tv-judul">
           <span>PDAM Tirta Ardhia Rinjani · Distribusi air</span>
           <h1>
-            {bak.spam || bak.nama}
+            {mode === 'skema' ? bak.spam || bak.nama : fokus?.nama || 'Semua SPAM'}
             {adaDataDemo(data) && <em>Data demo</em>}
           </h1>
         </div>
+        <nav className="tv-mode" aria-label="Tampilan TV">
+          <button type="button" aria-pressed={mode === 'semua'} onClick={() => setLayar('semua')}>Semua SPAM</button>
+          <button type="button" aria-pressed={mode === 'spam'} onClick={() => setLayar('spam')}>Per SPAM</button>
+          <button type="button" aria-pressed={mode === 'skema'} onClick={() => setLayar('skema')}>Skema bak</button>
+        </nav>
         <div className={'tv-ringkas ' + (peringatan.length === 0 ? 'aman' : terganggu > 0 ? 'bahaya' : 'awas')}>
           <b>{peringatan.length === 0 ? 'Semua normal' : peringatan.length + ' perlu diperhatikan'}</b>
           <span>
@@ -422,6 +461,7 @@ export default function ModeTv() {
           </span>
         </div>
         <Jam />
+        <NotifikasiBak data={data} />
         <div className="tv-kontrol">
           <button type="button" onClick={layarPenuh} title="Layar penuh (F)">
             <Maximize2 strokeWidth={1.75} />
@@ -430,6 +470,9 @@ export default function ModeTv() {
         </div>
       </header>
 
+      {mode !== 'skema' ? (
+        <PanelValveTv key={fokus ? 's/' + fokus.kunci : 'semua'} grup={grup} pilih={fokus ?? null} buka={buka} baru={baru} />
+      ) : <>
       <main className="tv-isi">
         <section className="tv-skema" key={bak.id}>
           <div className="tv-kolom">
@@ -474,7 +517,7 @@ export default function ModeTv() {
           )}
 
           <div className="tv-kolom tengah">
-            <h2>Bak</h2>
+            <h2>Bak{halaman.jumlah > 1 && ' · ' + (halaman.i + 1) + ' / ' + halaman.jumlah}</h2>
             <div className={kelas('bak:' + bak.id, tBak) + ' tv-bak'} style={{ '--c': wBak } as React.CSSProperties}>
               <div className="tv-kepala">
                 <div>
@@ -487,15 +530,15 @@ export default function ModeTv() {
                 <Tangki bak={bak} tinggi={baca ? baca.tinggi : null} />
                 <div>
                   <div className="tv-nilai besar">
-                    {baca ? <AngkaHidup nilai={baca.tinggi} desimal={2} /> : '–'}
+                    {baca ? <AngkaHidup nilai={baca.tinggi} desimal={Math.round(baca.tinggi * 100) / 100 === baca.tinggi ? 2 : 4} /> : '–'}
                     <span>m</span>
                   </div>
                   {baca && (
                     <dl>
                       <dt>Isi</dt>
-                      <dd>{Math.round((baca.tinggi / bak.tinggi) * 100)}%</dd>
+                      <dd>{baca.tinggi > bak.tinggi ? '–' : Math.round((baca.tinggi / bak.tinggi) * 100) + '%'}</dd>
                       <dt>Volume</dt>
-                      <dd>{angka(baca.tinggi * bak.luasDasar, 0)} m³</dd>
+                      <dd>{baca.tinggi > bak.tinggi ? '–' : angka(baca.tinggi * bak.luasDasar, 0) + ' m³'}</dd>
                       {laju && (
                         <>
                           <dt>Arah</dt>
@@ -538,9 +581,9 @@ export default function ModeTv() {
               <h2>Zona</h2>
             </div>
             {diag.valves.length === 0 && <div className="tv-kartu tv-hampa">Valve belum diatur</div>}
-            {diag.valves.map((v, i) => {
+            {valveTampil.map((v, i) => {
               const buka = (v.putaran ?? 0) > 0;
-              const n = diag.valves.length;
+              const n = valveTampil.length;
               return (
                 <div className="tv-baris" key={v.valve.id}>
                   <div className={'tv-cabang kiri' + (n === 1 ? ' satu' : i === 0 ? ' awal' : i === n - 1 ? ' akhir' : '')}>
@@ -562,10 +605,10 @@ export default function ModeTv() {
                   <div className="tv-sambung">
                     <Aliran warna={WARNA[v.tingkat]} jalan={adaAir && buka} cepat={(v.bukaanPct ?? 0) / 100} />
                   </div>
-                  <div className="tv-kartu ramping zona" style={{ '--c': WARNA[v.tingkat] } as React.CSSProperties}>
+                  <div className="tv-kartu ramping zona" style={{ '--c': WARNA[v.putaran === null ? 'kosong' : v.tingkat] } as React.CSSProperties}>
                     <div className="tv-kepala">
                       <strong>{v.zona.length} wilayah</strong>
-                      <Tanda tingkat={v.tingkat} />
+                      <Tanda tingkat={v.putaran === null || !baca || semuaSumber.some((s) => !s.input) ? null : v.tingkat} />
                     </div>
                     <p className="kode">{v.zona.length > 0 ? v.zona.join(' · ') : 'Belum ada wilayah'}</p>
                     {v.tingkat !== 'normal' && v.alasan && <p className="alasan">{v.alasan}</p>}
@@ -631,8 +674,8 @@ export default function ModeTv() {
 
       {lokasi.length > 1 && (
         <footer className="tv-bawah">
-          {lokasi.map((l, i) => (
-            <button type="button" key={l.bak.id} className={l.bak.id === bak.id ? 'aktif' : ''} onClick={() => setUrutan(i)}>
+          {lokasi.map((l) => (
+            <button type="button" key={l.bak.id} className={l.bak.id === bak.id ? 'aktif' : ''} onClick={() => setUrutan(halamanBak.findIndex((h) => h.bak.id === l.bak.id))}>
               <i style={{ background: WARNA[l.tingkat ?? 'kosong'] }} />
               <b>{l.bak.nama}</b>
               <span>{l.persen === null ? 'belum dicatat' : Math.round(l.persen) + '%'}</span>
@@ -642,6 +685,7 @@ export default function ModeTv() {
         </footer>
       )}
 
+      </>}
       <div className="tv-toast" aria-live="polite">
         {toast.map((c) => (
           <div key={c.kunci}>

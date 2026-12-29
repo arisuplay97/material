@@ -172,13 +172,13 @@ export default function RiwayatInput() {
         jenis: 'bak',
         waktu: p.waktu,
         objek: bak?.nama ?? 'Bak',
-        nilai: angka(p.tinggi) + ' m' + (p.tekanan !== null && bak ? ', ' + angka(dariBar(p.tekanan, bak)) + ' ' + satuanLabel(bak) : ''),
+        nilai: meterKeCmTeks(p.tinggi) + ' cm' + (p.tekanan !== null && bak ? ', ' + angka(dariBar(p.tekanan, bak)) + ' ' + satuanLabel(bak) : ''),
         petugas: p.petugas,
         isDemo: p.isDemo,
         catatan: p.catatan,
         bisaEdit: p.bisaEdit,
         jejak: p.edit
-          ? `Diedit ${tanggalJam(p.edit.pada)} oleh ${p.edit.oleh}. Sebelumnya ${angka(p.edit.sebelum.tinggi)} m, ${tanggalJam(p.edit.sebelum.waktu)}`
+          ? `Diedit ${tanggalJam(p.edit.pada)} oleh ${p.edit.oleh}. Sebelumnya ${meterKeCmTeks(p.edit.sebelum.tinggi)} cm, ${tanggalJam(p.edit.sebelum.waktu)}`
           : null,
         sumber: { jenis: 'bak', data: p, bak },
       });
