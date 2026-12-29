@@ -6,6 +6,7 @@ import {
   Globe,
   Activity,
   Droplets,
+  ChartNoAxesCombined,
   Database,
   LogOut,
   Lock,
@@ -108,6 +109,7 @@ export function Sidebar() {
   const isDashboard = location === '/dashboard' || location === '/';
   const isGis = location.startsWith('/gis');
   const isCorrection = location.startsWith('/data-correction');
+  const isNrw = location === '/nrw';
   const isDist = location.startsWith('/distribusi');
   const isSettings = location.startsWith('/settings');
 
@@ -323,6 +325,19 @@ export function Sidebar() {
               </div>
             )}
           </SidebarMenuItem>
+          )}
+          {can('nrw') && (
+            <SidebarMenuItem>
+              <Link href="/nrw" onClick={handleNavClick} aria-current={isNrw ? 'page' : undefined}
+                title="NRW" aria-label="NRW"
+                className={cn(
+                  'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
+                  isNrw ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium' : 'hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50',
+                )}>
+                <ChartNoAxesCombined className={cn('h-4 w-4 shrink-0', isNrw ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
+                <span className="group-data-[collapsible=icon]:hidden">NRW</span>
+              </Link>
+            </SidebarMenuItem>
           )}
         </SidebarMenu>
 

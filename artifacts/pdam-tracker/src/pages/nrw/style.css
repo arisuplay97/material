@@ -1,0 +1,361 @@
+.nrw {
+  --quiet: #646d7c;
+  --line: #e1e5eb;
+  --card-bg: #fff;
+  --soft: #f6f8fb;
+  --accent: #1963d8;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dark .nrw {
+  --quiet: #adb5c5;
+  --line: #343a46;
+  --card-bg: #191d24;
+  --soft: #202832;
+  --accent: #77abff;
+}
+.nrw.page {
+  margin: auto;
+  max-width: 1500px;
+  padding: 28px clamp(16px, 2.6vw, 44px);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.nrw h1 {
+  font-size: 25px;
+  letter-spacing: -0.038em;
+  font-weight: 650;
+  margin-bottom: 2px;
+}
+.nrw h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+}
+.nrw h3 {
+  font-size: 13px;
+  color: var(--quiet);
+  font-weight: 500;
+}
+.nrw small,
+.nrw .muted,
+.nrw .caption {
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 400;
+}
+.nrw label {
+  font-weight: 500;
+  min-width: 0;
+}
+.nrw label small {
+  font-size: 11px;
+}
+.nrw .panel {
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow: 0 1px 3px #13294805;
+  min-width: 0;
+  overflow: hidden;
+}
+.nrw .bar,
+.nrw .actions,
+.nrw .caption,
+.nrw .calc,
+.nrw .part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nrw .actions {
+  justify-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+.nrw .nb,
+.nrw select,
+.nrw input:not([type='checkbox'], [type='file']) {
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 12px;
+  background: var(--card-bg);
+  font-size: 13px;
+  max-width: 100%;
+}
+.nrw select {
+  padding-right: 8px;
+  cursor: pointer;
+}
+.nrw label :is(select, input:not([type='checkbox'], [type='file'])) {
+  display: block;
+  width: 100%;
+  margin: 5px 0 2px;
+  font-weight: 400;
+}
+.nrw .nb,
+.nrw .bare,
+.nrw .metrics b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-weight: 500;
+}
+.nrw :is(button, select):not(:disabled) {
+  cursor: pointer;
+}
+.nrw :disabled {
+  opacity: 0.55;
+}
+.nrw .nb:hover {
+  background: var(--soft);
+}
+.nrw .nb svg,
+.nrw .metrics b svg {
+  width: 15px;
+  height: 15px;
+}
+.nrw .bare {
+  color: var(--accent);
+}
+.nrw .bare:hover {
+  text-decoration: underline;
+}
+.nrw .main {
+  background: #1763df;
+  border-color: #1763df;
+  color: white;
+}
+.nrw .main:hover {
+  background: #0c50c2;
+}
+.nrw .calc {
+  padding: 14px;
+  background: var(--soft);
+  color: var(--accent);
+  border-radius: 9px;
+}
+.nrw .metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--line);
+  gap: 1px;
+}
+.nrw .metrics > div {
+  padding: 20px 22px;
+  display: grid;
+  align-content: space-between;
+  gap: 5px;
+  background: var(--card-bg);
+}
+.nrw .metrics strong {
+  font-weight: 600;
+  font-size: clamp(22px, 2vw, 32px);
+  letter-spacing: -0.04em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.nrw .metrics i {
+  font-size: 15px;
+  font-weight: 400;
+  font-style: normal;
+  color: var(--quiet);
+  letter-spacing: 0;
+}
+.nrw .metrics b {
+  gap: 2px;
+}
+.nrw .down {
+  color: #078367;
+}
+.dark .nrw .down {
+  color: #51d9a7;
+}
+.nrw .up {
+  color: #bf501c;
+}
+.dark .nrw .up {
+  color: #fc9967;
+}
+.nrw .charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(308px, 1fr);
+  gap: 18px;
+}
+.nrw .chart {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 22px 0;
+}
+.nrw .chart > .bar {
+  min-height: 31px;
+}
+.nrw .periods {
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.nrw .periods button {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  color: var(--quiet);
+}
+.nrw .periods [aria-pressed='true'] {
+  box-shadow: 0 1px 3px #16294d20;
+  background: var(--card-bg);
+  color: inherit;
+}
+.nrw .plot {
+  height: 210px;
+  margin: 13px 0 14px -7px;
+}
+.nrw .caption {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.nrw .caption strong {
+  color: var(--accent);
+  margin-left: 4px;
+  font-weight: 600;
+}
+.nrw .parts {
+  display: grid;
+  gap: 13px;
+  margin: 19px 0;
+  align-content: start;
+}
+.nrw .stack {
+  display: flex;
+  width: 100%;
+  height: 18px;
+  gap: 2px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--soft);
+  margin-bottom: 6px;
+}
+.nrw .stack div {
+  border-radius: 2px;
+}
+.nrw .part {
+  gap: 4px;
+}
+.nrw .part i {
+  display: inline-block;
+  height: 9px;
+  width: 9px;
+  border-radius: 3px;
+  margin-right: 9px;
+}
+.nrw .part b {
+  font-weight: 500;
+}
+.nrw .total {
+  border-top: 1px dashed var(--line);
+  padding-top: 12px;
+}
+.nrw .riwayat > .bar {
+  padding: 14px 20px;
+}
+.nrw table {
+  width: 100%;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.nrw th,
+.nrw td {
+  padding: 11px 20px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+}
+.nrw th {
+  background: var(--soft);
+  font-size: 12px;
+  color: var(--quiet);
+  font-weight: 500;
+}
+.nrw :is(th, td):first-child {
+  text-align: left;
+}
+.nrw td:last-child button {
+  margin-left: auto;
+}
+.nrw .selected {
+  background: rgb(44 121 242 / 0.05);
+}
+.nrw tr:not(.selected) td:first-child button {
+  color: inherit;
+}
+.nrw .kosong {
+  padding: 60px 20px;
+  text-align: center;
+  display: grid;
+  gap: 12px;
+}
+.nrw .kosong p {
+  max-width: 470px;
+  margin: auto;
+}
+@media (max-width: 1150px) {
+  .nrw .metrics > div {
+    padding: 14px;
+  }
+  .nrw .chart {
+    padding: 15px 15px 0;
+  }
+  .nrw .charts {
+    grid-template-columns: minmax(0, 1.4fr) minmax(282px, 1fr);
+    gap: 14px;
+  }
+}
+@media (max-width: 1000px) {
+  .nrw .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nrw .charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .nrw.page {
+    padding: 16px 12px;
+    gap: 14px;
+  }
+  .nrw .plot {
+    height: 180px;
+  }
+  .nrw .metrics > div {
+    padding: 12px;
+  }
+  .nrw .metrics strong {
+    font-size: 21px;
+  }
+  .nrw .metrics small {
+    font-size: 11px;
+    flex-wrap: wrap;
+  }
+  .nrw .filters select {
+    font-size: 12px;
+    padding: 0 5px;
+    max-width: 43vw;
+  }
+  .nrw .filters .nb {
+    padding: 0 8px;
+  }
+  .nrw .periods button {
+    padding: 3px 5px;
+  }
+  .nrw h1 {
+    font-size: 22px;
+  }
+  .nrw .riwayat > .bar {
+    padding: 12px;
+  }
+}

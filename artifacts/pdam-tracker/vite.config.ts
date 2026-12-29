@@ -30,6 +30,7 @@ const LOCAL_API_ROUTES: Record<string, string> = {
   '/api/gis/pipa': 'gis/pipa.ts',
   '/api/auth': 'auth.ts',
   '/api/users': 'users.ts',
+  '/api/nrw': 'nrw.ts',
   '/api/distribusi': 'distribusi.ts',
 };
 

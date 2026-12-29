@@ -18,6 +18,7 @@ import HalamanSpam from '@/pages/distribusi/spam';
 import NotFound from '@/pages/not-found';
 
 // Halaman berat (peta, data pelanggan) dimuat saat dibuka, supaya halaman input bak tetap ringan di HP.
+const Nrw = lazy(() => import('@/pages/nrw'));
 const Dashboard = lazy(() => import('@/pages/dashboard'));
 const GisMap = lazy(() => import('@/pages/gis-map'));
 const Settings = lazy(() => import('@/pages/settings'));
@@ -43,6 +44,7 @@ function Router() {
       <Route path="/login" component={Login} />
 
       {/* 3 Menu Utama Sesuai PRD Section 1 */}
+      <ProtectedRoute path="/nrw" component={Nrw} />
       <ProtectedRoute path="/dashboard" component={Dashboard} />
       <ProtectedRoute path="/gis" component={GisMap} />
       <ProtectedRoute path="/gis-map" component={GisMap} />

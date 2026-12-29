@@ -17,6 +17,7 @@ export function Navbar() {
   const [location] = useLocation();
 
   const getPageTitle = (path: string) => {
+    if (path.startsWith('/nrw')) return 'NRW';
     if (path.startsWith('/gis')) return 'Pemetaan GIS';
     if (path.startsWith('/data-correction')) return 'Koreksi data';
     if (path.startsWith('/distribusi')) return 'Distribusi';

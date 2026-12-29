@@ -7,7 +7,7 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
  * dari tabel app_users sehingga penonaktifan akun langsung berlaku.
  */
 
-export const MODULES = ['peta', 'koreksi', 'distribusi', 'in_sumber', 'in_bak', 'in_valve', 'master'] as const;
+export const MODULES = ['peta', 'koreksi', 'distribusi', 'in_sumber', 'in_bak', 'in_valve', 'nrw', 'master'] as const;
 /** Bagian Distribusi yang boleh diisi akun: sumber, bak, atau valve. Melihat status cukup dengan modul distribusi. */
 const INPUT_DISTRIBUSI = ['in_sumber', 'in_bak', 'in_valve'] as const;
 
