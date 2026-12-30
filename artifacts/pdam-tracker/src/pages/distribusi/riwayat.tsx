@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { FormBak } from '@/components/distribusi/FormBak';
 import { DemoBadge, LoadState, MUTED, PAGE, PANEL, PageHeader, ROW, TD, TH } from '@/components/distribusi/parts';
-import { Bak, Pembacaan, Sumber, SumberInput, Valve, ValveInput, adaDataDemo, angka, cmKeMeter, dariBar, meterKeCmTeks, keBar, keWaktuLokal, kirimDistribusi, satuanLabel, useDistribusi, waktuLokalSekarang } from '@/lib/distribusi';
+import { Bak, Pembacaan, Sumber, SumberInput, Valve, ValveInput, adaDataDemo, angka, dariBar, meterKeCmTeks, keWaktuLokal, kirimDistribusi, satuanLabel, useDistribusi, waktuLokalSekarang } from '@/lib/distribusi';
 
 type Jenis = 'semua' | 'sumber' | 'bak' | 'valve';
 const JENIS_LABEL = { sumber: 'Debit sumber', bak: 'Tinggi bak', valve: 'Putaran valve' } as const;
@@ -52,12 +53,21 @@ function Kolom({ label, children }: { label: string; children: React.ReactNode }
 
 function FormEdit({ baris, onBatal, onSimpan }: { baris: Baris; onBatal: () => void; onSimpan: () => Promise<void> }) {
   const src = baris.sumber;
-  const bak = src.jenis === 'bak' ? src.bak : undefined;
+  if (src.jenis === 'bak') {
+    return src.bak
+      ? <FormBak key={src.data.id} bak={src.bak} edit={src.data} onBatal={onBatal} tersimpan={onSimpan} />
+      : <p role="alert" className="p-4">Lokasi bak tidak tersedia.</p>;
+  }
+  return <EditDebitAtauValve src={src} onBatal={onBatal} onSimpan={onSimpan} />;
+}
+
+function EditDebitAtauValve({ src, onBatal, onSimpan }: {
+  src: Exclude<Baris['sumber'], { jenis: 'bak' }>;
+  onBatal: () => void;
+  onSimpan: () => Promise<void>;
+}) {
   const [waktu, setWaktu] = useState(keWaktuLokal(src.data.waktu));
-  const [nilai, setNilai] = useState(src.jenis === 'bak' ? meterKeCmTeks(src.data.tinggi) : String(src.jenis === 'valve' ? src.data.putaran : src.data.debit));
-  const [tekanan, setTekanan] = useState(
-    src.jenis === 'bak' && src.data.tekanan !== null && bak ? String(Number(dariBar(src.data.tekanan, bak).toFixed(3))) : '',
-  );
+  const [nilai, setNilai] = useState(String(src.jenis === 'valve' ? src.data.putaran : src.data.debit));
   const [catatan, setCatatan] = useState(src.data.catatan ?? '');
   const [sibuk, setSibuk] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
@@ -69,24 +79,9 @@ function FormEdit({ baris, onBatal, onSimpan }: { baris: Baris; onBatal: () => v
     setSibuk(true);
     setGalat(null);
     try {
-      const w = d.toISOString();
+      const w = waktu === keWaktuLokal(src.data.waktu) ? src.data.waktu : d.toISOString();
       const n = Number(nilai.replace(',', '.'));
-      if (src.jenis === 'bak') {
-        const tinggi = cmKeMeter(nilai);
-        if (!Number.isFinite(tinggi)) {
-          setGalat('Isi tinggi air dalam cm.');
-          setSibuk(false);
-          return;
-        }
-        const t = tekanan.trim() === '' ? null : Number(tekanan.replace(',', '.'));
-        await kirimDistribusi('edit-pembacaan', {
-          id: src.data.id,
-          waktu: w,
-          tinggi,
-          tekanan: t === null ? null : bak ? keBar(t, bak) : t,
-          catatan,
-        });
-      } else if (src.jenis === 'sumber') {
+      if (src.jenis === 'sumber') {
         await kirimDistribusi('edit-sumber', { id: src.data.id, waktu: w, debit: n, catatan });
       } else {
         await kirimDistribusi('edit-valve', { id: src.data.id, waktu: w, putaran: n, catatan });
@@ -100,20 +95,13 @@ function FormEdit({ baris, onBatal, onSimpan }: { baris: Baris; onBatal: () => v
 
   return (
     <form onSubmit={simpan} className="px-4 py-4 bg-[#fafafa] dark:bg-zinc-950/40">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[180px_140px_140px_1fr]">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[200px_170px_1fr]">
         <Kolom label="Tanggal & jam">
           <input type="datetime-local" required max={waktuLokalSekarang()} value={waktu} onChange={(e) => setWaktu(e.target.value)} className={INPUT} />
         </Kolom>
-        <Kolom label={src.jenis === 'bak' ? 'Tinggi air (cm)' : src.jenis === 'sumber' ? 'Debit (L/detik)' : 'Putaran' + (src.valve ? ' (maks. ' + angka(src.valve.putaranPenuh, 0) + ')' : '')}>
+        <Kolom label={src.jenis === 'sumber' ? 'Debit (L/detik)' : 'Putaran' + (src.valve ? ' (maks. ' + angka(src.valve.putaranPenuh, 0) + ')' : '')}>
           <input inputMode="decimal" required value={nilai} onChange={(e) => setNilai(e.target.value)} className={INPUT} />
         </Kolom>
-        {src.jenis === 'bak' ? (
-          <Kolom label={'Tekanan outlet' + (bak ? ' (' + satuanLabel(bak) + ')' : '')}>
-            <input inputMode="decimal" placeholder="Kosong" value={tekanan} onChange={(e) => setTekanan(e.target.value)} className={INPUT} />
-          </Kolom>
-        ) : (
-          <div className="hidden lg:block" />
-        )}
         <Kolom label="Catatan">
           <input maxLength={300} value={catatan} onChange={(e) => setCatatan(e.target.value)} className={INPUT} />
         </Kolom>

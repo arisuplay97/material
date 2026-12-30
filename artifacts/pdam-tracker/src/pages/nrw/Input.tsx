@@ -29,6 +29,7 @@ const petunjuk = {
   semu: 'Misalnya dari hasil uji akurasi meter.',
 };
 type Props = {
+  dma: boolean;
   edit?: Laporan;
   awal: Isian;
   impor: boolean;
@@ -36,7 +37,7 @@ type Props = {
   tutup: () => void;
   selesai: (rows: Laporan[]) => void;
 };
-export function Input({ edit, awal, impor, list, tutup, selesai }: Props) {
+export function Input({ dma, edit, awal, impor, list, tutup, selesai }: Props) {
   const [d, set] = useState(awal);
   const [rows, setRows] = useState<Isian[]>([]);
   const [busy, setBusy] = useState(false);
@@ -149,7 +150,7 @@ export function Input({ edit, awal, impor, list, tutup, selesai }: Props) {
               <fieldset disabled={!!edit} className="grid grid-cols-2 gap-3 sm:grid-cols-[.8fr_1.25fr_1fr]">
                 <label>
                   Lingkup
-                  <select value={d.jenis} onChange={(e) => ubah('jenis', e.target.value)}>
+                  <select disabled={dma} value={d.jenis} onChange={(e) => ubah('jenis', e.target.value)}>
                     {jenisArea.map((j) => (
                       <option key={j}>{j}</option>
                     ))}

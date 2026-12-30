@@ -16,6 +16,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { NeracaAir } from './NeracaAir';
+import { Perbandingan } from './Perbandingan';
+import { useMenuAktif } from '@/components/layout/menu';
 import { Input } from './Input';
 import {
   area,
@@ -27,6 +30,7 @@ import {
   nama,
   pct,
   persen,
+  perubahanPoin,
   pesan,
   rekap,
   request,
@@ -38,20 +42,6 @@ import {
 import './style.css';
 
 function Rincian({ row, close }: { row: Laporan; close: () => void }) {
-  const h = hitung(row.data);
-  const lines: [string, number | null][] = [
-    ['Total masuk', h.masuk],
-    ['Transfer internal keluar', h.transfer],
-    ['Masuk bersih', h.input],
-    ['Tertagih bermeter', h.meter],
-    ['Tertagih tanpa meter', h.nonmeter],
-    ['Total tertagih', h.tagih],
-    ['Air tak berekening', h.nrw],
-    ['Konsumsi resmi tak tertagih', h.resmi],
-    ['Kehilangan air', h.hilang],
-    ['Estimasi kehilangan nonfisik', h.semu],
-    ['Estimasi kehilangan fisik', h.fisik],
-  ];
   return (
     <Dialog open onOpenChange={(v) => !v && close()}>
       <DialogContent className="nrw w-[96%] max-w-xl">
@@ -61,39 +51,7 @@ function Rincian({ row, close }: { row: Laporan; close: () => void }) {
             {nama(row.data)} · {bulanTeks(row.data.bulan)}
           </DialogDescription>
         </div>
-        <dl>
-          {lines.map(([k, v], i) => (
-            <div
-              key={k}
-              className={
-                'flex justify-between gap-3 py-1.5 ' +
-                ([2, 5, 6, 8, 10].includes(i) ? 'border-t font-semibold' : 'muted')
-              }
-            >
-              <dt>{k}</dt>
-              <dd>{v === null ? 'Belum tersedia' : m3(v) + ' m³'}</dd>
-            </div>
-          ))}
-        </dl>
-        <div className="calc">
-          <span>
-            ({m3(h.input)} − {m3(h.tagih)}) ÷ {m3(h.input)} × 100
-          </span>
-          <strong>{pct(h.rasio)}</strong>
-        </div>
-        <p className="muted">
-          Volume tertagih termasuk rekening yang belum dibayar. NRW mencakup konsumsi resmi tak tertagih dan kehilangan
-          air. Estimasi fisik adalah sisa setelah konsumsi resmi tak tertagih dan kehilangan nonfisik dikurangi dari
-          NRW.
-        </p>
-        <p className="border-t pt-3 break-words">
-          {row.data.acuan}
-          <br />
-          <small>
-            Versi {row.versi} · {row.petugas} ·{' '}
-            {new Date(row.waktu).toLocaleString('id-ID', { timeZone: 'Asia/Makassar' })} WITA
-          </small>
-        </p>
+        <NeracaAir row={row} />
       </DialogContent>
     </Dialog>
   );
@@ -120,8 +78,8 @@ function Ringkasan({
   const total = rekap(
     history.filter((r) => r.data.bulan >= tren[0].bulan && r.data.bulan <= row.data.bulan).map((r) => r.data),
   )!;
-  const last = tren.at(-2)?.rasio;
-  const delta = last == null ? null : Math.round((h.rasio - last) * 100) / 100;
+  const last = history.find((r) => r.data.bulan === geser(row.data.bulan, -1));
+  const delta = last ? perubahanPoin(h, hitung(last.data)) : null;
   const rincian: [string, number, string][] = [];
   if (h.resmi !== null) rincian.push(['Resmi tak tertagih', h.resmi, '#13a38a']);
   if (h.semu !== null) rincian.push(['Nonfisik (estimasi)', h.semu, '#ee9b36']);
@@ -288,6 +246,10 @@ function Ringkasan({
 const urut = (a: Laporan, b: Laporan) =>
   b.data.bulan.localeCompare(a.data.bulan) || nama(a.data).localeCompare(nama(b.data));
 export default function Nrw() {
+  const { href, halaman } = useMenuAktif();
+  const dma = href === '/nrw/dma';
+  const analisis = href === '/nrw/analisis';
+  const neraca = href === '/nrw/neraca';
   const [list, setList] = useState<Laporan[]>([]);
   const [scope, setScope] = useState('');
   const [bulan, setBulan] = useState('');
@@ -312,9 +274,10 @@ export default function Nrw() {
       });
     return () => ctrl.abort();
   }, [reload]);
-  const areas = new Map(list.map((r) => [area(r.data), nama(r.data)]));
-  const key = areas.has(scope) ? scope : areaAwal(list);
-  const history = list.filter((r) => area(r.data) === key);
+  const laporan = dma ? list.filter((r) => r.data.jenis === 'DMA') : list;
+  const areas = new Map(laporan.map((r) => [area(r.data), nama(r.data)]));
+  const key = areas.has(scope) ? scope : areaAwal(laporan);
+  const history = laporan.filter((r) => area(r.data) === key);
   const row = history.find((r) => r.data.bulan === bulan) ?? history[0];
   function selesai(rows: Laporan[]) {
     const keys = new Set(rows.map((r) => kunci(r.data)));
@@ -326,7 +289,7 @@ export default function Nrw() {
     toast.success(rows.length + ' laporan NRW tersimpan.');
   }
   const awal: Isian = {
-    jenis: row?.data.jenis ?? 'Cabang',
+    jenis: dma ? 'DMA' : row?.data.jenis ?? 'Cabang',
     wilayah: row?.data.wilayah ?? '',
     bulan: row && history[0].data.bulan < sekarang() ? geser(history[0].data.bulan, 1) : sekarang(),
     masuk: '',
@@ -341,14 +304,16 @@ export default function Nrw() {
     <div className="nrw page">
       <div className="bar">
         <div>
-          <h1>Air tak berekening</h1>
-          <p className="muted">Neraca air bulanan · Non-Revenue Water (NRW)</p>
+          <h1>{halaman}</h1>
+          <p className="muted">{dma ? 'District Metered Area · Zona layanan bermeter' :
+            analisis ? 'Perbandingan antarwilayah dalam lingkup yang sama' :
+            neraca ? 'Rekonsiliasi pasokan, konsumsi resmi dan kehilangan air' : 'Air tak berekening · Non-Revenue Water'}</p>
         </div>
         <div className="actions">
-          <button className="nb" disabled={loading || !!error} onClick={() => setDialog('impor')}>
+          {!dma && <button className="nb" disabled={loading || !!error} onClick={() => setDialog('impor')}>
             <FileUp />
             Impor Excel
-          </button>
+          </button>}
           <button className="nb main" disabled={loading || !!error} onClick={() => setDialog('baru')}>
             <Plus />
             Input laporan
@@ -367,11 +332,9 @@ export default function Nrw() {
       ) : !row ? (
         <section className="panel kosong">
           <Waves size={32} className="mx-auto text-primary" />
-          <h2>Belum ada laporan NRW</h2>
-          <p>
-            Pilih Input laporan untuk mencatat volume masuk, transfer antarunit dan volume tertagih. Untuk banyak bulan,
-            gunakan template di Impor Excel.
-          </p>
+          <h2>Belum ada laporan {dma ? 'DMA' : 'NRW'}</h2>
+          <p>{dma ? 'Pilih Input laporan untuk mencatat zona bermeter. Gunakan bacaan meter batas dan rekening pelanggan di zona yang sama.' :
+            'Pilih Input laporan untuk mencatat volume masuk, transfer antarunit dan volume tertagih. Untuk banyak bulan, gunakan template di Impor Excel.'}</p>
           <p className="muted">NRW (%) = (volume masuk bersih − volume tertagih) ÷ volume masuk bersih × 100</p>
         </section>
       ) : (
@@ -408,10 +371,21 @@ export default function Nrw() {
               {row.data.acuan} · v{row.versi}
             </p>
           </div>
-          <Ringkasan row={row} history={history} edit={() => setDialog('edit')} lihat={() => setDialog('lihat')} />
+          {neraca ? (
+            <section className="panel px-5 py-4">
+              <div className="bar mb-3">
+                <h2>{nama(row.data)} · {bulanTeks(row.data.bulan)}</h2>
+                <button className="nb" onClick={() => setDialog('edit')}><PencilLine /> Koreksi</button>
+              </div>
+              <NeracaAir row={row} />
+            </section>
+          ) : analisis || dma ? (
+            <Perbandingan list={laporan} pilihan={row.data} dma={dma}
+              pilih={(d) => { setScope(area(d)); setBulan(d.bulan); setLimit(6); }} />
+          ) : <Ringkasan row={row} history={history} edit={() => setDialog('edit')} lihat={() => setDialog('lihat')} />}
           <section className="panel riwayat">
             <div className="bar">
-              <h2>Riwayat bulanan</h2>
+              <h2>Riwayat bulanan · {nama(row.data)}</h2>
               <button className="nb" onClick={() => unduh(history).catch((e) => toast.error(pesan(e)))}>
                 <Download />
                 Ekspor Excel
@@ -475,6 +449,7 @@ export default function Nrw() {
       )}
       {dialog && dialog !== 'lihat' && (
         <Input
+          dma={dma}
           list={list}
           edit={dialog === 'edit' ? row : undefined}
           awal={dialog === 'edit' ? row.data : awal}

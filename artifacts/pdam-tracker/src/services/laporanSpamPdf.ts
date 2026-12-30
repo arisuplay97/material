@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { PDAM_LOGO_BASE64 } from './logoBase64';
 import {
+  volumeBak,
   DistribusiState,
   JENIS_SUMBER_LABEL,
   Produksi,
@@ -499,7 +500,7 @@ export function buatLaporanSpamPdf(opts: {
         l.bak.nama + (l.bak.isDemo ? ' (DEMO)' : ''),
         l.baca ? meterKeCmTeks(l.baca.tinggi) : '-',
         l.persen === null ? '-' : angka(l.persen, 1),
-        l.baca && l.baca.tinggi <= l.bak.tinggi ? angka(l.baca.tinggi * l.bak.luasDasar, 0) : '-',
+        l.baca && l.baca.tinggi <= l.bak.tinggi ? volumeBak(l.bak, l.baca.tinggi) : '-',
         l.baca ? statusBak(l.bak, l.baca.tinggi).label : 'Belum dicatat',
         t.length > 0 ? meterKeCmTeks(Math.min(...t)) : '-',
         t.length > 0 ? meterKeCmTeks(Math.max(...t)) : '-',

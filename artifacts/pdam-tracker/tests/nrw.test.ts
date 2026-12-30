@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hitung, validasi, rekap, persen, sekarang, geser, kunci } from '../../../api/_lib/neraca.ts';
+import { bandingkan, hitung, validasi, rekap, persen, sekarang, geser, kunci } from '../../../api/_lib/neraca.ts';
 import { moduleForPath, halamanAwal } from '../src/lib/access.ts';
 
 const data = {
@@ -77,4 +77,17 @@ test('Pergantian bulan WITA dan hak menu', () => {
     halamanAwal((m) => m === 'nrw'),
     '/nrw',
   );
+});
+
+test('perbandingan hanya sesama DMA sebulan, tanpa mengganti bulan kosong dengan nol', () => {
+  const zona = { ...data, jenis: 'DMA', masuk: '300', meter: '200', nonmeter: '0', transfer: '0', resmi: '', semu: '' };
+  const daftar = [data, zona, { ...zona, wilayah: 'Kopang', meter: '135' },
+    { ...zona, bulan: '2025-11', meter: '100' }, { ...zona, wilayah: 'Kopang', bulan: '2025-10' }];
+  const hasil = bandingkan(daftar.map((d) => ({ data: d, versi: 1, petugas: 'Uji', waktu: '' })), zona);
+  assert.equal(hasil.length, 2);
+  assert.equal(hasil[0].data.wilayah, 'Kopang');
+  assert.equal(hasil[0].delta, null);
+  assert.equal(hasil[1].h.fisik, null);
+  assert.equal(hasil[1].h.hilang, null);
+  assert.equal(hasil[1].delta, -33.33);
 });

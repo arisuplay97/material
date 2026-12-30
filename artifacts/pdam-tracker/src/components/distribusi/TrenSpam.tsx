@@ -441,7 +441,7 @@ export function TrenProduksi({
       <div className="px-5 pt-4">
         <h2 className="text-[14px] font-semibold">Produksi {bulanan ? 'per bulan' : 'per hari'}</h2>
         <p className={cn('text-[12.5px]', MUTED)}>
-          {produksi.length > 1 ? 'Jumlah ' + produksi.length + ' sumber, d' : 'D'}ibanding produksi kalau sumber mengalir sebesar kapasitasnya.
+          Estimasi volume dari {produksi.length} sumber · Garis abu-abu menunjukkan kapasitas maksimum.
         </p>
       </div>
 
@@ -467,7 +467,7 @@ export function TrenProduksi({
             {sorot !== null && <rect x={m.kiri + ruas * sorot} y={m.atas} width={ruas} height={h} className="fill-[#18181b] dark:fill-white" opacity=".045" />}
             {batang.map((b, i) => {
               const cx = m.kiri + ruas * (i + 0.5);
-              const penuh = b.cakupan >= 0.98;
+              const penuh = b.cakupan >= 1 - 1e-8;
               return (
                 <g key={b.kunci}>
                   {b.m3 !== null && (

@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { PDAM_LOGO_BASE64 } from './logoBase64';
-import { Bak, Pembacaan, angka, bertanda, meterKeCmTeks, selisihCm, dariBar, satuanLabel, statusBak } from '@/lib/distribusi';
+import { volumeBak, neraca, Bak, Pembacaan, angka, bertanda, meterKeCmTeks, selisihCm, dariBar, satuanLabel, statusBak } from '@/lib/distribusi';
 
 export type PeriodeLaporan = 'hari' | 'minggu' | 'bulan';
 
@@ -79,7 +79,7 @@ export function buatLaporanBakPdf(opts: {
   const u = satuanLabel(bak);
   const ringkas: [string, string][] = [
     ['Tinggi bak', `${meterKeCmTeks(bak.tinggi)} cm`],
-    ['Luas dasar', `${angka(bak.luasDasar, 0)} m²`],
+    ['Luas dasar', `${angka(bak.luasDasar, 2)} m²`],
     ['Batas bawah / atas', `${meterKeCmTeks(bak.batasBawah)} cm / ${meterKeCmTeks(bak.batasAtas)} cm`],
     ['Jumlah pembacaan', String(rows.length)],
   ];
@@ -148,16 +148,14 @@ export function buatLaporanBakPdf(opts: {
   const body = rows.map((r) => {
     const i = semua.indexOf(r);
     const prev = i > 0 ? semua[i - 1] : null;
-    const dh = prev ? r.tinggi - prev.tinggi : null;
-    const dms = prev ? new Date(r.waktu).getTime() - new Date(prev.waktu).getTime() : 0;
-    const laju = dh !== null && dms > 0 ? (dh * bak.luasDasar * 1000) / (dms / 1000) : null;
+    const n = neraca(bak, r, prev);
     return [
       tglJam(r.waktu),
       meterKeCmTeks(r.tinggi),
       r.tinggi > bak.tinggi ? '-' : angka((r.tinggi / bak.tinggi) * 100, 1),
-      r.tinggi > bak.tinggi ? '-' : angka(r.tinggi * bak.luasDasar, 0),
-      dh === null ? '-' : selisihCm(dh),
-      laju === null ? '-' : bertanda(laju, 1),
+      volumeBak(bak, r.tinggi),
+      n ? selisihCm(n.dh) : '-',
+      n ? bertanda(n.laju, 2) : '-',
       r.tekanan === null ? '-' : angka(dariBar(r.tekanan, bak)),
       statusBak(bak, r.tinggi).label,
       r.isDemo ? 'Data contoh (DEMO)' : r.petugas,

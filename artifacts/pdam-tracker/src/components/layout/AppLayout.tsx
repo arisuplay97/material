@@ -66,7 +66,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           )}
-          <main className="flex-1 overflow-y-auto relative bg-background">
+          <div className="flex-1 overflow-y-auto relative bg-background">
             {allowed ? (
               children
             ) : (
@@ -85,7 +85,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 </Link>
               </div>
             )}
-          </main>
+          </div>
         </SidebarInset>
       </div>
     </SidebarProvider>

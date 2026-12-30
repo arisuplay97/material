@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useSearch } from 'wouter';
 import { toast } from 'sonner';
 import { FileDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -20,7 +21,7 @@ import {
   produksiSumber,
   statusSumber,
   umurCatatanSumber,
-  useDistribusi,
+  useProduksi,
   waktuLokalSekarang,
   waktuTeks,
 } from '@/lib/distribusi';
@@ -72,8 +73,9 @@ export default function SumberAir() {
   const { user, can, bolehIsiSumber } = useAuth();
   const [rentang, setRentang] = useState(30);
   // Minimal 31 hari supaya catatan terakhir dan pembandingnya tetap ada di rentang pendek.
-  const { data, error, loading, muat } = useDistribusi(Math.max(31, rentang + 1));
-  const [pilih, setPilih] = useState<number | null>(null);
+  const { data, error, loading, muat } = useProduksi(Math.max(31, rentang + 1));
+  const search = useSearch();
+  const [pilih, setPilih] = useState<number | null>(() => Number(new URLSearchParams(search).get('id')) || null);
   const [debit, setDebit] = useState('');
   const [waktu, setWaktu] = useState(waktuLokalSekarang);
   const [catatan, setCatatan] = useState('');

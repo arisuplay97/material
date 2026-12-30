@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { TrenHuluHilir, TrenProduksi } from '@/components/distribusi/TrenSpam';
 import { DemoBadge, LoadState, MUTED, PAGE, PANEL, PageHeader, ROW, Stat, StatusDot, TD, TH } from '@/components/distribusi/parts';
 import {
+  volumeBak,
   JENIS_SUMBER_LABEL,
   TINGKAT_LABEL,
   TINGKAT_WARNA,
@@ -249,7 +250,7 @@ export default function HalamanSpam() {
                     <td className={TD}><div className="flex items-center gap-2 font-medium">{l.bak.nama}{l.bak.isDemo && <DemoBadge />}</div></td>
                     <td className={cn(TD, 'text-right tabular-nums')}>{l.baca ? meterKeCmTeks(l.baca.tinggi) + ' cm' : '-'}</td>
                     <td className={cn(TD, 'text-right tabular-nums')}>{l.persen === null ? '-' : angka(l.persen, 0) + '%'}</td>
-                    <td className={cn(TD, 'text-right tabular-nums')}>{l.baca && l.baca.tinggi <= l.bak.tinggi ? angka(l.baca.tinggi * l.bak.luasDasar, 0) + ' m³' : '-'}</td>
+                    <td className={cn(TD, 'text-right tabular-nums')}>{l.baca && l.baca.tinggi <= l.bak.tinggi ? volumeBak(l.bak, l.baca.tinggi) + ' m³' : '-'}</td>
                     <td className={TD}>{st ? <StatusDot tingkat={st.tingkat} label={st.label} /> : <Kosong>Belum dicatat</Kosong>}</td>
                     <td className={cn(TD, 'tabular-nums', MUTED)}>{l.baca ? waktuTeks(l.baca.waktu) : '-'}</td>
                   </tr>

@@ -192,7 +192,7 @@ export function pelangganValve(
 
 export type Tingkat = 'normal' | 'waspada' | 'terganggu';
 export type StatusSumber = 'Mati' | 'Turun' | 'Normal';
-export type StatusBak = 'Melebihi kapasitas' | 'Kritis' | 'Rendah' | 'Normal' | 'Hampir penuh';
+export type StatusBak = 'Melebihi kapasitas' | 'Kritis' | 'Rendah' | 'Normal' | 'Hampir penuh' | 'Penuh';
 
 export const TINGKAT_LABEL: Record<Tingkat, string> = {
   normal: 'Normal',
@@ -300,8 +300,15 @@ export function waktuTeks(iso: string): string {
   });
 }
 
+export function volumeBak(bak: Bak, tinggi: number): string {
+  if (!(tinggi >= 0 && tinggi <= bak.tinggi && bak.luasDasar > 0)) return '–';
+  const m3 = tinggi * bak.luasDasar;
+  return m3 > 0 && m3 < 0.001 ? '<0,001' : m3.toLocaleString('id-ID', { maximumFractionDigits: 3 });
+}
+
 export function statusBak(bak: Bak, tinggi: number): { label: StatusBak; tingkat: Tingkat } {
   if (tinggi > bak.tinggi) return { label: 'Melebihi kapasitas', tingkat: 'waspada' };
+  if (tinggi === bak.tinggi) return { label: 'Penuh', tingkat: 'waspada' };
   if (tinggi === 0 || tinggi < bak.batasBawah / 2) return { label: 'Kritis', tingkat: 'terganggu' };
   if (tinggi < bak.batasBawah) return { label: 'Rendah', tingkat: 'waspada' };
   if (tinggi > bak.batasAtas) return { label: 'Hampir penuh', tingkat: 'waspada' };
@@ -353,13 +360,15 @@ export interface Neraca {
 }
 
 export function neraca(bak: Bak, terakhir: Pembacaan, sebelumnya: Pembacaan | null): Neraca | null {
-  if (!sebelumnya || terakhir.tinggi > bak.tinggi || sebelumnya.tinggi > bak.tinggi) return null;
-  const dh = terakhir.tinggi - sebelumnya.tinggi;
+  if (!sebelumnya || sebelumnya.isDemo !== terakhir.isDemo || !(bak.luasDasar > 0)) return null;
+  if (![terakhir, sebelumnya].every((r) => r.bakId === bak.id && r.tinggi >= 0 && r.tinggi <= bak.tinggi)) return null;
+  // Selisih pada resolusi sensor/input (0,01 cm), termasuk tepat di ambang stabil.
+  const dh = Math.round((terakhir.tinggi - sebelumnya.tinggi) * 10000) / 10000;
   const dv = dh * bak.luasDasar;
   const dms = new Date(terakhir.waktu).getTime() - new Date(sebelumnya.waktu).getTime();
   if (!(dms > 0)) return null;
   const laju = (dv * 1000) / (dms / 1000);
-  const arah = laju > 0.3 ? 'naik' : laju < -0.3 ? 'turun' : 'stabil';
+  const arah = Math.abs(laju) <= 0.3 + 1e-12 ? 'stabil' : laju > 0 ? 'naik' : 'turun';
   const sisa = laju > 0 ? (bak.tinggi - terakhir.tinggi) * bak.luasDasar : terakhir.tinggi * bak.luasDasar;
   const jamSampaiBatas = arah === 'stabil' ? null : sisa / (Math.abs(laju) * 3.6);
   const keAmbang = laju > 0 ? bak.batasAtas - terakhir.tinggi : terakhir.tinggi - bak.batasBawah;
@@ -797,6 +806,9 @@ async function request(url: string, init?: RequestInit) {
   return data;
 }
 
+export const ambilFormBak = (signal: AbortSignal): Promise<{ bak: Bak[]; terakhir: Pembacaan[] }> =>
+  request('/api/distribusi?form=bak', { signal });
+
 export const ambilDistribusi = async (hari: number, signal?: AbortSignal): Promise<DistribusiState> => {
   const hasil = await request(`/api/distribusi?hari=${hari}`, {signal});
   return {
@@ -822,8 +834,15 @@ export const kirimDistribusi = async (action: 'pembacaan' | 'valve' | 'sumber' |
   return result;
 };
 
-export function useDistribusi(hari: number, aktif = true) {
-  const [data, setData] = useState<DistribusiState | null>(null);
+type DataProduksi = Pick<DistribusiState, 'sumber' | 'sumberArsip' | 'sumberInputs' | 'sumberSebelum' | 'sumberTerakhir' | 'bak'>;
+const ambilProduksi = (hari: number, signal: AbortSignal): Promise<DataProduksi> =>
+  request(`/api/distribusi?bagian=produksi&hari=${hari}`, { signal });
+
+export const useProduksi = (hari: number) => useData(hari, true, ambilProduksi);
+export const useDistribusi = (hari: number, aktif = true) => useData(hari, aktif, ambilDistribusi);
+
+function useData<T>(hari: number, aktif: boolean, ambil: (hari: number, signal: AbortSignal) => Promise<T>) {
+  const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(aktif);
 
@@ -847,7 +866,7 @@ export function useDistribusi(hari: number, aktif = true) {
           return;
         }
       }
-      const hasil = await ambilDistribusi(hari, signal);
+      const hasil = await ambil(hari, signal);
       if (signal.aborted) return;
       versi.current = typeof (hasil as { versi?: unknown }).versi === 'string' ? ((hasil as { versi?: string }).versi ?? null) : null;
       setData(hasil);
@@ -861,7 +880,7 @@ export function useDistribusi(hari: number, aktif = true) {
         setLoading(false);
       }
     }
-  }, [hari]);
+  }, [hari, ambil]);
 
   useEffect(() => {
     if (!aktif) return;

@@ -6,6 +6,7 @@ import { PanelValveTv } from './PanelValveTv';
 import { NotifikasiBak } from './NotifikasiBak';
 import { useAuth } from '@/contexts/AuthContext';
 import {
+  volumeBak,
   Bak,
   DistribusiState,
   JENIS_SUMBER_LABEL,
@@ -235,7 +236,7 @@ function semuaPeringatan(d: DistribusiState, kini: number): Peringatan[] {
         tingkat: diag.bakStatus.tingkat,
         lokasi: bak.nama,
         judul: 'Bak ' + diag.bakStatus.label.toLowerCase(),
-        detail: 'Tinggi air ' + meterKeCmTeks(baca.tinggi) + ' cm, ' + (baca.tinggi > bak.tinggi
+        detail: 'Tinggi air ' + meterKeCmTeks(baca.tinggi) + ' cm, ' + (baca.tinggi >= bak.tinggi
           ? 'kapasitas ' + meterKeCmTeks(bak.tinggi)
           : baca.tinggi > bak.batasAtas ? 'batas atas ' + meterKeCmTeks(bak.batasAtas) : 'batas bawah ' + meterKeCmTeks(bak.batasBawah)) + ' cm',
       });
@@ -538,7 +539,7 @@ export default function ModeTv() {
                       <dt>Isi</dt>
                       <dd>{baca.tinggi > bak.tinggi ? '–' : Math.round((baca.tinggi / bak.tinggi) * 100) + '%'}</dd>
                       <dt>Volume</dt>
-                      <dd>{baca.tinggi > bak.tinggi ? '–' : angka(baca.tinggi * bak.luasDasar, 0) + ' m³'}</dd>
+                      <dd>{volumeBak(bak, baca.tinggi) + ' m³'}</dd>
                       {laju && (
                         <>
                           <dt>Arah</dt>
@@ -547,7 +548,7 @@ export default function ModeTv() {
                             {laju.arah === 'turun' && <ArrowDown strokeWidth={2.5} />}
                             {laju.arah === 'stabil' ? 'Stabil' : angka(Math.abs(laju.laju), 1) + ' L/detik'}
                           </dd>
-                          {laju.jamSampaiBatas !== null && laju.jamSampaiBatas < 72 && (
+                          {laju.jamSampaiBatas !== null && laju.jamSampaiBatas > 0 && laju.jamSampaiBatas < 72 && (
                             <>
                               <dt>{laju.arah === 'naik' ? 'Penuh' : 'Habis'}</dt>
                               <dd>{perkiraanTeks(laju, baca.waktu)}</dd>

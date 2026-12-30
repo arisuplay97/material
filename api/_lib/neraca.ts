@@ -104,3 +104,23 @@ export function rekap(data: Isian[]) {
   }
   return { input, nrw, rasio: persen(nrw, input) };
 }
+
+// Selisih poin persentase dibulatkan sekali setelah mengurangkan rasio asli.
+export function perubahanPoin(h: ReturnType<typeof hitung>, lalu: ReturnType<typeof hitung>) {
+  const pembilang = BigInt(h.nrw) * BigInt(lalu.input) - BigInt(lalu.nrw) * BigInt(h.input);
+  const penyebut = BigInt(h.input) * BigInt(lalu.input);
+  const mutlak = pembilang < 0n ? -pembilang : pembilang;
+  const nilai = Number((mutlak * 20000n + penyebut) / (2n * penyebut)) / 100;
+  return pembilang < 0n && nilai ? -nilai : nilai;
+}
+
+export function bandingkan(list: Laporan[], pilihan: Isian) {
+  const bulanLalu = geser(pilihan.bulan, -1);
+  const lingkup = list.filter((r) => r.data.jenis === pilihan.jenis);
+  const lalu = new Map(lingkup.filter((r) => r.data.bulan === bulanLalu).map(({ data }) => [area(data), data]));
+  return lingkup.filter((r) => r.data.bulan === pilihan.bulan).map(({ data }) => {
+    const h = hitung(data);
+    const sebelum = lalu.get(area(data));
+    return { data, h, delta: sebelum ? perubahanPoin(h, hitung(sebelum)) : null };
+  }).sort((a, b) => b.h.nrw / b.h.input - a.h.nrw / a.h.input || b.h.nrw - a.h.nrw);
+}

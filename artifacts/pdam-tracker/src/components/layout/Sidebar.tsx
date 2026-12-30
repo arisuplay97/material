@@ -1,416 +1,205 @@
-import React, { useState } from 'react';
-import { useAuth } from '@/contexts/AuthContext';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
+import { ChevronDown, ChevronsUpDown, LogOut, PanelLeft, Search } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 import {
-  Home,
-  Globe,
-  Activity,
-  Droplets,
-  ChartNoAxesCombined,
-  Database,
-  LogOut,
-  Lock,
-  Search,
-  ChevronRight,
-  ChevronDown,
-  ChevronsUpDown,
-  PanelLeft,
-  MapPinned,
-  TriangleAlert,
-  Copy,
-  Network,
-  Waves,
-  Gauge,
-  SlidersHorizontal,
-  Workflow,
-  Stethoscope,
-  History,
-  MonitorPlay,
-  type LucideIcon,
-} from 'lucide-react';
-import {
-  Sidebar as SidebarPrimitive,
+  Sidebar as Panel,
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubItem,
   useSidebar,
 } from '@/components/ui/sidebar';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { ROLE_LABEL } from '@/lib/privacy';
 import { cn } from '@/lib/utils';
-
-/**
- * Exact Cloudflare Dashboard Sidebar (matching Reference Image 1):
- * - Top account switcher bar: Logo (no box) + Account name + ChevronsUpDown
- * - Quick search input with "Ctrl K" right below header
- * - Expandable tree group with vertical hairline on left (like "Domains -> Overview, Registrations, Transfers")
- * - Soft grey active pill (#f4f4f5), thin neutral grey icons (#71717a), dark text (#18181b), zero blue active background
- * - Section label ("Operasional") in normal sentence case 12px grey
- * - Bottom bar with PanelLeft collapse icon on the left
- */
-/** Satu baris submenu: ikon, label, dan penanda halaman aktif. */
-function MenuAnak({
-  href,
-  aktif,
-  ikon: Ikon,
-  label,
-  onClick,
-}: {
-  href: string;
-  aktif: boolean;
-  ikon: LucideIcon;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <Link href={href} onClick={onClick}>
-      <div
-        aria-current={aktif ? 'page' : undefined}
-        className={cn(
-          'group/anak flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer',
-          aktif
-            ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-            : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/60 dark:hover:bg-zinc-800/50 font-normal',
-        )}
-      >
-        <Ikon
-          className={cn(
-            'h-[15px] w-[15px] shrink-0 transition-colors',
-            aktif
-              ? 'text-primary'
-              : 'text-[#a1a1aa] group-hover/anak:text-[#52525b] dark:text-zinc-500 dark:group-hover/anak:text-zinc-300',
-          )}
-          strokeWidth={1.75}
-        />
-        <span className="truncate">{label}</span>
-      </div>
-    </Link>
-  );
-}
+import { operasional, sistem, utama, useMenuAktif } from './menu';
 
 export function Sidebar() {
-  const { user, logout, can } = useAuth();
-  const [location, setLocation] = useLocation();
-  const { toggleSidebar, isMobile, setOpenMobile } = useSidebar();
-  const isAdmin = can('master');
-  const [gisExpanded, setGisExpanded] = useState(true);
-  const [distExpanded, setDistExpanded] = useState(true);
-  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const { user, can, logout } = useAuth();
+  const [, navigate] = useLocation();
+  const { state, toggleSidebar, isMobile, setOpenMobile } = useSidebar();
+  const { menu, href } = useMenuAktif();
+  const [open, setOpen] = useState(menu?.href);
+  const compact = !isMobile && state === 'collapsed';
+  useEffect(() => setOpen(menu?.href), [menu, href]);
 
-  const roleText = user?.role ? ROLE_LABEL[user.role] : 'Petugas';
+  function closeMobile() {
+    if (isMobile) setOpenMobile(false);
+  }
 
-  const handleNavClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-  };
+  function cariPelanggan() {
+    closeMobile();
+    if (href !== '/dashboard') navigate('/dashboard');
+    window.setTimeout(() => document.getElementById('dashboard-search-input')?.focus(), 150);
+  }
 
-  const isDashboard = location === '/dashboard' || location === '/';
-  const isGis = location.startsWith('/gis');
-  const isCorrection = location.startsWith('/data-correction');
-  const isNrw = location === '/nrw';
-  const isDist = location.startsWith('/distribusi');
-  const isSettings = location.startsWith('/settings');
+  function section(items: typeof utama, title?: string) {
+    const visible = items.filter((item) => !item.access || can(item.access));
+    if (!visible.length) return null;
+    return (
+      <nav aria-label={title ?? 'Utama'}>
+        {title && !compact && <p className="mb-1.5 px-2.5 text-xs font-medium text-muted-foreground">{title}</p>}
+        <SidebarMenu className="gap-1">
+          {visible.map((item) => {
+            const active = menu === item;
+            const expanded = !compact && open === item.href;
+            const icon = <item.icon className={active ? 'text-primary' : 'text-muted-foreground'} strokeWidth={1.7} />;
+            const button = {
+              tooltip: item.label,
+              className: 'h-10 md:h-9 gap-3 px-2.5 text-[13.5px] rounded-lg cursor-pointer',
+            };
+            return (
+              <SidebarMenuItem key={item.href}>
+                {item.children ? (
+                  <>
+                    <SidebarMenuButton
+                      {...button}
+                      type="button"
+                      aria-label={item.label}
+                      aria-expanded={expanded}
+                      isActive={active && !expanded}
+                      onClick={() => {
+                        if (compact) toggleSidebar();
+                        setOpen(expanded ? undefined : item.href);
+                      }}
+                    >
+                      {icon}
+                      {!compact && (
+                        <>
+                          <span className={active ? 'font-medium' : ''}>{item.label}</span>
+                          <ChevronDown
+                            className={cn(
+                              'ml-auto text-muted-foreground transition-transform',
+                              !expanded && '-rotate-90',
+                            )}
+                          />
+                        </>
+                      )}
+                    </SidebarMenuButton>
+                    {expanded && (
+                      <SidebarMenuSub className="mr-0 ml-[18px] gap-0.5 pr-0">
+                        {item.children
+                          .filter((link) => !link.internal || !user?.tamu)
+                          .map((link) => (
+                            <SidebarMenuSubItem key={link.href}>
+                              <Link
+                                href={link.href}
+                                onClick={closeMobile}
+                                aria-current={link.href === href ? 'page' : undefined}
+                                className={cn(
+                                  'flex items-center gap-2.5 h-10 md:h-9 rounded-lg px-2.5 text-[13px] hover:bg-muted',
+                                  link.href === href &&
+                                    'bg-blue-50 text-blue-700 font-medium dark:bg-blue-950/60 dark:text-blue-300',
+                                )}
+                              >
+                                <link.icon
+                                  className={cn('size-[15px] shrink-0', link.href !== href && 'text-muted-foreground')}
+                                  strokeWidth={1.7}
+                                />
+                                <span>{link.label}</span>
+                              </Link>
+                            </SidebarMenuSubItem>
+                          ))}
+                      </SidebarMenuSub>
+                    )}
+                  </>
+                ) : (
+                  <SidebarMenuButton {...button} asChild isActive={active}>
+                    <Link
+                      href={item.href}
+                      aria-label={item.label}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={closeMobile}
+                    >
+                      {icon}
+                      {!compact && <span>{item.label}</span>}
+                    </Link>
+                  </SidebarMenuButton>
+                )}
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      </nav>
+    );
+  }
 
   return (
-    <SidebarPrimitive
-      collapsible="icon"
-      className="z-50 border-r border-[#e5e7eb] dark:border-zinc-800 bg-white dark:bg-zinc-900 select-none"
-    >
-      {/* 1. Top Account Header (Cloudflare Reference: Logo + Account Name + ChevronsUpDown) */}
-      <SidebarHeader className="h-14 justify-center border-b border-[#e5e7eb] dark:border-zinc-800 px-3.5 relative">
-        <button
-          type="button"
-          onClick={() => setShowAccountMenu((v) => !v)}
-          className="flex items-center justify-between w-full gap-2.5 rounded-lg py-1.5 px-1.5 hover:bg-[#f4f4f5] dark:hover:bg-zinc-800 transition-colors cursor-pointer text-left group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/slip.png"
-              alt="PDAM"
-              className="h-6 w-6 shrink-0 object-contain"
-            />
-            <span className="truncate text-[13.5px] font-medium text-[#18181b] dark:text-zinc-100 group-data-[collapsible=icon]:hidden">
-              {user?.name || 'PDAM Tirta Ardhia'}
-            </span>
-          </div>
-          <ChevronsUpDown className="h-3.5 w-3.5 text-[#71717a] shrink-0 group-data-[collapsible=icon]:hidden" />
-        </button>
-
-        {/* Dropdown Account Menu */}
-        {showAccountMenu && (
-          <div className="absolute top-13 left-3 right-3 z-50 rounded-lg border border-[#e4e4e7] dark:border-zinc-700 bg-white dark:bg-zinc-900 p-1.5 shadow-lg text-[12.5px] space-y-1">
-            <div className="px-2.5 py-1.5 border-b border-[#f4f4f5] dark:border-zinc-800">
-              <div className="font-medium text-[#18181b] dark:text-zinc-100 truncate">
-                PDAM Tirta Ardhia Rinjani
-              </div>
-              <div className="text-[11.5px] text-[#71717a] truncate">
-                {roleText} • Kab. Lombok Tengah
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAccountMenu(false);
-                logout();
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-[#dc2626] hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Keluar akun</span>
-            </button>
-          </div>
-        )}
+    <Panel collapsible="icon" className="z-50 select-none">
+      <SidebarHeader className="h-16 justify-center border-b">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className="flex items-center gap-2.5 px-1.5 py-1 rounded-lg hover:bg-muted group-data-[collapsible=icon]:px-1"
+            aria-label="Menu akun"
+          >
+            <img src="/slip.png" alt="PDAM" className={cn('object-contain', compact ? 'size-6' : 'size-8')} />
+            {!compact && (
+              <>
+                <span className="min-w-0 text-left">
+                  <span className="block truncate text-sm font-semibold tracking-tight">Tirta Ardhia Rinjani</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">WebGIS Operasional</span>
+                </span>
+                <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
+              </>
+            )}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="z-[2100]">
+            <DropdownMenuLabel>
+              {user?.name} · {user && ROLE_LABEL[user.role]}
+            </DropdownMenuLabel>
+            <DropdownMenuItem onSelect={logout}>
+              <LogOut /> Keluar akun
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </SidebarHeader>
-
-      {/* 2. Sidebar Body */}
-      <SidebarContent className="px-3 py-3.5 space-y-4">
-        {/* Quick Search Bar (Cloudflare Reference: "Quick search... Ctrl K") */}
-        <div className="group-data-[collapsible=icon]:hidden">
+      <SidebarContent className="gap-5 px-3 py-4 group-data-[collapsible=icon]:px-2">
+        {!compact && (
           <button
             type="button"
-            onClick={() => {
-              const el = document.getElementById('dashboard-search-input');
-              if (el) {
-                el.focus();
-              } else {
-                setLocation('/dashboard');
-                if (isMobile) setOpenMobile(false);
-                setTimeout(() => {
-                  document.getElementById('dashboard-search-input')?.focus();
-                }, 120);
-              }
-            }}
-            className="flex h-9 w-full items-center justify-between rounded-lg border border-[#e4e4e7] dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 text-[13px] text-[#a1a1aa] hover:border-[#d4d4d8] transition-colors cursor-text"
+            onClick={cariPelanggan}
+            className="flex h-9 shrink-0 items-center gap-2 rounded-lg border px-3 text-[13px] text-muted-foreground hover:bg-muted"
           >
-            <span className="flex items-center gap-2.5 truncate">
-              <Search className="h-3.5 w-3.5 text-[#a1a1aa] shrink-0" strokeWidth={1.75} />
-              <span>Quick search...</span>
-            </span>
-            <span className="text-[11.5px] text-[#a1a1aa] font-normal shrink-0">
-              Ctrl K
-            </span>
+            <Search size={15} /> Cari pelanggan
           </button>
-        </div>
-
-        {/* Primary Navigation Group */}
-        <SidebarMenu className="gap-0.5">
-          {/* Account home -> Ringkasan utama */}
-          <SidebarMenuItem>
-            <Link href="/dashboard" onClick={handleNavClick}>
-              <div
-                className={cn(
-                  'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
-                  isDashboard
-                    ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                    : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
-                )}
-              >
-                <Home className={cn('h-4 w-4 shrink-0 transition-colors', isDashboard ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
-                <span className="truncate group-data-[collapsible=icon]:hidden">Ringkasan utama</span>
-              </div>
-            </Link>
-          </SidebarMenuItem>
-
-          {/* Expandable Tree Item (Cloudflare "Domains -> Overview, Registrations, Transfers" pattern) */}
-          {can('peta') && (
-          <SidebarMenuItem>
-            <button
-              type="button"
-              onClick={() => {
-                if (isMobile) {
-                  setLocation('/gis');
-                  setOpenMobile(false);
-                } else {
-                  setGisExpanded((v) => !v);
-                  if (!isGis) setLocation('/gis');
-                }
-              }}
-              className={cn(
-                'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
-                isGis && !gisExpanded
-                  ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                  : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
-              )}
-            >
-              <Globe className={cn('h-4 w-4 shrink-0 transition-colors', isGis ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
-              <span className="truncate group-data-[collapsible=icon]:hidden">Pemetaan GIS</span>
-              <ChevronDown
-                className={cn(
-                  'ml-auto h-3.5 w-3.5 text-[#71717a] transition-transform duration-150 group-data-[collapsible=icon]:hidden',
-                  !gisExpanded && '-rotate-90',
-                )}
-                strokeWidth={1.75}
-              />
-            </button>
-
-            {/* Sub-menu with left vertical line (Cloudflare Tree Style) */}
-            {gisExpanded && (
-              <div className="ml-[18px] mt-0.5 pl-2.5 border-l border-[#e4e4e7] dark:border-zinc-800 space-y-0.5 group-data-[collapsible=icon]:hidden">
-                <MenuAnak href="/gis" aktif={isGis && !window.location.search.includes('kual=')} ikon={MapPinned} label="Peta sebaran" onClick={handleNavClick} />
-                {!user?.tamu && (
-                  <>
-                    <MenuAnak href="/gis?kual=anomaly" aktif={isGis && window.location.search.includes('kual=anomaly')} ikon={TriangleAlert} label="Anomali batas" onClick={handleNavClick} />
-                    <MenuAnak href="/gis?kual=colocation" aktif={isGis && window.location.search.includes('kual=colocation')} ikon={Copy} label="Titik dobel" onClick={handleNavClick} />
-                  </>
-                )}
-              </div>
-            )}
-          </SidebarMenuItem>
-          )}
-
-          {/* Observability -> Koreksi data (with Cloudflare dashed "New" pill) */}
-          {can('koreksi') && (
-          <SidebarMenuItem>
-            <Link href="/data-correction" onClick={handleNavClick}>
-              <div
-                className={cn(
-                  'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
-                  isCorrection
-                    ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                    : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
-                )}
-              >
-                <Activity className={cn('h-4 w-4 shrink-0 transition-colors', isCorrection ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
-                <span className="truncate group-data-[collapsible=icon]:hidden">Koreksi data</span>
-                <span className="rounded-full border border-dashed border-[#d4d4d8] dark:border-zinc-700 px-2 py-0.2 text-[11px] font-medium text-[#18181b] dark:text-zinc-200 group-data-[collapsible=icon]:hidden">
-                  Audit
-                </span>
-                <ChevronRight className="ml-auto h-3.5 w-3.5 text-[#a1a1aa] group-data-[collapsible=icon]:hidden" strokeWidth={1.75} />
-              </div>
-            </Link>
-          </SidebarMenuItem>
-          )}
-
-          {can('distribusi') && (
-          <SidebarMenuItem>
-            <button
-              type="button"
-              onClick={() => {
-                if (isMobile) {
-                  setLocation('/distribusi/monitoring');
-                  setOpenMobile(false);
-                } else {
-                  setDistExpanded((v) => !v);
-                  if (!isDist) setLocation('/distribusi/monitoring');
-                }
-              }}
-              className={cn(
-                'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
-                isDist && !distExpanded
-                  ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                  : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
-              )}
-            >
-              <Droplets className={cn('h-4 w-4 shrink-0 transition-colors', isDist ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
-              <span className="truncate group-data-[collapsible=icon]:hidden">Distribusi</span>
-              <ChevronDown
-                className={cn(
-                  'ml-auto h-3.5 w-3.5 text-[#71717a] transition-transform duration-150 group-data-[collapsible=icon]:hidden',
-                  !distExpanded && '-rotate-90',
-                )}
-                strokeWidth={1.75}
-              />
-            </button>
-            {distExpanded && (
-              <div className="ml-[18px] mt-0.5 pl-2.5 border-l border-[#e4e4e7] dark:border-zinc-800 space-y-0.5 group-data-[collapsible=icon]:hidden">
-                <MenuAnak href="/distribusi/spam" aktif={location.startsWith('/distribusi/spam')} ikon={Network} label="SPAM" onClick={handleNavClick} />
-                <MenuAnak href="/distribusi/sumber" aktif={location.startsWith('/distribusi/sumber')} ikon={Waves} label="Sumber air" onClick={handleNavClick} />
-                <MenuAnak href="/distribusi/monitoring" aktif={location.startsWith('/distribusi/monitoring')} ikon={Gauge} label="Monitoring bak" onClick={handleNavClick} />
-                <MenuAnak href="/distribusi/valve" aktif={location.startsWith('/distribusi/valve')} ikon={SlidersHorizontal} label="Valve" onClick={handleNavClick} />
-                <MenuAnak href="/distribusi/alur" aktif={location.startsWith('/distribusi/alur')} ikon={Workflow} label="Alur distribusi" onClick={handleNavClick} />
-                <MenuAnak href="/distribusi/diagnosis" aktif={location.startsWith('/distribusi/diagnosis')} ikon={Stethoscope} label="Diagnosis distribusi" onClick={handleNavClick} />
-                <MenuAnak href="/distribusi/riwayat" aktif={location.startsWith('/distribusi/riwayat')} ikon={History} label="Riwayat input" onClick={handleNavClick} />
-                <MenuAnak href="/tv" aktif={location.startsWith('/tv')} ikon={MonitorPlay} label="Mode TV" onClick={handleNavClick} />
-              </div>
-            )}
-          </SidebarMenuItem>
-          )}
-          {can('nrw') && (
-            <SidebarMenuItem>
-              <Link href="/nrw" onClick={handleNavClick} aria-current={isNrw ? 'page' : undefined}
-                title="NRW" aria-label="NRW"
-                className={cn(
-                  'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
-                  isNrw ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium' : 'hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50',
-                )}>
-                <ChartNoAxesCombined className={cn('h-4 w-4 shrink-0', isNrw ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
-                <span className="group-data-[collapsible=icon]:hidden">NRW</span>
-              </Link>
-            </SidebarMenuItem>
-          )}
-        </SidebarMenu>
-
-        {/* Secondary Section ("Build" in Cloudflare Reference -> "Sistem & data") */}
-        {!user?.tamu && (
-        <div className="space-y-1">
-          <p className="px-2.5 text-[12px] font-normal text-[#71717a] group-data-[collapsible=icon]:hidden">
-            Sistem &amp; data
-          </p>
-          <SidebarMenu className="gap-0.5">
-            <SidebarMenuItem>
-              {!isAdmin ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div className="flex h-9 cursor-not-allowed items-center gap-3 rounded-lg px-2.5 text-[13.5px] text-[#a1a1aa] group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
-                      <Database className="h-4 w-4 shrink-0 text-[#a1a1aa]" strokeWidth={1.65} />
-                      <span className="truncate group-data-[collapsible=icon]:hidden">Master &amp; database</span>
-                      <Lock className="ml-auto h-3.5 w-3.5 text-[#d4d4d8] group-data-[collapsible=icon]:hidden" />
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent side="right" className="text-xs">
-                    Perlu akses Master & database
-                  </TooltipContent>
-                </Tooltip>
-              ) : (
-                <Link href="/settings" onClick={handleNavClick}>
-                  <div
-                    className={cn(
-                      'flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] transition-colors cursor-pointer group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0',
-                      isSettings
-                        ? 'bg-[#f4f4f5] dark:bg-zinc-800 font-medium text-[#18181b] dark:text-zinc-100'
-                        : 'text-[#18181b] dark:text-zinc-300 hover:bg-[#f4f4f5]/70 dark:hover:bg-zinc-800/50 font-normal',
-                    )}
-                  >
-                    <Database className={cn('h-4 w-4 shrink-0 transition-colors', isSettings ? 'text-primary' : 'text-[#71717a]')} strokeWidth={1.65} />
-                    <span className="truncate group-data-[collapsible=icon]:hidden">Master &amp; database</span>
-                    <ChevronRight className="ml-auto h-3.5 w-3.5 text-[#a1a1aa] group-data-[collapsible=icon]:hidden" strokeWidth={1.75} />
-                  </div>
-                </Link>
-              )}
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </div>
         )}
+        {section(utama)}
+        {section(operasional, 'Operasional')}
+        {section(sistem, 'Sistem & data')}
       </SidebarContent>
-
-      {/* 3. Bottom Footer Bar (Cloudflare Reference: PanelLeft collapse button on bottom-left) */}
-      <SidebarFooter className="h-12 justify-center border-t border-[#e5e7eb] dark:border-zinc-800 px-3.5">
-        <div className="flex items-center justify-between w-full group-data-[collapsible=icon]:justify-center">
+      <SidebarFooter className="h-12 flex-row items-center justify-between border-t">
+        {!isMobile && (
           <button
             id="sidebar-edge-toggle"
             type="button"
             onClick={toggleSidebar}
             aria-label="Toggle sidebar"
-            title="Sembunyikan / tampilkan sidebar"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#52525b] dark:text-zinc-400 hover:bg-[#f4f4f5] dark:hover:bg-zinc-800 hover:text-[#18181b] dark:hover:text-zinc-100 transition-colors cursor-pointer"
+            className="rounded-lg p-2 hover:bg-muted"
           >
-            <PanelLeft className="h-4 w-4" strokeWidth={1.65} />
+            <PanelLeft size={16} />
           </button>
-
+        )}
+        {!compact && (
           <button
             type="button"
             onClick={logout}
-            title="Keluar"
-            className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-[#71717a] hover:bg-[#f4f4f5] dark:hover:bg-zinc-800 hover:text-[#18181b] dark:hover:text-zinc-100 transition-colors cursor-pointer group-data-[collapsible=icon]:hidden"
+            className="flex items-center gap-2 rounded-lg p-2 text-xs hover:bg-muted"
           >
-            <LogOut className="h-3.5 w-3.5" strokeWidth={1.65} />
-            <span>Keluar</span>
+            <LogOut size={15} /> Keluar
           </button>
-        </div>
+        )}
       </SidebarFooter>
-    </SidebarPrimitive>
+    </Panel>
   );
 }

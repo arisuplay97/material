@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { UserProfile } from '@/types/pdam';
-import type { ModuleKey } from '@/lib/access';
-import { pdamService } from '@/services/pdamDataService';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { khususBak, type ModuleKey } from '@/lib/access';
 
 /**
  * Sesi dikelola server lewat cookie httpOnly (/api/auth).
@@ -14,6 +14,7 @@ type LoginResult = { ok: true } | { ok: false; error: string };
 interface AuthContextType {
   user: UserProfile | null;
   loading: boolean;
+  inputBakSaja: boolean;
   login: (username: string, password: string) => Promise<LoginResult>;
   /** Masuk tanpa akun; hanya dashboard, peta sebaran, dan koreksi data. */
   loginCepat: () => Promise<LoginResult>;
@@ -90,9 +91,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Data pelanggan hanya bisa diambil setelah login, jadi sinkronkan saat sesi aktif.
   const userId = user?.id;
+  const inputBakSaja = useIsMobile() && khususBak(user);
   useEffect(() => {
-    if (userId) pdamService.syncFromCloud().catch(() => {});
-  }, [userId]);
+    if (!userId || inputBakSaja) return;
+    import('@/services/pdamDataService').then(({ pdamService }) => pdamService.syncFromCloud()).catch(() => {});
+  }, [userId, inputBakSaja]);
 
   const login = useCallback<AuthContextType['login']>(async (username, password) => {
     try {
@@ -146,8 +149,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ user, loading, login, loginCepat, aksesCepat, logout, can, bolehIsiSumber, bolehIsiBak }),
-    [user, loading, login, loginCepat, aksesCepat, logout, can, bolehIsiSumber, bolehIsiBak],
+    () => ({ user, loading, inputBakSaja, login, loginCepat, aksesCepat, logout, can, bolehIsiSumber, bolehIsiBak }),
+    [user, loading, inputBakSaja, login, loginCepat, aksesCepat, logout, can, bolehIsiSumber, bolehIsiBak],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,9 +1,11 @@
+import { ringkasan } from '../src/pages/produksi/ringkasan.ts';
 import { grupTv, perubahanBak } from '../src/lib/distribusi-tv.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   awalTampil,
   cmKeMeter,
+  BAR_PER_METER, dariBar, keBar, volumeBak,
   rekomendasi, ketidakcocokan,
   meterKeCmTeks,
   daftarSpam,
@@ -419,4 +421,54 @@ test('laporan SPAM tetap ditandai bila hanya catatan debit yang demo', () => {
   data.sumber = [sumber];
   data.sumberInputs = [{ ...debit(1, JAM, 10), isDemo: true }];
   assert.equal(daftarSpam(data)[0].isDemo, true);
+});
+
+test('bak 250 cm, luas 36 m², naik 50 cm dalam satu jam', () => {
+  const b = { ...bak, tinggi: 2.5, luasDasar: 36, batasBawah: 0.5, batasAtas: 2 };
+  const akhir = baca(2, JAM, cmKeMeter('120'));
+  const n = neraca(b, akhir, baca(1, 0, cmKeMeter('70')))!;
+  assert.equal(volumeBak(b, akhir.tinggi), '43,2');
+  assert.equal(volumeBak(b, b.tinggi), '90');
+  dekat(n.dv, 18);
+  dekat(n.laju, 5);
+  dekat(n.jamSampaiAmbang!, 1.6);
+  dekat(n.jamSampaiBatas!, 2.6);
+  assert.equal(perkiraanBatas(n, akhir.waktu, JAM, 'ambang')!.waktu, JAM + 96 * 60000);
+  assert.equal(statusBak({ ...b, batasAtas: 2.5 }, 2.5).label, 'Penuh');
+  assert.equal(statusBak(b, 2).label, 'Normal');
+  assert.equal(statusBak(b, 2.01).label, 'Hampir penuh');
+  assert.equal(volumeBak(b, 2.51), '–');
+  assert.equal(volumeBak({ ...b, luasDasar: 0.5 }, 0.7), '0,35');
+  assert.equal(volumeBak(b, 0), '0');
+});
+
+test('tekanan hidrostatik 70 cm dan konversi tekanan outlet', () => {
+  const kg = { satuanTekanan: 'kg' as const };
+  dekat(dariBar(cmKeMeter('70') * BAR_PER_METER, kg), 0.07);
+  dekat(keBar(1, kg), 0.980665);
+  dekat(dariBar(keBar(12.375, kg), kg), 12.375);
+  dekat(keBar(1, bak), 1);
+});
+
+test('neraca menolak beda bak, data contoh tercampur, tinggi negatif dan luas nol', () => {
+  const akhir = baca(2, JAM, 1.01);
+  const awal = baca(1, 0, 1);
+  assert.equal(neraca(bak, akhir, { ...awal, bakId: 8 }), null);
+  assert.equal(neraca(bak, akhir, { ...awal, isDemo: true }), null);
+  assert.equal(neraca(bak, akhir, { ...awal, tinggi: -1 }), null);
+  assert.equal(neraca({ ...bak, luasDasar: 0 }, akhir, awal), null);
+  assert.equal(neraca({ ...bak, luasDasar: 108 }, akhir, awal)?.arah, 'stabil');
+});
+
+test('dashboard produksi tidak menggandakan sumber bersama atau menebak debit yang kosong', () => {
+  const a = { ...sumber, bakIds: [1, 2] };
+  const b = { ...sumber, id: 2 };
+  const catatan = debit(1, 12 * JAM, 10);
+  const r = ringkasan({ sumber: [a, b], sumberInputs: [catatan], sumberTerakhir: [catatan] }, 1, 24 * JAM);
+  assert.equal(r.volume, 432);
+  assert.equal(r.debit, 10);
+  assert.equal(r.jam, 12);
+  assert.equal(r.terukur, 1);
+  assert.equal(r.periksa, 2);
+  assert.equal(r.rows[0].s.id, 2);
 });

@@ -298,9 +298,55 @@ export async function bacaVersi(sql: Sql): Promise<string> {
   return versiArea.length ? `${versiUtama}|${versiArea[0].n}:${versiArea[0].h}` : versiUtama;
 }
 
-export async function readState(sql: Sql, user: SessionUser, hari: number) {
+const mapBak = (b: any) => ({
+  id: b.id,
+  nama: b.nama,
+  spam: b.spam ?? null,
+  reservoirPeta: b.reservoir_peta ?? null,
+  tinggi: Number(b.tinggi_m),
+  luasDasar: Number(b.luas_dasar_m2),
+  batasBawah: Number(b.batas_bawah_m),
+  batasAtas: Number(b.batas_atas_m),
+  satuanTekanan: b.satuan_tekanan === 'kg' ? 'kg' : 'bar',
+  targetTahan: Number(b.target_tahan_jam),
+  lat: b.latitude === null ? null : Number(b.latitude),
+  lng: b.longitude === null ? null : Number(b.longitude),
+  isDemo: b.is_demo,
+});
+
+const mapReading = (user: SessionUser) => (r: any) => ({
+  id: Number(r.id),
+  bakId: r.bak_id,
+  waktu: new Date(r.waktu).toISOString(),
+  tinggi: Number(r.tinggi_m),
+  tekanan: r.tekanan_bar === null ? null : Number(r.tekanan_bar),
+  catatan: r.catatan,
+  petugas: r.petugas_nama,
+  isDemo: r.is_demo,
+  bisaEdit: bolehIsi(user, 'pembacaan') && bolehBak(user, r.bak_id) && bolehEdit(user, r),
+  edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
+});
+
+// Satu input milik petugas per bak, berdasarkan saat disimpan meski waktu baca dimundurkan.
+async function formBak(sql: Sql, user: SessionUser) {
+  const [bak, catatan]: any[] = await Promise.all([
+    sql.query('SELECT * FROM dist_bak ORDER BY spam, nama, id'),
+    sql.query(
+      `SELECT DISTINCT ON (bak_id) * FROM dist_pembacaan
+       WHERE petugas_id = $1 AND NOT is_demo AND created_at >= $2::timestamptz
+       ORDER BY bak_id, created_at DESC, id DESC`,
+      [user.id, new Date(Date.now() - BATAS_EDIT_MS).toISOString()],
+    ),
+  ]);
+  return {
+    bak: bak.filter((b: any) => bolehBak(user, b.id)).map(mapBak),
+    terakhir: catatan.map(mapReading(user)).filter((p: any) => p.bisaEdit),
+  };
+}
+
+async function readProduksi(sql: Sql, user: SessionUser, hari: number) {
   const sejak = new Date(Date.now() - hari * 86400000).toISOString();
-  const [sumber, sumberBak, sumberInputs, lastSumber, sumberSebelum, gisTables]: any[] = await Promise.all([
+  const [sumber, sumberBak, sumberInputs, lastSumber, sumberSebelum, bak]: any[] = await Promise.all([
     sql.query('SELECT * FROM dist_sumber ORDER BY id'),
     sql.query('SELECT sumber_id, bak_id FROM dist_sumber_bak'),
     sql.query(
@@ -318,12 +364,8 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
        ORDER BY sumber_id, waktu DESC, id DESC`,
       [sejak],
     ),
-    sql.query(`SELECT
-      to_regclass('public.gis_area') IS NOT NULL AS has_area,
-      to_regclass('public.gis_pelanggan') IS NOT NULL AS has_customers`),
+    sql.query('SELECT * FROM dist_bak ORDER BY id'),
   ]);
-  const hasArea = Boolean(gisTables[0]?.has_area);
-  const hasCustomers = Boolean(gisTables[0]?.has_customers);
   const mapSumber = (s: any) => ({
     id: s.id,
     nama: s.nama,
@@ -346,8 +388,26 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
     bisaEdit: bolehIsi(user, 'sumber') && bolehSumber(user, r.sumber_id) && bolehEdit(user, r),
     edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
   });
-  const [bak, valves, zona, pembacaan, valveInputs, areaValveRows, pelangganAreaValveRows]: any[] = await Promise.all([
-    sql.query('SELECT * FROM dist_bak ORDER BY id'),
+  return {
+    sumber: sumber.filter((s: any) => s.aktif).map(mapSumber),
+    sumberArsip: sumber.filter((s: any) => !s.aktif).map(mapSumber),
+    sumberInputs: sumberInputs.map(mapSumberInput),
+    sumberSebelum: sumberSebelum.map(mapSumberInput),
+    sumberTerakhir: lastSumber.map(mapSumberInput),
+    bak: bak.map(mapBak),
+  };
+}
+
+export async function readState(sql: Sql, user: SessionUser, hari: number) {
+  const [produksi, gisTables] = await Promise.all([
+    readProduksi(sql, user, hari),
+    sql.query(`SELECT
+      to_regclass('public.gis_area') IS NOT NULL AS has_area,
+      to_regclass('public.gis_pelanggan') IS NOT NULL AS has_customers`),
+  ]);
+  const hasArea = Boolean(gisTables[0]?.has_area);
+  const hasCustomers = Boolean(gisTables[0]?.has_customers);
+  const [valves, zona, pembacaan, valveInputs, areaValveRows, pelangganAreaValveRows]: any[] = await Promise.all([
     sql.query('SELECT * FROM dist_valve ORDER BY id'),
     sql.query('SELECT kode_wilayah, valve_id, is_demo FROM dist_zona ORDER BY kode_wilayah'),
     sql.query(
@@ -392,18 +452,6 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
     `SELECT DISTINCT ON (bak_id) id, bak_id, waktu, tinggi_m, tekanan_bar, catatan, petugas_nama, is_demo, petugas_id, created_at, diedit_pada, diedit_oleh, sebelum
      FROM dist_pembacaan ORDER BY bak_id, waktu DESC, id DESC`,
   );
-  const mapReading = (r: any) => ({
-    id: Number(r.id),
-    bakId: r.bak_id,
-    waktu: new Date(r.waktu).toISOString(),
-    tinggi: Number(r.tinggi_m),
-    tekanan: r.tekanan_bar === null ? null : Number(r.tekanan_bar),
-    catatan: r.catatan,
-    petugas: r.petugas_nama,
-    isDemo: r.is_demo,
-    bisaEdit: bolehIsi(user, 'pembacaan') && bolehBak(user, r.bak_id) && bolehEdit(user, r),
-    edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
-  });
   const bakValve = new Map<number, number>(valves.map((v: any) => [v.id, v.bak_id]));
   const mapValveInput = (r: any) => ({
     id: Number(r.id),
@@ -417,26 +465,7 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
     edit: r.diedit_pada ? { pada: new Date(r.diedit_pada).toISOString(), oleh: r.diedit_oleh, sebelum: r.sebelum } : null,
   });
   return {
-    sumber: sumber.filter((s: any) => s.aktif).map(mapSumber),
-    sumberArsip: sumber.filter((s: any) => !s.aktif).map(mapSumber),
-    sumberInputs: sumberInputs.map(mapSumberInput),
-    sumberSebelum: sumberSebelum.map(mapSumberInput),
-    sumberTerakhir: lastSumber.map(mapSumberInput),
-    bak: bak.map((b: any) => ({
-      id: b.id,
-      nama: b.nama,
-      spam: b.spam ?? null,
-      reservoirPeta: b.reservoir_peta ?? null,
-      tinggi: Number(b.tinggi_m),
-      luasDasar: Number(b.luas_dasar_m2),
-      batasBawah: Number(b.batas_bawah_m),
-      batasAtas: Number(b.batas_atas_m),
-      satuanTekanan: b.satuan_tekanan === 'kg' ? 'kg' : 'bar',
-      targetTahan: Number(b.target_tahan_jam),
-      lat: b.latitude === null ? null : Number(b.latitude),
-      lng: b.longitude === null ? null : Number(b.longitude),
-      isDemo: b.is_demo,
-    })),
+    ...produksi,
     valves: valves.filter((v: any) => v.aktif).map(mapValve),
     valvesArsip: valves.filter((v: any) => !v.aktif).map(mapValve),
     zona: zona.map((z: any) => ({ kodeWilayah: z.kode_wilayah, valveId: z.valve_id, isDemo: z.is_demo })),
@@ -452,9 +481,9 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
       kodeWilayah: a.kode_wilayah,
       jumlah: Number(a.jumlah),
     })),
-    pembacaan: pembacaan.map(mapReading),
+    pembacaan: pembacaan.map(mapReading(user)),
     valveInputs: valveInputs.map(mapValveInput),
-    pembacaanTerakhir: lastBak.map(mapReading),
+    pembacaanTerakhir: lastBak.map(mapReading(user)),
     valveTerakhir: lastValve.map(mapValveInput),
   };
 }
@@ -709,7 +738,8 @@ async function saveMaster(sql: Sql, body: any, res: any) {
     const tinggi = num(b.tinggi), luas = num(b.luasDasar), lo = num(b.batasBawah), hi = num(b.batasAtas);
     if (!nama) return bad(res, 'Nama bak wajib diisi.');
     if (!(tinggi > 0 && tinggi <= 100)) return bad(res, 'Isi tinggi bak lebih dari 0 hingga 10.000 cm.');
-    if (!(luas > 0)) return bad(res, 'Isi luas dasar lebih dari 0 m².');
+    if (!(luas > 0 && luas < 1e8 && Math.abs(luas - Number(luas.toFixed(2))) < 1e-10 && luas >= 0.01))
+      return bad(res, 'Isi luas dasar 0,01–99.999.999,99 m² dengan maksimal dua angka desimal.');
     if (!(lo >= 0 && lo < hi && hi <= tinggi)) {
       return bad(res, 'Batas bawah harus lebih kecil dari batas atas, dan batas atas tidak melebihi tinggi bak.');
     }
@@ -951,6 +981,10 @@ export default async function handler(req: any, res: any) {
         return res.status(403).json({ ok: false, error: 'Akun Anda tidak memiliki akses ke data distribusi.' });
       }
       await ensureTables(sql);
+      if (query.form === 'bak') {
+        if (!bolehIsi(user, 'pembacaan')) return res.status(403).json({ ok: false, error: 'Tidak ada akses input bak.' });
+        return res.status(200).json({ ok: true, ...await formBak(sql, user) });
+      }
       if (query.pelanggan_valve !== undefined) {
         const idText = query.pelanggan_valve;
         const valveId = /^-?\d+$/.test(idText) ? Number(idText) : NaN;
@@ -971,7 +1005,8 @@ export default async function handler(req: any, res: any) {
       const versi = await bacaVersi(sql);
       if (query.versi === '1') return res.status(200).json({ ok: true, versi });
       const hari = Math.min(400, Math.max(1, Math.round(Number(query.hari)) || 30));
-      return res.status(200).json({ ok: true, ...(await readState(sql, user, hari)), versi, versiMaster: versiMaster(versi) });
+      const baca = query.bagian === 'produksi' ? readProduksi : readState;
+      return res.status(200).json({ ok: true, ...(await baca(sql, user, hari)), versi, versiMaster: versiMaster(versi) });
     }
 
     if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Metode tidak didukung.' });

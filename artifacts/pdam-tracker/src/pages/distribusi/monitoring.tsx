@@ -4,8 +4,7 @@ import { FileDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormBak } from '@/components/distribusi/FormBak';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,7 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { TankVisual } from '@/components/distribusi/TankVisual';
-import { DemoBadge, LoadState, MUTED, PAGE, PANEL, PageHeader, PilihBak, ROW, Stat, StatusDot, TD, TH, FIELD } from '@/components/distribusi/parts';
+import { DemoBadge, LoadState, MUTED, PAGE, PANEL, PageHeader, PilihBak, ROW, Stat, StatusDot, TD, TH } from '@/components/distribusi/parts';
 import {
   BAR_PER_METER,
   ringkasSemuaBak,
@@ -25,16 +24,13 @@ import {
   bertanda,
   dariBar,
   durasi,
-  keBar,
-  kirimDistribusi,
+  volumeBak,
   neraca,
   satuanLabel,
   statusBak,
   useDistribusi,
-  waktuLokalSekarang,
   waktuTeks,
   perkiraanBatas,
-  cmKeMeter,
   type PerkiraanBatas,
 } from '@/lib/distribusi';
 import type { PeriodeLaporan } from '@/services/laporanBakPdf';
@@ -116,13 +112,6 @@ export default function MonitoringBak() {
   const { user, can, bolehIsiBak } = useAuth();
   const { data, error, loading, muat } = useDistribusi(31);
   const [rentang, setRentang] = useState(7);
-  const [tinggi, setTinggi] = useState('');
-  const [tekanan, setTekanan] = useState('');
-  const [waktu, setWaktu] = useState(waktuLokalSekarang);
-  const [catatan, setCatatan] = useState('');
-  const [pesan, setPesan] = useState<string | null>(null);
-  const [menyimpan, setMenyimpan] = useState(false);
-
   const [bak, pilihBak] = useBakTerpilih(data?.bak);
   const lokasi = useMemo(() => (data ? ringkasSemuaBak(data) : []), [data]);
   const semua = useMemo(() => (data && bak ? data.pembacaan.filter((p) => p.bakId === bak.id) : []), [data, bak]);
@@ -144,36 +133,6 @@ export default function MonitoringBak() {
 
   const u = satuanLabel(bak);
   const bolehInput = can('in_bak') && bolehIsiBak(bak.id);
-
-  const simpan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const h = cmKeMeter(tinggi);
-    if (!(h >= 0 && h <= bak.tinggi)) return setPesan(`Isi tinggi air antara 0 dan ${meterKeCmTeks(bak.tinggi)} cm.`);
-    let p: number | null = null;
-    if (tekanan.trim() !== '') {
-      const v = parseFloat(tekanan.replace(',', '.'));
-      if (!(v >= 0) || keBar(v, bak) > 40) return setPesan('Isi tekanan antara 0 dan 40 bar, atau kosongkan.');
-      p = keBar(v, bak);
-    }
-    const d = new Date(waktu);
-    if (Number.isNaN(d.getTime())) return setPesan('Isi waktu pembacaan.');
-    if (d.getTime() > Date.now() + 60000) return setPesan('Waktu pembacaan tidak boleh di masa depan.');
-    setPesan(null);
-    setMenyimpan(true);
-    try {
-      await kirimDistribusi('pembacaan', { bakId: bak.id, tinggi: h, tekanan: p, waktu: d.toISOString(), catatan });
-      setTinggi('');
-      setTekanan('');
-      setCatatan('');
-      setWaktu(waktuLokalSekarang());
-      toast.success('Pembacaan tersimpan.');
-      await muat();
-    } catch (err) {
-      setPesan((err as Error).message);
-    } finally {
-      setMenyimpan(false);
-    }
-  };
 
   const ekspor = async (periode: PeriodeLaporan) => {
     try {
@@ -205,37 +164,8 @@ export default function MonitoringBak() {
     </PageHeader>
   );
 
-  const pilih = <PilihBak daftar={lokasi} terpilih={bak.id} onPilih={(id) => { pilihBak(id); setTinggi(''); setTekanan(''); setPesan(null); }} />;
-
-  const form = bolehInput && (
-    <form onSubmit={simpan} className={cn(PANEL, 'p-5')}>
-      <h2 className="text-[14px] font-semibold">Catat pembacaan</h2>
-      <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3.5">
-        <div className="space-y-1.5">
-          <Label htmlFor="bak-tinggi" className="text-[12.5px] font-normal">Tinggi air (cm)</Label>
-          <Input id="bak-tinggi" inputMode="decimal" placeholder="0" value={tinggi} onChange={(e) => setTinggi(e.target.value)} className={cn('tabular-nums', FIELD)} />
-          <p className={cn('text-[12px] tabular-nums', MUTED)}>Maksimal {meterKeCmTeks(bak.tinggi)} cm</p>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="bak-tekanan" className="text-[12.5px] font-normal">Tekanan ({u}), opsional</Label>
-          <Input id="bak-tekanan" inputMode="decimal" placeholder="0,00" value={tekanan} onChange={(e) => setTekanan(e.target.value)} className={cn('tabular-nums', FIELD)} />
-        </div>
-        <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="bak-waktu" className="text-[12.5px] font-normal">Waktu baca</Label>
-          <Input id="bak-waktu" type="datetime-local" max={waktuLokalSekarang()} value={waktu} onChange={(e) => setWaktu(e.target.value)} className={cn('tabular-nums', FIELD)} />
-        </div>
-        <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="bak-catatan" className="text-[12.5px] font-normal">Catatan, opsional</Label>
-          <Input id="bak-catatan" maxLength={300} value={catatan} onChange={(e) => setCatatan(e.target.value)} className={FIELD} />
-        </div>
-      </div>
-      <div className="mt-4 flex flex-col gap-2.5 md:flex-row md:items-center md:gap-3">
-        <Button type="submit" disabled={menyimpan} className="h-11 text-[15px] md:h-8.5 md:text-[13px]">{menyimpan ? 'Menyimpan…' : 'Simpan pembacaan'}</Button>
-        {pesan && <p role="alert" className="text-[12.5px] text-[#dc2626]">{pesan}</p>}
-        {!pesan && <p className={cn('text-[12.5px]', MUTED)}>Tercatat atas nama {user?.name}.</p>}
-      </div>
-    </form>
-  );
+  const pilih = <PilihBak daftar={lokasi} terpilih={bak.id} onPilih={pilihBak} />;
+  const form = bolehInput && <FormBak key={bak.id} bak={bak} tersimpan={muat} />;
 
   if (!terakhir) {
     return (
@@ -270,6 +200,7 @@ export default function MonitoringBak() {
     return <Stat label={label} value={p ? teksPb(p) : kosong} hint={hint} />;
   };
   const sudahLewatAmbang = Boolean(n && n.arah !== 'stabil' && n.jamSampaiAmbang === null);
+  const mencapaiBatas = L === bak.tinggi || L === 0;
 
   return (
     <div className={PAGE}>
@@ -307,10 +238,12 @@ export default function MonitoringBak() {
 
         <div className="space-y-5 min-w-0">
           <section className={cn(PANEL, 'grid grid-cols-2 xl:grid-cols-4 [&>div]:border-[#f0f0f1] dark:[&>div]:border-zinc-800 [&>div]:border-t [&>div:nth-child(-n+2)]:border-t-0 xl:[&>div:nth-child(-n+4)]:border-t-0 [&>div:nth-child(even)]:border-l xl:[&>div:not(:nth-child(4n+1))]:border-l')}>
-            <Stat label="Volume terisi" value={L > bak.tinggi ? "–" : angka(L * bak.luasDasar, 0)} unit="m³" hint={`dari ${angka(bak.tinggi * bak.luasDasar, 0)} m³`} />
-            <Stat label="Perubahan tinggi" value={n ? selisihCm(n.dh) : '-'} unit={n ? 'cm' : undefined} hint={n ? `${bertanda(n.dv, 0)} m³` : undefined} />
-            <Stat label="Laju bersih rata-rata" value={n ? bertanda(n.laju, 1) : '-'} unit={n ? 'L/detik' : undefined} hint={n ? `selang ${durasi(n.dms)}` : undefined} />
-            {n && n.arah !== 'stabil' ? (
+            <Stat label="Volume terisi" value={volumeBak(bak, L)} unit="m³" hint={`dari ${volumeBak(bak, bak.tinggi)} m³`} />
+            <Stat label="Perubahan tinggi" value={n ? selisihCm(n.dh) : '-'} unit={n ? 'cm' : undefined} hint={n ? `${bertanda(n.dv, 3)} m³` : undefined} />
+            <Stat label="Laju bersih rata-rata" value={n ? bertanda(n.laju, 2) : '-'} unit={n ? 'L/detik' : undefined} hint={n ? `selang ${durasi(n.dms)}` : 'Perlu dua pengukuran valid'} />
+            {mencapaiBatas || L > bak.tinggi ? (
+              <Stat label="Kondisi bak" value={L === 0 ? 'Kosong' : st.label} />
+            ) : n && n.arah !== 'stabil' ? (
               statPerkiraan(naik ? 'Perkiraan penuh' : 'Perkiraan habis', 'batas', '-')
             ) : (
               <Stat label="Perkiraan" value={n ? 'Stabil' : '-'} />
@@ -332,7 +265,7 @@ export default function MonitoringBak() {
               statPerkiraan(
                 naik ? `Sampai batas atas (${meterKeCmTeks(bak.batasAtas)} cm)` : `Sampai batas bawah (${meterKeCmTeks(bak.batasBawah)} cm)`,
                 'ambang',
-                sudahLewatAmbang ? 'Sudah terlewati' : '-',
+                sudahLewatAmbang ? 'Sudah tercapai' : '-',
               )}
           </section>
 
@@ -384,13 +317,13 @@ export default function MonitoringBak() {
               {[...tren].reverse().map((r) => {
                 const i = semua.indexOf(r);
                 const prev = i > 0 ? semua[i - 1] : null;
-                const dh = prev ? r.tinggi - prev.tinggi : null;
+                const dh = neraca(bak, r, prev)?.dh ?? null;
                 return (
                   <tr key={r.id} className={ROW}>
                     <td className={cn(TD, 'whitespace-nowrap tabular-nums')}>{waktuTeks(r.waktu)}</td>
                     <td className={cn(TD, 'text-right tabular-nums font-medium')}>{meterKeCmTeks(r.tinggi)} cm</td>
                     <td className={cn(TD, 'text-right tabular-nums hidden sm:table-cell', MUTED)}>
-                      {dh === null ? '-' : `${selisihCm(dh)} cm, ${bertanda(dh * bak.luasDasar, 0)} m³`}
+                      {dh === null ? '-' : `${selisihCm(dh)} cm, ${bertanda(dh * bak.luasDasar, 3)} m³`}
                     </td>
                     <td className={cn(TD, 'text-right tabular-nums')}>{r.tekanan === null ? '-' : `${angka(dariBar(r.tekanan, bak))} ${u}`}</td>
                     <td className={TD}>{r.isDemo ? <DemoBadge /> : r.petugas}</td>

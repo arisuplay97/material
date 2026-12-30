@@ -88,7 +88,7 @@ export function NotifikasiBak({ data }: { data: DistribusiState }) {
   const Ikon = selisih > 0 ? ArrowUp : selisih < 0 ? ArrowDown : Minus;
   const persen = (m: number) => Math.min(100, (100 * m) / bak.tinggi) + '%';
   const batas =
-    baca.tinggi > bak.tinggi
+    baca.tinggi >= bak.tinggi
       ? 'Kapasitas ' + meterKeCmTeks(bak.tinggi)
       : baca.tinggi > bak.batasAtas
         ? 'Batas atas ' + meterKeCmTeks(bak.batasAtas)
