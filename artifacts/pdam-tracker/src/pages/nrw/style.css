@@ -1,18 +1,20 @@
 .nrw {
-  --quiet: #646d7c;
-  --line: #e1e5eb;
+  --ink: #27272a;
+  --quiet: #656568;
+  --line: #e4e4e5;
   --card-bg: #fff;
-  --soft: #f6f8fb;
-  --accent: #1963d8;
+  --soft: #f6f6f5;
+  --accent: #19654e;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .dark .nrw {
-  --quiet: #adb5c5;
-  --line: #343a46;
-  --card-bg: #191d24;
-  --soft: #202832;
-  --accent: #77abff;
+  --ink: #eeeeef;
+  --quiet: #b5b5b8;
+  --line: #38383a;
+  --card-bg: #1e1e20;
+  --soft: #29292b;
+  --accent: #82d8b5;
 }
 .nrw.page {
   margin: auto;
@@ -53,10 +55,11 @@
   font-size: 11px;
 }
 .nrw .panel {
+  color: var(--ink);
   background: var(--card-bg);
   border: 1px solid var(--line);
   border-radius: 13px;
-  box-shadow: 0 1px 3px #13294805;
+  box-shadow: 0 1px 3px #18181b07;
   min-width: 0;
   overflow: hidden;
 }
@@ -143,19 +146,20 @@
 .nrw .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  background: var(--line);
-  gap: 1px;
+  gap: 14px;
 }
 .nrw .metrics > div {
-  padding: 20px 22px;
+  padding: 18px 20px;
   display: grid;
-  align-content: space-between;
-  gap: 5px;
-  background: var(--card-bg);
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 6px;
+  overflow-wrap: anywhere;
 }
 .nrw .metrics strong {
   font-weight: 600;
   font-size: clamp(22px, 2vw, 32px);
+  align-self: end;
   letter-spacing: -0.04em;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -169,6 +173,10 @@
 }
 .nrw .metrics b {
   gap: 2px;
+  white-space: nowrap;
+}
+.nrw .metrics small {
+  flex-wrap: wrap;
 }
 .nrw .down {
   color: #078367;
@@ -288,7 +296,7 @@
   margin-left: auto;
 }
 .nrw .selected {
-  background: rgb(44 121 242 / 0.05);
+  background: color-mix(in srgb, var(--accent) 7%, var(--card-bg));
 }
 .nrw tr:not(.selected) td:first-child button {
   color: inherit;
@@ -331,15 +339,17 @@
   .nrw .plot {
     height: 180px;
   }
+  .nrw .metrics {
+    gap: 10px;
+  }
   .nrw .metrics > div {
-    padding: 12px;
+    padding: 13px;
   }
   .nrw .metrics strong {
     font-size: 21px;
   }
   .nrw .metrics small {
     font-size: 11px;
-    flex-wrap: wrap;
   }
   .nrw .filters select {
     font-size: 12px;

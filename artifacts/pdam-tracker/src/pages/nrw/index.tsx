@@ -83,17 +83,17 @@ function Ringkasan({
   const rincian: [string, number, string][] = [];
   if (h.resmi !== null) rincian.push(['Resmi tak tertagih', h.resmi, '#13a38a']);
   if (h.semu !== null) rincian.push(['Nonfisik (estimasi)', h.semu, '#ee9b36']);
-  if (h.fisik !== null) rincian.push(['Fisik (estimasi)', h.fisik, '#2765da']);
-  else rincian.push(['Belum terurai', h.nrw - (h.resmi ?? 0) - (h.semu ?? 0), '#94a3b8']);
+  if (h.fisik !== null) rincian.push(['Fisik (estimasi)', h.fisik, 'var(--ink)']);
+  else rincian.push(['Belum terurai', h.nrw - (h.resmi ?? 0) - (h.semu ?? 0), '#a1a1aa']);
   const values = tren.flatMap((t) => (t.rasio === null ? [] : [t.rasio]));
   const low = Math.max(0, Math.floor((Math.min(...values) - 1) / 5) * 5);
   const high = Math.min(100, Math.ceil((Math.max(...values) + 1) / 5) * 5);
   return (
     <>
-      <section className="panel metrics">
-        <div>
+      <section className="metrics">
+        <div className="panel">
           <h3>Persentase NRW</h3>
-          <strong className="text-primary">{pct(h.rasio)}</strong>
+          <strong>{pct(h.rasio)}</strong>
           {delta === null ? (
             <small>Bulan lalu belum tersedia</small>
           ) : (
@@ -106,14 +106,14 @@ function Ringkasan({
             </small>
           )}
         </div>
-        <div>
+        <div className="panel">
           <h3>Volume NRW</h3>
           <strong>
             {m3(h.nrw)} <i>m³</i>
           </strong>
           <small>Masuk bersih − tertagih</small>
         </div>
-        <div>
+        <div className="panel">
           <h3>Masuk bersih</h3>
           <strong>
             {m3(h.input)} <i>m³</i>
@@ -122,7 +122,7 @@ function Ringkasan({
             {m3(h.masuk)} masuk − {m3(h.transfer)} keluar
           </small>
         </div>
-        <div>
+        <div className="panel">
           <h3>Volume tertagih</h3>
           <strong>
             {m3(h.tagih)} <i>m³</i>
@@ -147,8 +147,8 @@ function Ringkasan({
               <AreaChart data={tren} margin={{ left: 0, right: 18, top: 10, bottom: 0 }}>
                 <defs>
                   <linearGradient id="isiNrw" x1="0" x2="0" y1="0" y2="1">
-                    <stop stopColor="#2974ee" stopOpacity=".22" />
-                    <stop offset="1" stopColor="#2974ee" stopOpacity=".015" />
+                    <stop stopColor="var(--accent)" stopOpacity=".22" />
+                    <stop offset="1" stopColor="var(--accent)" stopOpacity=".015" />
                   </linearGradient>
                 </defs>
                 <CartesianGrid vertical={false} strokeDasharray="3 4" stroke="var(--line)" />
@@ -178,7 +178,7 @@ function Ringkasan({
                   dataKey="rasio"
                   type="linear"
                   baseValue={low}
-                  stroke="#2672ef"
+                  stroke="var(--accent)"
                   strokeWidth={2.5}
                   dot={{ r: 3.6, fill: 'var(--card-bg)', strokeWidth: 2 }}
                   activeDot={{ r: 5 }}
@@ -331,7 +331,7 @@ export default function Nrw() {
         </div>
       ) : !row ? (
         <section className="panel kosong">
-          <Waves size={32} className="mx-auto text-primary" />
+          <Waves size={32} className="mx-auto text-[var(--accent)]" />
           <h2>Belum ada laporan {dma ? 'DMA' : 'NRW'}</h2>
           <p>{dma ? 'Pilih Input laporan untuk mencatat zona bermeter. Gunakan bacaan meter batas dan rekening pelanggan di zona yang sama.' :
             'Pilih Input laporan untuk mencatat volume masuk, transfer antarunit dan volume tertagih. Untuk banyak bulan, gunakan template di Impor Excel.'}</p>

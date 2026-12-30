@@ -496,17 +496,12 @@ svg.leaflet-zoom-animated {
   .notif-lencana{animation:none}
 }
 
-/* Angka utama di dashboard operasi dan neraca bulanan. */
-.ikhtisar > div:first-child,
-.nrw .metrics > div:first-child {
+/* Angka utama di Dashboard Produksi. */
+.ikhtisar > div:first-child {
   background: #102d4d;
   color: #fff;
 }
-.ikhtisar > div:first-child :is(div, span),
-.nrw .metrics > div:first-child :is(h3, small, i) {
+.ikhtisar > div:first-child :is(div, span) {
   color: #cddff3;
 }
-.ikhtisar > div:first-child .text-primary,
-.nrw .metrics > div:first-child strong { color: #fff; }
-.nrw .metrics > div:first-child .down { color: #64e8c0; }
-.nrw .metrics > div:first-child .up { color: #ffbb8f; }
+.ikhtisar > div:first-child .text-primary { color: #fff; }

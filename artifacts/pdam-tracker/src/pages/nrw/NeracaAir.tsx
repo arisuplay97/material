@@ -35,16 +35,16 @@ export function NeracaAir({ row }: { row: Laporan }) {
         <div className="space-y-4">
           <div>
             <h3>Komposisi pasokan bersih</h3>
-            <div className="mt-3 flex h-4 rounded overflow-hidden bg-blue-600">
-              <div className="bg-teal-600" style={{ width: (100 * h.tagih) / h.input + '%' }} />
+            <div className="mt-3 flex h-4 rounded overflow-hidden bg-[var(--ink)]">
+              <div className="bg-[var(--accent)]" style={{ width: (100 * h.tagih) / h.input + '%' }} />
             </div>
             <div className="flex justify-between py-2">
               <span>
-                <i className="inline-block size-2 rounded-sm bg-teal-600 mr-2" />
+                <i className="inline-block size-2 rounded-sm bg-[var(--accent)] mr-2" />
                 Tertagih <b>{pct(persen(h.tagih, h.input))}</b>
               </span>
               <span>
-                <i className="inline-block size-2 rounded-sm bg-blue-600 mr-2" />
+                <i className="inline-block size-2 rounded-sm bg-[var(--ink)] mr-2" />
                 NRW <b>{pct(h.rasio)}</b>
               </span>
             </div>

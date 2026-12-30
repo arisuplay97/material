@@ -18,27 +18,27 @@ export function Perbandingan({ list, pilihan, dma, pilih }: Props) {
 
   return (
     <>
-      <section className="panel metrics">
-        <div>
+      <section className="metrics">
+        <div className="panel">
           <h3>Rasio NRW tertinggi</h3>
-          <strong className="text-primary">{pct(tertinggi.h.rasio)}</strong>
+          <strong>{pct(tertinggi.h.rasio)}</strong>
           <small>{tertinggi.data.wilayah}</small>
         </div>
-        <div>
+        <div className="panel">
           <h3>Volume NRW terbesar</h3>
           <strong>
             {m3(terbesar.h.nrw)} <i>m³</i>
           </strong>
           <small>{terbesar.data.wilayah}</small>
         </div>
-        <div>
+        <div className="panel">
           <h3>Rasio meningkat</h3>
           <strong>
             {rows.filter(({ delta }) => delta !== null && delta > 0).length} <i>wilayah</i>
           </strong>
           <small>{rows.filter(({ delta }) => delta != null).length} punya data bulan lalu</small>
         </div>
-        <div>
+        <div className="panel">
           <h3>Rincian kehilangan lengkap</h3>
           <strong>
             {lengkap} <i>dari {rows.length}</i>
@@ -88,8 +88,8 @@ export function Perbandingan({ list, pilihan, dma, pilih }: Props) {
                     </td>
                     <td>
                       <div className="flex items-center justify-end gap-3">
-                        <div className="hidden md:block w-24 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                          <div className="h-1.5 bg-blue-600 dark:bg-blue-400" style={{ width: h.rasio + '%' }} />
+                        <div className="hidden md:block w-24 bg-zinc-200 dark:bg-zinc-700 rounded-full overflow-hidden">
+                          <div className="h-1.5 bg-[var(--accent)]" style={{ width: h.rasio + '%' }} />
                         </div>
                         <b className="min-w-14">{pct(h.rasio)}</b>
                       </div>
