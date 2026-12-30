@@ -1,3 +1,4 @@
+import { rentangBak } from './_lib/periodeBak.js';
 import { bolehBak, bolehSumber, getSql, readBody, getQuery, requireUser, serverError, type Sql, type SessionUser } from './_lib/auth.js';
 
 /**
@@ -981,6 +982,24 @@ export default async function handler(req: any, res: any) {
         return res.status(403).json({ ok: false, error: 'Akun Anda tidak memiliki akses ke data distribusi.' });
       }
       await ensureTables(sql);
+      if (query.laporan_bak !== undefined) {
+        if (!user.modules.includes('distribusi')) return res.status(403).json({ ok: false, error: 'Tidak ada akses laporan bak.' });
+        const id = Number(query.laporan_bak);
+        const rentang = rentangBak(query.periode);
+        if (!Number.isSafeInteger(id) || id < 1 || !rentang) return bad(res, 'Bak atau periode tidak valid.');
+        const [bak] = await barisSql(sql, 'SELECT * FROM dist_bak WHERE id = $1', [id]);
+        if (!bak) return res.status(404).json({ ok: false, error: 'Bak tidak ditemukan.' });
+        // Ambil juga satu pembanding sebelum periode tanpa membatasi jarak antarinput.
+        const catatan = await barisSql(sql, `
+          (SELECT * FROM dist_pembacaan WHERE bak_id = $1 AND waktu < $2::timestamptz
+           ORDER BY waktu DESC, id DESC LIMIT 1)
+          UNION ALL
+          (SELECT * FROM dist_pembacaan WHERE bak_id = $1 AND waktu BETWEEN $2::timestamptz AND $3::timestamptz)
+          ORDER BY waktu, id`, [id, rentang.awal, rentang.akhir]);
+        const pembacaan = catatan.map(mapReading(user));
+        const pembanding = pembacaan[0]?.waktu < rentang.awal ? pembacaan.shift() : null;
+        return res.status(200).json({ ok: true, ...rentang, bak: mapBak(bak), pembacaan, pembanding, pencetak: user.name });
+      }
       if (query.form === 'bak') {
         if (!bolehIsi(user, 'pembacaan')) return res.status(403).json({ ok: false, error: 'Tidak ada akses input bak.' });
         return res.status(200).json({ ok: true, ...await formBak(sql, user) });

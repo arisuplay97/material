@@ -15,6 +15,7 @@ import { TankVisual } from '@/components/distribusi/TankVisual';
 import { DemoBadge, LoadState, MUTED, PAGE, PANEL, PageHeader, PilihBak, ROW, Stat, StatusDot, TD, TH } from '@/components/distribusi/parts';
 import {
   BAR_PER_METER,
+  ambilLaporanBak,
   ringkasSemuaBak,
   useBakTerpilih,
   Bak,
@@ -33,14 +34,7 @@ import {
   perkiraanBatas,
   type PerkiraanBatas,
 } from '@/lib/distribusi';
-import type { PeriodeLaporan } from '@/services/laporanBakPdf';
-
-// Label disalin di sini supaya pustaka PDF baru diunduh saat tombol Export ditekan.
-const PERIODE_LABEL: Record<PeriodeLaporan, string> = {
-  hari: 'Hari ini',
-  minggu: 'Mingguan (7 hari terakhir)',
-  bulan: 'Bulanan (30 hari terakhir)',
-};
+import { PERIODE_LABEL, type PeriodeLaporan } from '../../../../../api/_lib/periodeBak';
 
 const RENTANG = [
   { key: 1, label: '24 jam' },
@@ -109,9 +103,10 @@ function Tren({ bak, rows }: { bak: Bak; rows: Pembacaan[] }) {
 }
 
 export default function MonitoringBak() {
-  const { user, can, bolehIsiBak } = useAuth();
+  const { can, bolehIsiBak } = useAuth();
   const { data, error, loading, muat } = useDistribusi(31);
   const [rentang, setRentang] = useState(7);
+  const [mengekspor, setMengekspor] = useState(false);
   const [bak, pilihBak] = useBakTerpilih(data?.bak);
   const lokasi = useMemo(() => (data ? ringkasSemuaBak(data) : []), [data]);
   const semua = useMemo(() => (data && bak ? data.pembacaan.filter((p) => p.bakId === bak.id) : []), [data, bak]);
@@ -135,22 +130,28 @@ export default function MonitoringBak() {
   const bolehInput = can('in_bak') && bolehIsiBak(bak.id);
 
   const ekspor = async (periode: PeriodeLaporan) => {
+    setMengekspor(true);
     try {
-      const { buatLaporanBakPdf } = await import('@/services/laporanBakPdf');
-      const n = buatLaporanBakPdf({ bak, pembacaan: semua, periode, pencetak: user?.name || 'Petugas' });
+      const [{ buatLaporanBakPdf }, laporan] = await Promise.all([
+        import('@/services/laporanBakPdf'),
+        ambilLaporanBak(bak.id, periode),
+      ]);
+      const n = buatLaporanBakPdf(laporan);
       toast.success(n > 0 ? `Laporan PDF dibuat, ${n} pembacaan.` : 'Laporan PDF dibuat, tanpa pembacaan pada periode ini.');
     } catch {
       toast.error('Laporan PDF gagal dibuat. Periksa koneksi lalu coba lagi.');
+    } finally {
+      setMengekspor(false);
     }
   };
 
   const header = (
     <PageHeader title={bak.nama} demo={bak.isDemo}>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+        <DropdownMenuTrigger asChild disabled={mengekspor}>
           <Button variant="outline" size="sm">
             <FileDown className="w-3.5 h-3.5" />
-            <span>Export PDF</span>
+            <span>{mengekspor ? 'Menyiapkan PDF…' : 'Export PDF'}</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">

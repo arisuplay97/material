@@ -1,3 +1,4 @@
+import type { PeriodeLaporan, rentangBak } from '../../../../api/_lib/periodeBak';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type JenisSumber = 'mata_air' | 'sumur' | 'intake' | 'ipa' | 'lain';
@@ -805,6 +806,16 @@ async function request(url: string, init?: RequestInit) {
   if (!res.ok || !data?.ok) throw new Error(data?.error || `Permintaan gagal (HTTP ${res.status}).`);
   return data;
 }
+
+export type LaporanBak = NonNullable<ReturnType<typeof rentangBak>> & {
+  bak: Bak;
+  pencetak: string;
+  pembacaan: Pembacaan[];
+  pembanding: Pembacaan | null;
+};
+
+export const ambilLaporanBak = (id: number, periode: PeriodeLaporan): Promise<LaporanBak> =>
+  request(`/api/distribusi?laporan_bak=${id}&periode=${periode}`, { signal: AbortSignal.timeout(45000) });
 
 export const ambilFormBak = (signal: AbortSignal): Promise<{ bak: Bak[]; terakhir: Pembacaan[] }> =>
   request('/api/distribusi?form=bak', { signal });
