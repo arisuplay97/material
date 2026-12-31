@@ -1,3 +1,4 @@
+import { bersihkanDraf } from '@/lib/drafDiagnosis';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { UserProfile } from '@/types/pdam';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -129,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    bersihkanDraf();
     try {
       await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'same-origin' });
     } catch {

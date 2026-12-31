@@ -1,3 +1,6 @@
+import { useSearch } from 'wouter';
+import PetaDiagnosis from './distribusi/peta-diagnosis';
+import { dampakSemuaBak } from '@/lib/dampakDistribusi';
 import { cn } from '@/lib/utils';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { MapContainer, TileLayer, useMap } from 'react-leaflet';
@@ -65,7 +68,7 @@ import {
 /** Warna titik pelanggan yang tidak punya pipa dalam batas jarak. */
 const WARNA_JAUH = '#52525B';
 import { RingkasanAset } from '@/components/map/RingkasanAset';
-import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, meterKeCmTeks, wilayahSemuaBak, tingkatBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
+import { TINGKAT_LABEL, TINGKAT_WARNA, Tingkat, WARNA_LUAR_ZONA, angka, meterKeCmTeks, tingkatBak, valveDariKodePeta, statusBak, statusSumber, useDistribusi, waktuTeks } from '@/lib/distribusi';
 import {
   Search,
   Layers,
@@ -1310,6 +1313,32 @@ function BarisLegendaJaringan(p: {
 }
 
 export default function GisMap() {
+  const cari = useSearch();
+  const params = new URLSearchParams(cari);
+  if (params.get('warna') !== 'distribusi' || !params.has('bak')) return <PetaSebaran />;
+  const key = pilihanBasemap();
+  const dasar = BASEMAPS[key];
+  return (
+    <PetaDiagnosis key={cari} bakId={Number(params.get('bak'))}
+      valveId={params.has('valve') ? Number(params.get('valve')) : null} simulasi={params.get('simulasi') === '1'}>
+      {key === 'futuristik_light' || key === 'vektor' || key === 'positron' || key === 'dark'
+        ? <MapLibreLayer active style={key === 'futuristik_light' || key === 'vektor' ? key : 'https://tiles.openfreemap.org/styles/' + key} />
+        : <TileLayer url={dasar.url} attribution={dasar.attribution} maxNativeZoom={dasar.maxNativeZoom}
+            maxZoom={MAX_ZOOM} subdomains={'subdomains' in dasar ? dasar.subdomains : 'abc'} />}
+    </PetaDiagnosis>
+  );
+}
+
+function pilihanBasemap(): keyof typeof BASEMAPS {
+  try {
+    const saved = localStorage.getItem('pdam_basemap_pref');
+    if (saved === 'futuristik') return 'google_hybrid';
+    if (saved && Object.hasOwn(BASEMAPS, saved)) return saved as keyof typeof BASEMAPS;
+  } catch {}
+  return 'light';
+}
+
+function PetaSebaran() {
   const { user, can, bolehIsiBak } = useAuth();
   const { pelanggan: pelangganList, wilayah: wilayahList } = usePdamData();
   const { filters, update, reset } = useFilters();
@@ -1335,14 +1364,7 @@ export default function GisMap() {
   }, [pelangganList]);
 
   // Basemap state (default Modern Futuristik Terang GL)
-  const [basemapKey, setBasemapKey] = useState<keyof typeof BASEMAPS>(() => {
-    try {
-      const saved = localStorage.getItem('pdam_basemap_pref');
-      if (saved === 'futuristik') return 'google_hybrid';
-      if (saved && saved in BASEMAPS) return saved as keyof typeof BASEMAPS;
-    } catch {}
-    return 'light';
-  });
+  const [basemapKey, setBasemapKey] = useState(pilihanBasemap);
   const [layerSettings, setLayerSettings] = useState<LayerSettings>(() => readLayerSettings());
 
   // Customer marker mode: false = Sebaran Titik (GPU WebGL / Canvas 60FPS), true = Mode Klaster
@@ -1363,17 +1385,16 @@ export default function GisMap() {
   );
 
   // Status distribusi dari input bak dan valve terakhir (aturan per zona).
-  const { data: distribusi, muat: muatDistribusi } = useDistribusi(1, !user?.tamu);
+  const { data: distribusi, muat: muatDistribusi } = useDistribusi(1, !user?.tamu, true);
   // Valve jaringan yang diklik, dan putaran pengandaiannya selama belum disimpan.
   const [valveDipilih, setValveDipilih] = useState<ValvePetaDipilih | null>(null);
   const [andaiValve, setAndaiValve] = useState<Map<number, number> | null>(null);
   const distribusiPeta = useMemo(() => {
     if (!distribusi || distribusi.bak.length === 0) return null;
-    const perWilayah = wilayahSemuaBak(distribusi, andaiValve ?? undefined);
+    const dampak = dampakSemuaBak(distribusi, pelangganList, andaiValve ?? undefined);
     const warna = new Map<string, string>();
-    for (const [kode, t] of perWilayah) warna.set(kode, TINGKAT_WARNA[t]);
-    const jumlah: Record<Tingkat | 'luar', number> = { normal: 0, waspada: 0, terganggu: 0, luar: 0 };
-    for (const c of pelangganList) jumlah[perWilayah.get(c.kode_wilayah) ?? 'luar']++;
+    for (const [kode, t] of dampak.status) warna.set(kode, TINGKAT_WARNA[t]);
+    const jumlah = { ...dampak.jumlah, luar: pelangganList.filter(p => !warna.has(p.kode_pelanggan)).length };
     const sumber = distribusi.bak
       .map((bak) => {
         const baca = distribusi.pembacaanTerakhir.find((p) => p.bakId === bak.id) ?? null;
@@ -2301,8 +2322,7 @@ export default function GisMap() {
    */
   const distribusiPerkiraan = useMemo(() => {
     if (!distribusi || !perkiraanPelanggan) return null;
-    // Tidak bergantung pada simulasi valve, supaya titik pelanggan tidak dibangun ulang tiap putaran digeser.
-    const diZona = wilayahSemuaBak(distribusi);
+    const diZona = distribusiPeta?.warna;
     const bak = distribusi.bak
       .filter((b) => b.reservoirPeta)
       .map((b) => ({ reservoir: b.reservoirPeta as string, tingkat: tingkatBak(distribusi, b) }));
@@ -2324,7 +2344,7 @@ export default function GisMap() {
     // Di luar zona Master dan tidak punya pipa dalam batas jarak (atau tanpa koordinat).
     let jauh = 0;
     for (const c of pelangganList) {
-      if (diZona.has(c.kode_wilayah)) continue;
+      if (diZona?.has(c.kode_pelanggan)) continue;
       const t = perkiraanPelanggan.perKode.get(c.kode_pelanggan);
       if (!t || t.status === 'jauh') {
         jauh += 1;
@@ -2338,7 +2358,13 @@ export default function GisMap() {
       if (t.status === 'ragu') ragu += 1;
     }
     return { warna, jumlah, ragu, jauh, total: warna.size };
-  }, [distribusi, perkiraanPelanggan, pelangganList]);
+  }, [distribusi, distribusiPeta, perkiraanPelanggan, pelangganList]);
+
+  const warnaPelangganDistribusi = useMemo(() => {
+    const warna = new Map(distribusiPerkiraan?.warna);
+    for (const [id, w] of distribusiPeta?.warna ?? []) warna.set(id, w);
+    return warna;
+  }, [distribusiPeta, distribusiPerkiraan]);
 
   // Ekstraksi layer-layer GeoJSON yang diunggah / aktif dari data QGIS untuk Legenda interaktif (hide/show)
   const uploadedLayers = useMemo<QgisLayerItem[]>(() => {
@@ -4163,7 +4189,7 @@ export default function GisMap() {
                     <span key={t} className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <i className="h-2 w-2 rounded-full" style={{ background: TINGKAT_WARNA[t] }} />
                       {TINGKAT_LABEL[t]}
-                      <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah[t] + (distribusiPerkiraan?.jumlah[t] ?? 0), 0)}</b>
+                      <b className="font-medium tabular-nums">{angka(distribusiPeta.jumlah[t], 0)}</b>
                     </span>
                   ))}
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[#71717a] dark:text-zinc-400">
@@ -4180,7 +4206,7 @@ export default function GisMap() {
                   )}
                   {distribusiPerkiraan && distribusiPerkiraan.total > 0 && (
                     <span className="whitespace-nowrap text-[#71717a] dark:text-zinc-400">
-                      {angka(distribusiPerkiraan.total, 0)} di antaranya perkiraan dari pipa terdekat{distribusiPerkiraan.ragu > 0 ? `, ${angka(distribusiPerkiraan.ragu, 0)} ragu` : ''}
+                      {angka(distribusiPerkiraan.total, 0)} perkiraan dari pipa terdekat{distribusiPerkiraan.ragu > 0 ? `, ${angka(distribusiPerkiraan.ragu, 0)} ragu` : ''}
                     </span>
                   )}
                 </>
@@ -4238,8 +4264,7 @@ export default function GisMap() {
             maxNativeZoom={BASEMAPS[basemapKey].maxNativeZoom}
             useCluster={useCluster}
             colorBy={andaiValve ? 'distribusi' : colorBy}
-            distribusiWarna={distribusiPeta?.warna}
-            distribusiPelanggan={distribusiPerkiraan?.warna}
+            distribusiPelanggan={warnaPelangganDistribusi}
             spamPelanggan={perkiraanPelanggan?.warna}
             tautanPelanggan={tautanPelanggan}
             sumber={tampilTitikMaster ? bakDiPeta.sumber : undefined}

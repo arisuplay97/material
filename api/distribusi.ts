@@ -399,15 +399,17 @@ async function readProduksi(sql: Sql, user: SessionUser, hari: number) {
   };
 }
 
-export async function readState(sql: Sql, user: SessionUser, hari: number) {
+export async function readState(sql: Sql, user: SessionUser, hari: number, cakupan = false) {
   const [produksi, gisTables] = await Promise.all([
     readProduksi(sql, user, hari),
     sql.query(`SELECT
       to_regclass('public.gis_area') IS NOT NULL AS has_area,
       to_regclass('public.gis_pelanggan') IS NOT NULL AS has_customers`),
   ]);
-  const hasArea = Boolean(gisTables[0]?.has_area);
-  const hasCustomers = Boolean(gisTables[0]?.has_customers);
+  const tables = Array.isArray(gisTables) ? gisTables[0] : null;
+  if (!tables || Array.isArray(tables)) throw new Error('Status tabel GIS tidak tersedia.');
+  const hasArea = Boolean(tables.has_area);
+  const hasCustomers = Boolean(tables.has_customers);
   const [valves, zona, pembacaan, valveInputs, areaValveRows, pelangganAreaValveRows]: any[] = await Promise.all([
     sql.query('SELECT * FROM dist_valve ORDER BY id'),
     sql.query('SELECT kode_wilayah, valve_id, is_demo FROM dist_zona ORDER BY kode_wilayah'),
@@ -438,6 +440,7 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
       `),
     hasArea && hasCustomers ? sql.query(`
       SELECT a.valve_id, p.kode_wilayah, COUNT(DISTINCT p.id)::int AS jumlah
+        ${cakupan ? ', array_agg(DISTINCT p.kode_pelanggan) AS kode' : ''}
       FROM gis_area a
       JOIN gis_pelanggan p ON ST_Covers(a.geom, p.geom)
       WHERE a.valve_id IS NOT NULL
@@ -481,6 +484,7 @@ export async function readState(sql: Sql, user: SessionUser, hari: number) {
       valveId: Number(a.valve_id),
       kodeWilayah: a.kode_wilayah,
       jumlah: Number(a.jumlah),
+      ...(cakupan ? { kode: a.kode } : {}),
     })),
     pembacaan: pembacaan.map(mapReading(user)),
     valveInputs: valveInputs.map(mapValveInput),
@@ -495,8 +499,10 @@ export async function readPelangganValve(sql: Sql, valveId: number, limit: numbe
   const gisTables: any[] = await barisSql(sql, `SELECT
     to_regclass('public.gis_area') IS NOT NULL AS has_area,
     to_regclass('public.gis_pelanggan') IS NOT NULL AS has_customers`);
-  const hasArea = Boolean(gisTables[0]?.has_area);
-  const hasCustomers = Boolean(gisTables[0]?.has_customers);
+  const tables = Array.isArray(gisTables) ? gisTables[0] : null;
+  if (!tables || Array.isArray(tables)) throw new Error('Status tabel GIS tidak tersedia.');
+  const hasArea = Boolean(tables.has_area);
+  const hasCustomers = Boolean(tables.has_customers);
   const linkedAreas: any[] = hasArea
     ? await barisSql(sql, 'SELECT id FROM gis_area WHERE valve_id = $1 LIMIT 1', [valveId])
     : [];
@@ -1024,8 +1030,9 @@ export default async function handler(req: any, res: any) {
       const versi = await bacaVersi(sql);
       if (query.versi === '1') return res.status(200).json({ ok: true, versi });
       const hari = Math.min(400, Math.max(1, Math.round(Number(query.hari)) || 30));
-      const baca = query.bagian === 'produksi' ? readProduksi : readState;
-      return res.status(200).json({ ok: true, ...(await baca(sql, user, hari)), versi, versiMaster: versiMaster(versi) });
+      const cakupan = query.cakupan === '1' && (user.modules.includes('peta') || user.modules.includes('distribusi'));
+      const data = query.bagian === 'produksi' ? await readProduksi(sql, user, hari) : await readState(sql, user, hari, cakupan);
+      return res.status(200).json({ ok: true, ...data, versi, versiMaster: versiMaster(versi) });
     }
 
     if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Metode tidak didukung.' });

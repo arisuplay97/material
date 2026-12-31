@@ -466,7 +466,7 @@ export function bangunGrafJaringan(
   };
 }
 
-function telusuri(
+export function telusuri(
   graph: GrafJaringan,
   awal: Iterable<string>,
   simpulTertutup = new Set<string>(),

@@ -84,6 +84,7 @@ export interface AreaValve {
 }
 
 export interface PelangganAreaValve {
+  kode?: string[];
   valveId: number;
   kodeWilayah: string;
   jumlah: number;
@@ -431,7 +432,7 @@ export interface Diagnosis {
 }
 
 const URUTAN: Tingkat[] = ['normal', 'waspada', 'terganggu'];
-const terburuk = (a: Tingkat, b: Tingkat): Tingkat => (URUTAN.indexOf(a) >= URUTAN.indexOf(b) ? a : b);
+export const terburuk = (a: Tingkat, b: Tingkat): Tingkat => (URUTAN.indexOf(a) >= URUTAN.indexOf(b) ? a : b);
 
 /**
  * Aturan sederhana per zona (bukan hitungan hidrolika):
@@ -767,8 +768,9 @@ export function simulasiValve(state: DistribusiState, valve: Valve, putaran: num
 const KUNCI_BAK = 'pdam_dist_bak_terpilih';
 
 /** Bak yang sedang dilihat; pilihan diingat di perangkat supaya petugas tidak memilih ulang. */
-export function useBakTerpilih(daftar: Bak[] | undefined): [Bak | undefined, (id: number) => void] {
+export function useBakTerpilih(daftar: Bak[] | undefined, awal?: number): [Bak | undefined, (id: number) => void] {
   const [id, setId] = useState<number | null>(() => {
+    if (awal && awal > 0) return awal;
     try {
       const v = Number(window.localStorage.getItem(KUNCI_BAK));
       return v > 0 ? v : null;
@@ -784,7 +786,7 @@ export function useBakTerpilih(daftar: Bak[] | undefined): [Bak | undefined, (id
       /* penyimpanan diblokir: pilihan hanya berlaku selama halaman terbuka */
     }
   }, []);
-  const bak = daftar?.find((b) => b.id === id) ?? daftar?.[0];
+  const bak = daftar?.find((b) => b.id === (awal || id)) ?? daftar?.[0];
   return [bak, pilih];
 }
 
@@ -820,8 +822,8 @@ export const ambilLaporanBak = (id: number, periode: PeriodeLaporan): Promise<La
 export const ambilFormBak = (signal: AbortSignal): Promise<{ bak: Bak[]; terakhir: Pembacaan[] }> =>
   request('/api/distribusi?form=bak', { signal });
 
-export const ambilDistribusi = async (hari: number, signal?: AbortSignal): Promise<DistribusiState> => {
-  const hasil = await request(`/api/distribusi?hari=${hari}`, {signal});
+export const ambilDistribusi = async (hari: number, signal?: AbortSignal, cakupan = false): Promise<DistribusiState> => {
+  const hasil = await request(`/api/distribusi?hari=${hari}${cakupan ? '&cakupan=1' : ''}`, {signal});
   return {
     ...hasil,
     areaValve: Array.isArray(hasil.areaValve) ? hasil.areaValve : [],
@@ -850,7 +852,9 @@ const ambilProduksi = (hari: number, signal: AbortSignal): Promise<DataProduksi>
   request(`/api/distribusi?bagian=produksi&hari=${hari}`, { signal });
 
 export const useProduksi = (hari: number) => useData(hari, true, ambilProduksi);
-export const useDistribusi = (hari: number, aktif = true) => useData(hari, aktif, ambilDistribusi);
+const ambilCakupan = (hari: number, signal: AbortSignal) => ambilDistribusi(hari, signal, true);
+export const useDistribusi = (hari: number, aktif = true, cakupan = false) =>
+  useData(hari, aktif, cakupan ? ambilCakupan : ambilDistribusi);
 
 function useData<T>(hari: number, aktif: boolean, ambil: (hari: number, signal: AbortSignal) => Promise<T>) {
   const [data, setData] = useState<T | null>(null);

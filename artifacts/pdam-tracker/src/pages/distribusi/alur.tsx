@@ -1,3 +1,4 @@
+import { useAuth } from '@/contexts/AuthContext';
 import React, { useMemo } from 'react';
 import { Link } from 'wouter';
 import { AlertTriangle } from 'lucide-react';
@@ -10,6 +11,7 @@ import { adaDataDemo, diagnosaTersimpan, ketidakcocokan, ringkasSemuaBak, useBak
 
 /** Skema sumber → bak → valve → zona dari catatan tersimpan terakhir. */
 export default function AlurDistribusi() {
+  const { can, user } = useAuth();
   const { data, loading, error } = useDistribusi(2);
   const { pelanggan } = usePdamData();
   const [bak, pilihBak] = useBakTerpilih(data?.bak);
@@ -37,11 +39,11 @@ export default function AlurDistribusi() {
     <div className={PAGE}>
       <PageHeader title="Alur distribusi" demo={adaDataDemo(data)}>
         <Button asChild variant="outline" size="sm">
-          <Link href="/distribusi/diagnosis">Buka diagnosis</Link>
+          <Link href={'/distribusi/diagnosis?bak=' + bak.id}>Buka diagnosis</Link>
         </Button>
-        <Button asChild variant="outline" size="sm">
-          <Link href="/gis?warna=distribusi">Lihat di peta</Link>
-        </Button>
+        {!user?.tamu && can('peta') && <Button asChild variant="outline" size="sm">
+          <Link href={'/gis?warna=distribusi&bak=' + bak.id}>Lihat di peta</Link>
+        </Button>}
       </PageHeader>
 
       <PilihBak daftar={lokasi} terpilih={bak.id} onPilih={pilihBak} />
