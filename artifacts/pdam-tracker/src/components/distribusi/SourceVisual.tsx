@@ -1,9 +1,12 @@
+import { InstalasiAir } from './InstalasiAir';
+import type { JenisSumber } from '@/lib/distribusi';
 import React, { useId } from 'react';
 import { angka } from '@/lib/distribusi';
 import './tank.css';
 import './source.css';
 
 interface Props {
+  jenis: JenisSumber;
   debit: number;
   kapasitas: number;
   /** Warna status sumber, dipakai busur meter. */
@@ -18,13 +21,12 @@ function wavePath(amp: number, phase: number): string {
 
 const WAVE_FRONT = wavePath(7, 0);
 const WAVE_BACK = wavePath(10, 40);
-const TETES: [number, string][] = [[62, '0s'], [98, '.5s'], [134, '1s']];
 const R = 50;
 const KELILING = 2 * Math.PI * R;
 const BUSUR = KELILING * 0.75;
 
 /** Bak penangkap sumber dengan pipa keluaran; kecepatan aliran mengikuti debit terhadap kapasitas. */
-export function SourceVisual({ debit, kapasitas, warna }: Props) {
+export function SourceVisual({ jenis, debit, kapasitas, warna }: Props) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const wg = `sw${uid}`;
   const cp = `sc${uid}`;
@@ -49,10 +51,8 @@ export function SourceVisual({ debit, kapasitas, warna }: Props) {
       <ellipse cx="98" cy="254" rx="86" ry="7" fill="#000" opacity=".1" />
       <rect x="22" y="78" width="152" height="166" rx="26" fill="var(--bak-glass)" stroke="var(--bak-tick)" strokeWidth="1.5" />
       <rect x="30" y="86" width="136" height="150" rx="18" fill="var(--bak-glass2)" />
-      <g fill="#3fd8f5" className="sumber-fade" style={{ opacity: mengalir ? 1 : 0 }}>
-        {TETES.map(([cx, delay]) => (
-          <circle key={delay} className="sumber-tetes" cx={cx} cy="30" r="3.5" style={{ animationDelay: delay, animationDuration: kecepatan }} />
-        ))}
+      <g transform="translate(31 0) scale(1.08)">
+        <InstalasiAir jenis={jenis} rasio={rasio} />
       </g>
       <g clipPath={`url(#${cp})`}>
         <g className="bak-level" style={{ transform: `translateY(${y}px)` }}>

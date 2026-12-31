@@ -25,6 +25,7 @@ import {
   bertanda,
   dariBar,
   durasi,
+  diagnosaTersimpan,
   volumeBak,
   neraca,
   satuanLabel,
@@ -179,6 +180,7 @@ export default function MonitoringBak() {
     );
   }
 
+  const kondisi = diagnosaTersimpan(data, bak);
   const L = terakhir.tinggi;
   const st = statusBak(bak, L);
   const n = neraca(bak, terakhir, sebelumnya);
@@ -231,7 +233,9 @@ export default function MonitoringBak() {
           </p>
           {L > bak.tinggi && <p className="mt-2 text-[13px] text-amber-600">Pembacaan lama melebihi kapasitas saat ini. Catat tinggi terbaru.</p>}
           <div className="mt-4 mx-auto max-w-[400px]">
-            <TankVisual tinggi={L} kapasitas={bak.tinggi} batasBawah={bak.batasBawah} batasAtas={bak.batasAtas} arah={n?.arah ?? 'stabil'} laju={n?.laju ?? 0} />
+            <TankVisual bak={bak} tinggi={L} arah={n?.arah}
+              masuk={kondisi.pasokan?.sumber.some(s => (s.input?.debit ?? 0) > 0) ?? false}
+              keluar={kondisi.valves.some(v => (v.putaran ?? 0) > 0)} />
           </div>
         </section>
         {form}

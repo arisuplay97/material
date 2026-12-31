@@ -358,35 +358,6 @@
   gap: 0.85em;
   margin-top: 1em;
 }
-.tv-tangki {
-  flex: none;
-  width: 35%;
-  height: auto;
-}
-.tv-kaca {
-  fill: #0e1823;
-}
-.tv-bingkai {
-  fill: none;
-  stroke: #2b3b4f;
-  stroke-width: 1.5;
-}
-.tv-batas {
-  stroke: #e8eef6;
-  stroke-width: 0.8;
-  stroke-dasharray: 3 3;
-  opacity: 0.45;
-}
-.tv-muka {
-  transition: transform 1.4s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.tv-ombak {
-  animation: tv-ombak 3.2s linear infinite;
-}
-.tv-ombak.belakang {
-  animation-duration: 5.4s;
-  animation-direction: reverse;
-}
 .tv-bak dl {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -714,11 +685,7 @@
       0 0;
   }
 }
-@keyframes tv-ombak {
-  to {
-    transform: translateX(40px);
-  }
-}
+
 @keyframes tv-napas {
   50% {
     box-shadow: 0 0 0 0.35em color-mix(in srgb, var(--c) 14%, transparent);
@@ -769,7 +736,13 @@
     gap: 1em;
   }
   .tv-jam {
-    display: none;
+    display: flex;
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 1em;
+    border-left: 0;
+    font-size: .85em;
   }
   .tv-isi {
     grid-template-columns: 1fr;
@@ -1357,3 +1330,23 @@
     padding-right: 1.8em;
   }
 }
+
+.tv-jam b small { color: var(--redup); font-size: .42em; font-weight: 500; letter-spacing: 0; }
+.tv-bak-isi { flex-direction: column; align-items: stretch; }
+.tv-bak-isi .rv-tv { width: 87%; max-width: 16em; }
+.tv-bak-isi .tv-nilai.besar { justify-content: center; font-size: 2.7em; }
+.tv-bak-isi dd { text-align: right; }
+.tv-debit { display: flex; align-items: center; gap: .75em; margin-top: .85em; }
+.tv-debit .rv-instalasi { width: 35%; height: auto; }
+.tv-debit .tv-nilai { font-size: 2.05em; margin: 0; }
+.tv-outlet .tv-kepala button { color: var(--redup); display: flex; gap: .4em; align-items: center; font-size: .93em; }
+.tv-outlet .tv-kepala button:hover { color: var(--teks); }
+.tv-proporsi { display: flex; height: .45em; border-radius: 4px; overflow: hidden; margin: 1.35em 0 .8em; }
+.tv-outlet i.normal { background: #48c6a2; }
+.tv-outlet i.kosong { background: #647385; }
+.tv-outlet i.terganggu { background: #fb7c73; }
+.tv-outlet i.waspada { background: #f9be65; }
+.tv-status-outlet { display: grid; grid-template-columns: .7em 1fr auto; align-items: center; gap: .7em; padding: .92em 0; color: #c9d3de; }
+.tv-status-outlet + .tv-status-outlet { border-top: 1px solid var(--garis); }
+.tv-status-outlet i { height: .62em; width: .62em; border-radius: 50%; }
+.tv-status-outlet b { color: var(--teks); font-weight: 550; font-size: 1.35em; }

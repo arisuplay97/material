@@ -4,6 +4,15 @@ import { meterKeCmTeks, statusBak, type DistribusiState, type Pembacaan } from '
 import { perubahanBak, type UpdateBak } from '@/lib/distribusi-tv';
 
 const DURASI = 8000;
+const KUNCI_SUARA = 'distribusi:tv:suara';
+
+function ingatSuara(aktif: boolean) {
+  try {
+    localStorage.setItem(KUNCI_SUARA, aktif ? '1' : '0');
+  } catch {
+    /* Preferensi berlaku di layar ini. */
+  }
+}
 
 // Dua nada lonceng pendek. Satu AudioContext per layar, dibuka dari interaksi pengguna.
 function lonceng(ctx: AudioContext) {
@@ -30,29 +39,53 @@ export function NotifikasiBak({ data }: { data: DistribusiState }) {
   const audio = useRef<AudioContext | null>(null);
   const [bunyi, setBunyi] = useState(false);
   const [gagal, setGagal] = useState(false);
+  const senyap = useRef(false);
   const aktif = antrian[0];
   const tutup = () => setAntrian((a) => a.slice(1));
 
-  useEffect(
-    () => () => {
-      void audio.current?.close();
-    },
-    [],
-  );
-  async function aturSuara() {
-    if (bunyi) {
-      setBunyi(false);
-      return;
-    }
+  async function aktifkan(uji: boolean) {
     try {
       const ctx = (audio.current ??= new AudioContext());
       await ctx.resume();
-      lonceng(ctx);
+      if (ctx !== audio.current) return;
+      if (uji) lonceng(ctx);
       setBunyi(true);
       setGagal(false);
     } catch {
       setGagal(true);
     }
+  }
+
+  useEffect(() => {
+    // Peramban baru mengizinkan audio setelah interaksi. Hormati pilihan senyap.
+    const buka = (event: Event) => {
+      if (senyap.current) return;
+      if (event.target instanceof Element && event.target.closest('.tv-audio')) return;
+      try {
+        if (localStorage.getItem(KUNCI_SUARA) === '0') return;
+      } catch {
+        /* peramban privat */
+      }
+      if (!audio.current || audio.current.state === 'suspended') void aktifkan(false);
+    };
+    document.addEventListener('click', buka);
+    document.addEventListener('keydown', buka);
+    return () => {
+      document.removeEventListener('click', buka);
+      document.removeEventListener('keydown', buka);
+      void audio.current?.close();
+      audio.current = null;
+    };
+  }, []);
+
+  function aturSuara() {
+    senyap.current = bunyi;
+    ingatSuara(!bunyi);
+    if (bunyi) {
+      setBunyi(false);
+      void audio.current?.close();
+      audio.current = null;
+    } else void aktifkan(true);
   }
   useEffect(() => {
     const masuk = perubahanBak(terakhir.current, data);
@@ -64,9 +97,26 @@ export function NotifikasiBak({ data }: { data: DistribusiState }) {
   bolehBunyi.current = bunyi;
   useEffect(() => {
     if (!aktif) return;
-    if (bolehBunyi.current && audio.current) lonceng(audio.current);
+    const ctx = audio.current;
+    let selesai = false;
+    if (bolehBunyi.current && ctx) {
+      void ctx
+        .resume()
+        .then(() => {
+          if (!selesai && ctx === audio.current && bolehBunyi.current) lonceng(ctx);
+        })
+        .catch(() => {
+          if (!selesai) {
+            setBunyi(false);
+            setGagal(true);
+          }
+        });
+    }
     const timer = window.setTimeout(tutup, DURASI);
-    return () => window.clearTimeout(timer);
+    return () => {
+      selesai = true;
+      window.clearTimeout(timer);
+    };
   }, [aktif]);
 
   const tombol = (
@@ -101,7 +151,13 @@ export function NotifikasiBak({ data }: { data: DistribusiState }) {
       <div className="tv-overlay" key={baca.id + '/' + baca.edit?.pada} role="status" aria-live="polite">
         <div
           className={'tv-update ' + st.tingkat}
-          style={{ '--durasi': DURASI + 'ms', '--awal': persen(awal ?? baca.tinggi), '--akhir': persen(baca.tinggi) } as React.CSSProperties}
+          style={
+            {
+              '--durasi': DURASI + 'ms',
+              '--awal': persen(awal ?? baca.tinggi),
+              '--akhir': persen(baca.tinggi),
+            } as React.CSSProperties
+          }
         >
           <button type="button" aria-label="Tutup pembaruan" onClick={tutup}>
             <X />

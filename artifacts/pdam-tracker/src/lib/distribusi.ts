@@ -292,8 +292,11 @@ export function umurCatatanSumber(waktu: string, jadwal: JadwalUkur, kini = Date
   return { teks: usia < 60000 ? 'baru saja' : `${durasi(usia)} lalu`, terlambat: usia > jadwal.batas };
 }
 
+export const ZONA_DISTRIBUSI = 'Asia/Makassar';
+
 export function waktuTeks(iso: string): string {
   return new Date(iso).toLocaleString('id-ID', {
+    timeZone: ZONA_DISTRIBUSI,
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -404,9 +407,9 @@ export function perkiraanBatas(
   const d = new Date(waktu);
   return {
     waktu,
-    jam: d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }),
-    tanggal: d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }),
-    hariIni: d.toDateString() === new Date(kini).toDateString(),
+    jam: d.toLocaleTimeString('id-ID', { timeZone: ZONA_DISTRIBUSI, hour: '2-digit', minute: '2-digit', hour12: false }),
+    tanggal: d.toLocaleDateString('id-ID', { timeZone: ZONA_DISTRIBUSI, day: 'numeric', month: 'short' }),
+    hariIni: d.toLocaleDateString('id-ID', { timeZone: ZONA_DISTRIBUSI }) === new Date(kini).toLocaleDateString('id-ID', { timeZone: ZONA_DISTRIBUSI }),
     lewat: waktu <= kini,
   };
 }

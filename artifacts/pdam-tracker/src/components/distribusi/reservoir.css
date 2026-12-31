@@ -1,0 +1,53 @@
+.rv-potong {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  margin: auto;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+.rv-nilai {
+  transition: transform 1.5s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+.rv-gel {
+  animation: rv-ombak var(--rv-tempo) linear infinite;
+}
+.rv-jauh {
+  animation-duration: 9s;
+  animation-direction: reverse;
+}
+.rv-arus {
+  stroke-dasharray: 5 9;
+  animation: rv-alir 0.65s linear infinite;
+}
+.rv-riak {
+  transform-origin: 89px 0;
+  animation: rv-percik 1.6s ease-out infinite;
+}
+@keyframes rv-percik {
+  from {
+    opacity: 0.9;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+@keyframes rv-ombak {
+  to {
+    transform: translateX(48px);
+  }
+}
+@keyframes rv-alir {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rv-potong *,
+  .rv-arus {
+    animation: none;
+    transition: none;
+  }
+}

@@ -1,4 +1,7 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { TankVisual } from '@/components/distribusi/TankVisual';
+import { InstalasiAir } from '@/components/distribusi/InstalasiAir';
+import { RingkasanOutlet } from './RingkasanOutlet';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Redirect } from 'wouter';
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Maximize2, Minus, X } from 'lucide-react';
 import { grupTv } from '@/lib/distribusi-tv';
@@ -7,7 +10,7 @@ import { NotifikasiBak } from './NotifikasiBak';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   volumeBak,
-  Bak,
+  ZONA_DISTRIBUSI,
   DistribusiState,
   JENIS_SUMBER_LABEL,
   Tingkat,
@@ -106,39 +109,6 @@ function Aliran({ warna, jalan, cepat = 1 }: { warna: string; jalan: boolean; ce
   );
 }
 
-const GELOMBANG = 'M-80 0' + ' q10 -5 20 0 t20 0'.repeat(7) + ' V200 H-80 Z';
-
-function Tangki({ bak, tinggi }: { bak: Bak; tinggi: number | null }) {
-  const p = tinggi === null ? 0 : Math.min(100, Math.max(0, (tinggi / bak.tinggi) * 100));
-  const y = (nilai: number) => 150 - (140 * Math.min(bak.tinggi, Math.max(0, nilai))) / bak.tinggi;
-  const uid = 'tv' + useId().replace(/[^a-zA-Z0-9]/g, '');
-  return (
-    <svg className="tv-tangki" viewBox="0 0 120 160" aria-hidden>
-      <defs>
-        <clipPath id={uid + '-klip'}>
-          <rect x="10" y="10" width="100" height="140" rx="12" />
-        </clipPath>
-        <linearGradient id={uid + '-air'} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#38bdf8" />
-          <stop offset="1" stopColor="#1d4ed8" />
-        </linearGradient>
-      </defs>
-      <rect x="10" y="10" width="100" height="140" rx="12" className="tv-kaca" />
-      {tinggi !== null && (
-        <g clipPath={'url(#' + uid + '-klip)'}>
-          <g className="tv-muka" style={{ transform: 'translateY(' + (150 - (140 * p) / 100) + 'px)' }}>
-            <path className="tv-ombak belakang" d={GELOMBANG} fill="#38bdf8" opacity=".35" />
-            <path className="tv-ombak" d={GELOMBANG} fill={'url(#' + uid + '-air)'} />
-          </g>
-        </g>
-      )}
-      <line x1="10" x2="110" y1={y(bak.batasAtas)} y2={y(bak.batasAtas)} className="tv-batas" />
-      <line x1="10" x2="110" y1={y(bak.batasBawah)} y2={y(bak.batasBawah)} className="tv-batas" />
-      <rect x="10" y="10" width="100" height="140" rx="12" className="tv-bingkai" />
-    </svg>
-  );
-}
-
 function Jam() {
   const [t, setT] = useState(() => new Date());
   useEffect(() => {
@@ -147,8 +117,8 @@ function Jam() {
   }, []);
   return (
     <div className="tv-jam">
-      <b>{t.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(/\./g, ':')}</b>
-      <span>{t.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+      <b>{t.toLocaleTimeString('id-ID', { timeZone: ZONA_DISTRIBUSI, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(/\./g, ':')}<small> WITA</small></b>
+      <span>{t.toLocaleDateString('id-ID', { timeZone: ZONA_DISTRIBUSI, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
     </div>
   );
 }
@@ -354,9 +324,8 @@ export default function ModeTv() {
   }, [toast]);
 
   const halamanBak = useMemo(() => data?.bak.flatMap((bak) => {
-    const n = data.valves.filter((v) => v.bakId === bak.id).length;
     const s = data.sumber.filter((x) => x.bakIds.includes(bak.id)).length;
-    const jumlah = Math.max(1, Math.ceil(n / 4), Math.ceil(s / 3));
+    const jumlah = Math.max(1, Math.ceil(s / 3));
     return Array.from({length: jumlah}, (_, i) => ({bak, i, jumlah}));
   }) ?? [], [data]);
   const jumlahBak = halamanBak.length;
@@ -427,7 +396,8 @@ export default function ModeTv() {
     return rows.slice(offset, offset + ukuran);
   };
   const sumber = kelompok(semuaSumber, 3);
-  const valveTampil = kelompok(diag.valves, 4);
+  const valveTampil = diag.valves;
+  const grupBak = grup.find((g) => g.lokasi.some((l) => l.bak.id === bak.id));
   const tBak = diag.bakStatus?.tingkat ?? null;
   const wBak = WARNA[tBak ?? 'kosong'];
   const adaAir = Boolean(baca && baca.tinggi > 0);
@@ -477,7 +447,7 @@ export default function ModeTv() {
       <main className="tv-isi">
         <section className="tv-skema" key={bak.id}>
           <div className="tv-kolom">
-            <h2>Sumber</h2>
+            <h2>Sumber dan IPA</h2>
             {sumber.length === 0 && <div className="tv-kartu tv-hampa">Sumber belum diatur</div>}
             {sumber.map((s, i) => {
               const t = s.status?.tingkat ?? null;
@@ -492,9 +462,12 @@ export default function ModeTv() {
                       </div>
                       <Tanda tingkat={t} teks={s.status?.label} />
                     </div>
-                    <div className="tv-nilai">
+                    <div className="tv-debit">
+                      <InstalasiAir jenis={s.sumber.jenis} rasio={rasio} />
+                      <div className="tv-nilai">
                       {s.input ? <AngkaHidup nilai={s.input.debit} /> : '–'}
                       <span>L/detik</span>
+                      </div>
                     </div>
                     <div className="tv-batang">
                       <i className={rasio > 0 ? 'jalan' : ''} style={{ width: rasio * 100 + '%', animationDuration: Math.max(0.5, 2.2 - 1.6 * rasio) + 's' }} />
@@ -528,7 +501,8 @@ export default function ModeTv() {
                 <Tanda tingkat={tBak} teks={diag.bakStatus?.label} />
               </div>
               <div className="tv-bak-isi">
-                <Tangki bak={bak} tinggi={baca ? baca.tinggi : null} />
+                <TankVisual bak={bak} tinggi={baca?.tinggi ?? null} ringkas arah={laju?.arah}
+                  masuk={semuaSumber.some((s) => (s.input?.debit ?? 0) > 0)} keluar={adaBuka} />
                 <div>
                   <div className="tv-nilai besar">
                     {baca ? <AngkaHidup nilai={baca.tinggi} desimal={Math.round(baca.tinggi * 100) / 100 === baca.tinggi ? 2 : 4} /> : '–'}
@@ -567,7 +541,7 @@ export default function ModeTv() {
                 </div>
               </div>
               <p className={baca && lama(baca.waktu, kini) ? 'usang' : ''}>
-                {baca ? 'Dicatat ' + baca.petugas + ' · ' + umur(baca.waktu, kini) : 'Tinggi air belum dicatat'}
+                {baca ? 'Dicatat ' + baca.petugas + ' · ' + new Date(baca.waktu).toLocaleTimeString('id-ID', {timeZone: ZONA_DISTRIBUSI, hour:'2-digit', minute:'2-digit'}) + ' WITA · ' + umur(baca.waktu, kini) : 'Tinggi air belum dicatat'}
               </p>
             </div>
           </div>
@@ -576,6 +550,9 @@ export default function ModeTv() {
             <Aliran warna={wBak} jalan={adaAir && adaBuka} />
           </div>
 
+          {valveTampil.length > 4 && grupBak ? (
+            <RingkasanOutlet valves={valveTampil} buka={() => buka(grupBak.kunci)} />
+          ) : (
           <div className="tv-kolom lebar">
             <div className="tv-dua">
               <h2>Valve</h2>
@@ -618,6 +595,7 @@ export default function ModeTv() {
               );
             })}
           </div>
+          )}
         </section>
 
         <aside className="tv-sisi">

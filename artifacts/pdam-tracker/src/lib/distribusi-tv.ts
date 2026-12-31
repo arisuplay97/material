@@ -38,3 +38,9 @@ export function perubahanBak(lama: Pembacaan[], baru: DistribusiState) {
   });
 }
 export type UpdateBak = ReturnType<typeof perubahanBak>[number];
+
+export function ringkasanOutlet(valves: ReturnType<typeof diagnosaTersimpan>['valves']) {
+  const total = { terganggu: 0, waspada: 0, kosong: 0, normal: 0 };
+  for (const v of valves) total[v.putaran === null ? 'kosong' : v.tingkatValve]++;
+  return total;
+}

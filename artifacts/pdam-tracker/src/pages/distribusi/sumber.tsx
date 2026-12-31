@@ -209,7 +209,7 @@ export default function SumberAir() {
               </p>
             )}
             <div className="mx-auto mt-4 max-w-[400px]">
-              <SourceVisual debit={terakhir?.debit ?? 0} kapasitas={sumber.kapasitas} warna={st ? TINGKAT_WARNA[st.tingkat] : '#a1a1aa'} />
+              <SourceVisual jenis={sumber.jenis} debit={terakhir?.debit ?? 0} kapasitas={sumber.kapasitas} warna={st ? TINGKAT_WARNA[st.tingkat] : '#a1a1aa'} />
             </div>
           </section>
 
