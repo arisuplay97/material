@@ -158,3 +158,27 @@
     top: 55px;
   }
 }
+
+.dx-kanvas .leaflet-control-zoom a {
+  position: relative;
+  color: #163332;
+}
+.dx-kanvas .leaflet-control-zoom a.leaflet-disabled {
+  color: #919ca1;
+}
+.dx-kanvas .leaflet-control-zoom a span {
+  display: none;
+}
+.dx-kanvas .leaflet-control-zoom a::before,
+.dx-kanvas .leaflet-control-zoom-in::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 12px;
+  height: 2px;
+  background: currentColor;
+}
+.dx-kanvas .leaflet-control-zoom-in::after {
+  transform: rotate(90deg);
+}

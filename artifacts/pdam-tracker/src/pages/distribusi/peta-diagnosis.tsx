@@ -202,8 +202,12 @@ function PetaBak({
               setLimit(80);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && daftar.length === 1 && jaringan.titikValve.has(daftar[0].valve.id))
-                pilih({ id: daftar[0].valve.id });
+              if (e.key !== 'Enter' || !kata) return;
+              const cocok = daftar.filter(({ valve }) => valve.kodePeta?.trim().toLowerCase() === kata);
+              const pilihan = cocok.length ? cocok : daftar;
+              if (pilihan.length === 1 && jaringan.titikValve.has(pilihan[0].valve.id)) {
+                pilih({ id: pilihan[0].valve.id });
+              }
             }}
           />
         </label>
@@ -243,7 +247,7 @@ function PetaBak({
             className="h-full w-full"
           >
             {children}
-            <ZoomControl position="topright" />
+            <ZoomControl position="topright" zoomInTitle="Perbesar" zoomOutTitle="Perkecil" />
             <LapisanDiagnosis
               jaringan={jaringan}
               hasil={hasil}
