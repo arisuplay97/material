@@ -28,7 +28,7 @@ export const lombokTengahStyle: Record<string, any> = {
     {
       id: 'background',
       type: 'background',
-      paint: { 'background-color': '#f7ecd6' },
+      paint: { 'background-color': '#edece4' },
     },
 
     /* ─────────── LANDCOVER ─────────── */
@@ -75,7 +75,7 @@ export const lombokTengahStyle: Record<string, any> = {
       'source-layer': 'landcover',
       filter: ['==', 'class', 'sand'],
       paint: {
-        'fill-color': '#ffe3a3',
+        'fill-color': '#efe9dc',
         'fill-opacity': 0.6,
       },
     },
@@ -88,7 +88,7 @@ export const lombokTengahStyle: Record<string, any> = {
       'source-layer': 'landuse',
       filter: ['==', 'class', 'residential'],
       paint: {
-        'fill-color': '#f8d9c6',
+        'fill-color': '#e1e5db',
         'fill-opacity': 0.45,
       },
     },
@@ -102,7 +102,7 @@ export const lombokTengahStyle: Record<string, any> = {
         ['==', 'class', 'retail'],
       ],
       paint: {
-        'fill-color': '#f5e0c4',
+        'fill-color': '#e7e4d9',
         'fill-opacity': 0.4,
       },
     },
@@ -137,7 +137,7 @@ export const lombokTengahStyle: Record<string, any> = {
       source: 'openmaptiles',
       'source-layer': 'water',
       paint: {
-        'fill-color': '#3fc1d8',
+        'fill-color': '#91c5c7',
       },
     },
 
@@ -148,7 +148,7 @@ export const lombokTengahStyle: Record<string, any> = {
       source: 'openmaptiles',
       'source-layer': 'waterway',
       paint: {
-        'line-color': '#25a9c4',
+        'line-color': '#71b5b7',
         'line-width': [
           'interpolate', ['linear'], ['zoom'],
           8, 0.5,
@@ -200,12 +200,12 @@ export const lombokTengahStyle: Record<string, any> = {
       paint: {
         'line-color': [
           'match', ['get', 'class'],
-          'motorway', '#d9533a',
-          'trunk', '#d9533a',
-          'primary', '#d9533a',
-          'secondary', '#d9533a',
-          'tertiary', '#d9533a',
-          '#e0c9a8', // local road casing
+          'motorway', '#c1a075',
+          'trunk', '#c1a075',
+          'primary', '#c1a075',
+          'secondary', '#c1a075',
+          'tertiary', '#c1a075',
+          '#c8c5bb', // local road casing
         ],
         'line-width': [
           'interpolate', ['exponential', 1.5], ['zoom'],
@@ -255,11 +255,11 @@ export const lombokTengahStyle: Record<string, any> = {
       paint: {
         'line-color': [
           'match', ['get', 'class'],
-          'motorway', '#ff7a59',
-          'trunk', '#ff7a59',
-          'primary', '#ff7a59',
-          'secondary', '#fca468',
-          'tertiary', '#fca468',
+          'motorway', '#f7cc89',
+          'trunk', '#f7cc89',
+          'primary', '#f7cc89',
+          'secondary', '#f7e2b9',
+          'tertiary', '#f7e2b9',
           '#ffffff', // local road fill
         ],
         'line-width': [
@@ -303,7 +303,7 @@ export const lombokTengahStyle: Record<string, any> = {
       'source-layer': 'building',
       minzoom: 14,
       paint: {
-        'fill-extrusion-color': '#f2a3b6',
+        'fill-extrusion-color': '#c1beb2',
         'fill-extrusion-height': [
           'interpolate', ['linear'], ['zoom'],
           14, 0,
@@ -336,7 +336,7 @@ export const lombokTengahStyle: Record<string, any> = {
       },
       paint: {
         'text-color': '#0a6a82',
-        'text-halo-color': '#fff8ea',
+        'text-halo-color': '#fffefa',
         'text-halo-width': 1.5,
       },
     },
@@ -353,16 +353,20 @@ export const lombokTengahStyle: Record<string, any> = {
         'text-font': ['Noto Sans Regular'],
         'text-size': [
           'interpolate', ['linear'], ['zoom'],
-          12, 9,
+          12, 10,
           16, 12,
+          19, 14,
         ],
         'symbol-placement': 'line',
-        'text-max-angle': 30,
+        'text-pitch-alignment': 'viewport',
+        'text-keep-upright': true,
+        'symbol-spacing': 540,
+        'text-max-angle': 25,
         'text-padding': 4,
       },
       paint: {
-        'text-color': '#3b2a52',
-        'text-halo-color': '#fff8ea',
+        'text-color': '#223c3b',
+        'text-halo-color': '#fffefa',
         'text-halo-width': 1.2,
       },
     },
@@ -394,8 +398,8 @@ export const lombokTengahStyle: Record<string, any> = {
         'text-anchor': 'center',
       },
       paint: {
-        'text-color': '#3b2a52',
-        'text-halo-color': '#fff8ea',
+        'text-color': '#223c3b',
+        'text-halo-color': '#fffefa',
         'text-halo-width': 1.5,
       },
     },
@@ -424,8 +428,8 @@ export const lombokTengahStyle: Record<string, any> = {
         'text-anchor': 'center',
       },
       paint: {
-        'text-color': '#3b2a52',
-        'text-halo-color': '#fff8ea',
+        'text-color': '#223c3b',
+        'text-halo-color': '#fffefa',
         'text-halo-width': 2,
       },
     },

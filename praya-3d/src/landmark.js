@@ -9,7 +9,7 @@ import * as G from './geo.js';
 const SEK = { x: -429.1, z: -619.2, w: 297.1, h: 199, pw: 1007, ph: 679 }, LAP = { x: -429.1, z: -486.5, w: 242.1, h: 243.3, pw: 821, ph: 830 };
 const M = (d, [u, v]) => [d.x + u*d.w/d.pw, d.z + v*d.h/d.ph], PX = LAP.w/LAP.pw;
 const acak = G.acak, W = c => new THREE.Color(c), TAU = Math.PI*2;
-class Rakit {
+export class Rakit {
   constructor() { this.g = []; }
   t(g, w) { if (g.index) g = g.toNonIndexed(); for (const k of Object.keys(g.attributes)) if (!['position','normal'].includes(k)) g.deleteAttribute(k); const n = g.attributes.position.count, a = new Float32Array(n*3), c = W(w); for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i*3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); this.g.push(g); return this; }
   k(x0, x1, y0, y1, z0, z1, w) { return this.t(new THREE.BoxGeometry(x1-x0, y1-y0, z1-z0).translate((x0+x1)/2, (y0+y1)/2, (z0+z1)/2), w); }

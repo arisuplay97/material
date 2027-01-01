@@ -128,7 +128,7 @@ J=dict(batas=[X0,Z0,X1,Z1],asal=[LO,LA,KX,KY],bangunan=out,
  sungai=[dict(w=w,p=r1(l.simplify(.4).coords)) for l,w in sungai],
  pohon=[round(v,2) for t in pohon for v in t])
 json.dump(J,open('public/data/kota.json','w'),separators=(',',':'))
-json.dump(dict(pipa=pipa,bak=[dict(nama='Bak Gerunung',spam='SPAM Aik Bone',p=[round(v,1) for v in P(116.281,-8.7073)])]),open('public/data/jaringan.json','w'),separators=(',',':'))
+json.dump(dict(pipa=pipa,bak=[dict(nama='Bak Gerunung',isDemo=True,spam='SPAM Aik Bone',p=[round(v,1) for v in P(116.281,-8.7073)])]),open('public/data/jaringan.json','w'),separators=(',',':'))
 from collections import Counter
 print(len(out),Counter(b['a'] for b in out),'jalan',len(jalan),'pohon',len(pohon),'pipa',len(pipa),'sawah %.0f%%'%(sawah.mean()*100),'batas',X0,Z0,X1,Z1)
 print([(b['n'],b['o'][:2]) for b in out if 'PDAM' in b['n'] or (b['a']=='k' and b['o'][2]>30)][:12])

@@ -318,8 +318,10 @@ export const futuristicLightMapStyle: Record<string, any> = {
         'text-field': NAME_EXPR,
         'text-size': ['interpolate', ['linear'], ['zoom'], 13, 9, 16, 11],
         'text-font': ['Noto Sans Regular'],
-        'text-transform': 'uppercase',
-        'text-letter-spacing': 0.08,
+        'text-pitch-alignment': 'viewport',
+        'symbol-spacing': 540,
+        'text-max-angle': 25,
+        'text-padding': 6,
       },
       paint: {
         'text-color': '#334155',

@@ -18,6 +18,7 @@ import { useFilters } from '@/lib/filters';
 import { escapeHtml, safeColor } from '@/lib/escape';
 import { displayName, displayAddress, displayCoordinates, canSeePII } from '@/lib/privacy';
 import { GOLONGAN_LIST, GOLONGAN_META, STATUS_CONNECTION_META } from '@/lib/constants';
+import Jelajah3D from '@/components/map/Jelajah3D';
 import MapLibrePrimaryMap, { MapPerformanceMetrics, kunciTitik, daftarSetitikHtml } from '@/components/map/MapLibrePrimaryMap';
 import { DigitasiPanel } from '@/components/map/DigitasiPanel';
 import { AlatGisDock, type AlatGis } from '@/components/map/AlatGisDock';
@@ -3071,6 +3072,10 @@ function PetaSebaran() {
             <Compass className={`w-3.5 h-3.5 transition-transform duration-500 ${isTilted ? 'rotate-45' : ''}`} />
             <span>{isTilted ? 'Kamera 3D' : 'Kamera 2D'}</span>
           </Button>
+
+          {isTilted && mapEngine === 'maplibre' && (
+            <Jelajah3D map={digitasiMap} bak={distribusi?.bak} tutupLegenda={() => setShowLegend(false)} />
+          )}
 
           {/* Basemap Switcher */}
           <Select

@@ -1,0 +1,15 @@
+[
+  {"id":"masjid","wilayah":"Praya","nama":"Masjid Agung Praya","lng":116.267724,"lat":-8.702616,"zoom":18.3,"arah":-26,"tapak":[55,50,0]},
+  {"id":"lap","wilayah":"Praya","nama":"Lapangan Muhajirin","lng":116.272199,"lat":-8.704267,"zoom":17.6,"arah":-31,"tapak":[65,70,0]},
+  {"id":"bupati","wilayah":"Praya","nama":"Kantor Bupati","lng":116.249812,"lat":-8.690913,"zoom":17.9,"arah":33,"tapak":[58,55,0]},
+  {"id":"pdam","wilayah":"Praya","nama":"Kantor PDAM","lng":116.271613,"lat":-8.702744,"zoom":19,"arah":4,"tapak":[18,18,0]},
+  {"id":"sma","wilayah":"Praya","nama":"SMAN 1 Praya","lng":116.272633,"lat":-8.703116,"zoom":18.5,"arah":11,"tapak":[58,53,0]},
+  {"id":"penujak","wilayah":"Praya Barat","nama":"WTP Penujak","lng":116.24398,"lat":-8.745855,"zoom":18.45,"arah":-22,"kamera":[0,20,283,0.42,0.88],"tapak":[51,43,0.715,17,12]},
+  {"id":"batujai","wilayah":"Praya Barat","nama":"Bendungan Batujai","lng":116.25798,"lat":-8.73562,"zoom":18.02,"arah":56,"kamera":[-9,0,364,-0.98,0.91],"tapak":[40,28,-0.126,-25,0]},
+  {"id":"bandara","wilayah":"Pujut","nama":"Bandara Internasional Lombok","lng":116.2736,"lat":-8.76194,"zoom":17.1,"arah":21,"kamera":[0,0,660,-0.37,0.97],"tapak":[76,70,0.673]},
+  {"id":"sengkol","wilayah":"Pujut","nama":"Pasar Sengkol","lng":116.29313,"lat":-8.80817,"zoom":18.4,"arah":-55,"kamera":[-4,15,312,0.96,0.93],"tapak":[42,47,0.238]},
+  {"id":"bilad","wilayah":"Kuta","nama":"Masjid Nurul Bilad","lng":116.28382,"lat":-8.89,"zoom":18.3,"arah":-45,"kamera":[0,0,342,0.82,0.95],"tapak":[44,36,0.39]},
+  {"id":"pantai","wilayah":"Kuta","nama":"Pantai Kuta","lng":116.28155,"lat":-8.89399,"zoom":16.55,"arah":-25,"kamera":[0,0,1230,0.45,0.94]},
+  {"id":"sirkuit","wilayah":"Kuta","nama":"Sirkuit Mandalika","lng":116.3025,"lat":-8.8985,"zoom":15.04,"arah":-16,"kamera":[292,73,3810,0.26,0.67],"fokus":[116.30515,-8.89916]},
+  {"id":"pit","wilayah":"Kuta","nama":"Paddock Mandalika","lng":116.30405,"lat":-8.89518,"zoom":16.95,"arah":12,"kamera":[0,20,824,-0.21,0.92],"tapak":[170,13,-0.26]}
+]

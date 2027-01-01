@@ -119,7 +119,7 @@ export default defineConfig({
         'attached_assets',
       ),
     },
-    dedupe: ['react', 'react-dom'],
+    dedupe: ['react', 'react-dom', 'three'],
   },
   optimizeDeps: {
     exclude: ['maplibre-gl'],

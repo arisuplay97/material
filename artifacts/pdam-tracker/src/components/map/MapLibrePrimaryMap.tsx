@@ -268,11 +268,31 @@ function getValveRadii(diameterMm: number | null): { outerR: number; innerR: num
   return { outerR: 9, innerR: 3.5 };
 }
 
+function namaJalan(citra: boolean): maplibregl.SymbolLayerSpecification {
+  return {
+    id: 'nama-jalan', type: 'symbol', source: 'jalan-osm', 'source-layer': 'transportation_name',
+    minzoom: 12, filter: ['!', ['in', ['get','class'], ['literal',['rail','ferry','aerialway']]]],
+    layout: {
+      'symbol-placement': 'line', 'symbol-spacing': 540, 'text-pitch-alignment': 'viewport',
+      'text-field': ['coalesce', ['get','name:id'], ['get','name'], ''],
+      'text-font': ['Noto Sans Regular'], 'text-keep-upright': true,
+      'text-size': ['interpolate',['linear'],['zoom'],12,10,16,12,19,14],
+      'text-max-angle': 24, 'text-padding': 6,
+    },
+    paint: {
+      'text-color': citra ? '#fffefa' : '#243733',
+      'text-halo-color': citra ? '#1b292b' : '#ffffff',
+      'text-halo-width': 1.8,
+    },
+  };
+}
+
 /**
  * Buat style MapLibre GL untuk basemap raster (Esri Light, OSM, HOT Cerah, Citra Satelit Esri)
  * dilengkapi glyphs font OpenFreeMap agar label klaster dan batas wilayah tampil tajam.
  */
 function createRasterBasemapStyle(basemapKey: string, maxNativeZoom: number): maplibregl.StyleSpecification {
+  const labelJalan = ['light', 'satellite', 'google_satellite'].includes(basemapKey);
   let tiles: string[] = [
     'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
   ];
@@ -321,6 +341,12 @@ function createRasterBasemapStyle(basemapKey: string, maxNativeZoom: number): ma
     name: `PDAM Raster (${basemapKey})`,
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {
+      ...(labelJalan && {
+        'jalan-osm': {
+          type: 'vector' as const, url: 'https://tiles.openfreemap.org/planet',
+          attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · OpenFreeMap',
+        },
+      }),
       'raster-tiles': {
         type: 'raster',
         tiles,
@@ -342,6 +368,7 @@ function createRasterBasemapStyle(basemapKey: string, maxNativeZoom: number): ma
         minzoom: 0,
         maxzoom: 22,
       },
+      ...(labelJalan ? [namaJalan(basemapKey !== 'light')] : []),
     ],
   };
 }
@@ -2264,6 +2291,7 @@ export default function MapLibrePrimaryMap({
     if (!map) return;
     map.easeTo({
       pitch: isTilted ? 52 : 0,
+      ...(!isTilted && { bearing: 0 }),
       duration: 600,
     });
   }, [isTilted]);

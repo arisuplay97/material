@@ -37,3 +37,6 @@ footer{position:fixed;right:24px;bottom:16px;font-size:11px;text-shadow:0 1px 5p
 body.bersih :is(header,nav,#utara,#fokus,#legenda,#detail,#label){display:none}
 @media(min-width:701px){nav{max-width:calc(100vw - 300px)}}
 @media(max-width:700px){.pergi{flex-wrap:nowrap;justify-content:flex-start;overflow:auto;max-width:calc(100vw - 40px)}#legenda{bottom:145px;max-height:32vh;overflow:auto}#detail{max-height:40vh;overflow:auto}}
+#lokasi{min-width:218px;max-width:100%;font:600 13px "Plus Jakarta Sans Variable",system-ui;color:#f4f4ec;background:#21322d;border:1px solid #ffffff24;padding:10px 12px;border-radius:7px;cursor:pointer}
+#lokasi:focus-visible{outline:2px solid #c2deb8}
+@media(max-width:700px){#legenda{bottom:195px}header{max-width:calc(100vw - 80px);left:14px}h1{font-size:20px}}

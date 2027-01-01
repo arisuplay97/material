@@ -1,6 +1,8 @@
 # Praya 3D
 
-Contoh peta 3D kota Praya (Three.js) dengan jaringan pipa PDAM. Berdiri sendiri: belum terhubung ke aplikasi `pdam-tracker` dan belum dipasang di web.
+Model Three.js dipakai bersama oleh WebGIS dan penampil mandiri. Di WebGIS buka **Pemetaan GIS → Peta sebaran**, aktifkan **Kamera 3D**, lalu pilih **Jelajahi lokasi 3D**. Gunakan mesin MapLibre. Mode Leaflet hanya memiringkan peta. Pilihan lokasi memindahkan kamera tanpa mengubah filter pelanggan. Legenda dapat dibuka kembali melalui tombol di kanan.
+
+WebGIS memuat model setelah 3D diaktifkan. Layer jaringan tetap berada di atas model. Penampil mandiri memuat paket geometri lokal per wilayah. Kedua peta memakai latar yang berbeda.
 
 ## Menjalankan
 
@@ -12,7 +14,32 @@ npm run dev
 
 Buka http://127.0.0.1:5188.
 
-## Data
+## Wilayah
+
+| Kawasan | Parameter untuk penampil mandiri | Detail utama |
+|---|---|---|
+| Praya Barat | `?ke=penujak`, `?ke=batujai` | Bak terbuka, jembatan inspeksi, pintu air dan kolam olak |
+| Pujut | `?ke=bandara`, `?ke=sengkol` | Sayap terminal, garbarata, apron serta deretan atap pasar |
+| Kuta | `?ke=bilad`, `?ke=pantai` | Atap limas, pelataran masjid dan pesisir |
+| Kuta | `?ke=sirkuit`, `?ke=pit` | Lintasan, pit lane, paddock dan tribun |
+
+Bentuk tapak, garis pantai dan jalan bersumber dari [OpenStreetMap](https://www.openstreetmap.org/copyright) © OpenStreetMap contributors, ODbL. Rujukan denah mencakup way 202360717, 131492619, 702125112, 293489880, 942267289, 278760894 dan 1041715055 serta relasi 18265392. Penempatan visual mengacu juga pada [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9). Ketinggian, fasad, vegetasi, warna, perahu dan detail mekanis merupakan ilustrasi. Gunakan data survei PDAM untuk pekerjaan teknik.
+
+Nama jalan mengikuti atribut OSM. Ruas tanpa nama dibiarkan kosong. Di WebGIS, layer nama jalan memakai OpenFreeMap untuk Esri dan citra Google tanpa label. Peta yang sudah berlabel memakai label bawaannya. Di penampil mandiri, label diambil dari paket lokal dan disaring ulang menurut arah kamera, skala dan ruang layar.
+
+`src/lokasi.json` menyimpan tujuan kamera publik beserta ukuran tapak ilustratif dalam meter. Gerunung hanya muncul di WebGIS jika data bak memuat koordinat valid, nama Gerunung, dan `isDemo: false`. Penampil mandiri menandai lokasi contoh Gerunung pada mode Jaringan. Paket wilayah baru tidak memuat data pelanggan, lokasi bak internal ataupun pipa PDAM.
+
+## Menyiapkan ulang data wilayah
+
+Paket lokal dihasilkan dari [ekstrak Nusa Tenggara Geofabrik](https://download.geofabrik.de/asia/indonesia/nusa-tenggara.html) tanggal 31 Desember 2026. Berkas `.bin` berisi JSON terkompresi gzip. Sajikan sebagai berkas biner tanpa menambahkan header `Content-Encoding: gzip` secara manual. Dekompresi dilakukan oleh browser. Skrip memperbarui tiga paket dan `src/sirkuit.json`. Tinjau kembali tapak dan ID OSM bila menggunakan ekstrak lain.
+
+```bash
+python3 -m pip install osmium 'shapely>=2'
+python3 siapkan_wilayah.py /path/to/nusa-tenggara-261231.osm.pbf
+node --test tests/*.test.js
+```
+
+## Data Praya
 
 | Berkas | Isi | Di Git? |
 |---|---|---|
