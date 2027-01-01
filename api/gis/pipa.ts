@@ -42,6 +42,14 @@ function kategoriTitik(props: Record<string, unknown>): string {
 }
 
 /** Atribut operasional valve dari tabel QGIS, hanya yang terisi. Kolom yang tidak ada di tabel dilewati. */
+function dataAset(info: Record<string,unknown> | null) {
+  const hasil: Record<string,unknown> = {};
+  for(const k of ['status_aset','referensi_aset','kedalaman_cm','elevasi_m','nomor_seri','dma','meter_induk','induk_pipa']) {
+    if(info?.[k] != null) hasil[k] = info[k];
+  }
+  return hasil;
+}
+
 function atributValve(info: Record<string, unknown> | null | undefined): Record<string, unknown> {
   if (!info) return {};
   const isi = (k: string) => {
@@ -356,7 +364,7 @@ export async function handleGisPipa(req: any, res: any, sql: any, sessionUser: a
           type: 'Feature',
           geometry: r.geometry,
           properties: {
-            id: r.id,
+            id: 'qgis-' + r.id,
             kode_pipa: r.kode_pipa,
             nama_jalur: r.nama_jalur,
             kategori: r.kategori,
@@ -372,7 +380,8 @@ export async function handleGisPipa(req: any, res: any, sql: any, sessionUser: a
           },
         });
       }
-    } else if (availableTables.has('gis_pipa')) {
+    }
+    if (availableTables.has('gis_pipa')) {
       const pipeRows = await sql.query(`
         SELECT 
           id,
@@ -415,6 +424,7 @@ export async function handleGisPipa(req: any, res: any, sql: any, sessionUser: a
             spam: teks(r.atribut?.spam) ?? '-',
             ...(teks(r.atribut?.diameter) ? { diameter_asli: r.atribut.diameter } : {}),
             layer_source: 'gis_pipa.geojson',
+            ...dataAset(r.atribut),
             _tabel: 'gis_pipa',
             diubah_pada: r.updated_at_version || (r.updated_at ? new Date(r.updated_at).toISOString() : null),
           },
@@ -664,6 +674,7 @@ export async function handleGisPipa(req: any, res: any, sql: any, sessionUser: a
             kondisi: a.kondisi,
             diameter_mm: a.diameter_mm ?? (a.info ? diameterMm(a.info) : null),
             ...atributValve(a.info),
+            ...dataAset(a.info),
             layer_source: a.kategori ? `${a.kategori}.geojson` : 'valve.geojson',
             ...(a._tabel ? { _tabel: a._tabel, diubah_pada: a.updated_at_version || (a.updated_at ? new Date(a.updated_at).toISOString() : null) } : {}),
           },

@@ -26,7 +26,7 @@ const IMPORT_KODE = ['kode', 'kdc pum', 'kdcpum', 'id'];
 function finitePosition(value: unknown): value is number[] {
   return (
     Array.isArray(value) &&
-    value.length >= 2 &&
+    value.length === 2 &&
     Number.isFinite(value[0]) &&
     Number.isFinite(value[1]) &&
     Number(value[0]) >= -180 &&
@@ -37,7 +37,12 @@ function finitePosition(value: unknown): value is number[] {
 }
 
 function validLine(coords: unknown): boolean {
-  return Array.isArray(coords) && coords.length >= 2 && coords.every(finitePosition);
+  return (
+    Array.isArray(coords) &&
+    coords.length >= 2 &&
+    coords.every(finitePosition) &&
+    coords.every((p, i) => !i || p[0] !== coords[i - 1][0] || p[1] !== coords[i - 1][1])
+  );
 }
 
 function validRing(coords: unknown): boolean {
@@ -97,7 +102,7 @@ export function normalizeProperties(tabel: TabelDigitasi, input: unknown): Recor
     const value = source[key];
     if (typeof value === 'string' || typeof value === 'number') {
       const text = String(value).trim();
-      if (text) result[key] = text.slice(0, key === 'nama' || key === 'nama_jalur' ? 200 : 120);
+      if (text) result[key] = text.slice(0, key === 'nama' ? 200 : key.startsWith('nama_') ? 255 : 120);
     }
   }
   for (const key of NUMBER_FIELDS[tabel]) {
@@ -119,14 +124,39 @@ export function normalizeProperties(tabel: TabelDigitasi, input: unknown): Recor
     if (source.atribut && typeof source.atribut === 'object' && !Array.isArray(source.atribut)) {
       result.atribut = source.atribut;
     }
+    delete result.diameter_mm;
     if (source.diameter_mm !== undefined) {
-      result.atribut = { ...(result.atribut as object || {}), diameter_mm: angka(source.diameter_mm) };
+      result.atribut = { ...((result.atribut as object) || {}), diameter_mm: angka(source.diameter_mm) };
       if ((result.atribut as Record<string, unknown>).diameter_mm === undefined) {
         delete (result.atribut as Record<string, unknown>).diameter_mm;
       }
     }
   }
+  const atribut = { ...((result.atribut as Record<string, unknown>) ?? {}) };
+  for (const key of ['referensi_aset', 'status_aset', 'pemeliharaan', 'dma', 'meter_induk', 'nomor_seri']) {
+    if (typeof source[key] === 'string')
+      atribut[key] = source[key].trim().slice(0, key === 'pemeliharaan' ? 2000 : 120) || null;
+  }
+  for (const key of ['kedalaman_cm', 'elevasi_m']) {
+    if (source[key] !== undefined) atribut[key] = angka(source[key]) ?? null;
+  }
+  if (Object.keys(atribut).length) result.atribut = atribut;
   return result;
+}
+
+// Kolom yang dikosongkan berbeda dari kolom yang tidak dikirim.
+export function patchDigitasi(tabel: TabelDigitasi, input: Record<string, unknown>) {
+  const p = normalizeProperties(tabel, input);
+  const optional = {
+    gis_area: ['valve_id', 'bak_id', 'kode_wilayah', 'kode_kecamatan', 'kode', 'spam', 'warna'],
+    gis_pipa: ['tekanan_bar', 'tahun_pasang', 'zona_dma', 'sumber_air'],
+    gis_aksesoris: ['tipe'],
+  };
+  for (const k of optional[tabel]) if (input[k] === null || input[k] === '') p[k] = null;
+  if (tabel === 'gis_aksesoris' && (input.diameter_mm === null || input.diameter_mm === '')) {
+    p.atribut = { ...(p.atribut as object), diameter_mm: null };
+  }
+  return p;
 }
 
 export function mapImportProperties(input: unknown): {
@@ -135,12 +165,20 @@ export function mapImportProperties(input: unknown): {
   kode?: string;
   atribut: Record<string, unknown>;
 } {
-  const source = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
-  const lookup = new Map(Object.entries(source).map(([key, value]) => [key.toLowerCase().replace(/[_\s]/g, ''), value]));
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+  const lookup = new Map(
+    Object.entries(source).map(([key, value]) => [key.toLowerCase().replace(/[_\s]/g, ''), value]),
+  );
   const namaKey = IMPORT_NAMA.map((key) => key.replace(/[_\s]/g, '')).find((key) => lookup.has(key));
   const kodeKey = IMPORT_KODE.map((key) => key.replace(/[_\s]/g, '')).find((key) => lookup.has(key));
-  const nama = String(namaKey ? lookup.get(namaKey) ?? '' : '').trim().slice(0, 200) || 'Area impor';
-  const kode = String(kodeKey ? lookup.get(kodeKey) ?? '' : '').trim().slice(0, 50) || undefined;
+  const nama =
+    String(namaKey ? (lookup.get(namaKey) ?? '') : '')
+      .trim()
+      .slice(0, 200) || 'Area impor';
+  const kode =
+    String(kodeKey ? (lookup.get(kodeKey) ?? '') : '')
+      .trim()
+      .slice(0, 50) || undefined;
   const consumed = new Set([...IMPORT_NAMA, ...IMPORT_KODE].map((key) => key.replace(/[_\s]/g, '')));
   const atribut = Object.fromEntries(
     Object.entries(source).filter(([key]) => !consumed.has(key.toLowerCase().replace(/[_\s]/g, ''))),

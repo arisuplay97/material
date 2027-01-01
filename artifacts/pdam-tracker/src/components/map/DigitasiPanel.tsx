@@ -657,11 +657,16 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
           : formFeature.geometry?.type === 'MultiPolygon'
             ? { type: 'MultiPolygon', coordinates: snapshots.map((snapshot: any) => snapshot.geometry.coordinates) }
             : snapshots[0].geometry;
+        if(drawIds.length !== snapshots.length) {
+          toast.error('Bentuk belum lengkap. Muat ulang dan pilih objek kembali.');
+          return;
+        }
+        const berubah = geometry && JSON.stringify(geometry.coordinates) !== JSON.stringify(formFeature.geometry?.coordinates);
         const ok = await kirim({
           aksi: 'ubah',
           tabel: formTable,
           id: formFeature.properties.id,
-          ...(geometry ? { geometry } : {}),
+          ...(berubah ? { geometry } : {}),
           properties: form,
           diubah_pada: formFeature.properties.diubah_pada,
           ...(formTable === 'gis_area' ? { hindari_tumpang: hindariTumpang } : {}),
@@ -747,8 +752,8 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
       const response = await fetch('/api/gis/edit?riwayat=1', { cache: 'no-store' });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
+      pilihMode('riwayat');
       setRiwayat(result.riwayat || []);
-      setMode('riwayat');
     } catch {
       toast.error('Riwayat perubahan belum dapat dimuat.');
     }
@@ -932,6 +937,7 @@ export function DigitasiPanel({ map, features, featureClick, onFeatureClickHandl
   );
 
   const ubahPanelTerbuka = (value: boolean) => {
+    if (!value) pilihMode(null);
     setOpened(value);
     onPanelOpenChange?.(value);
   };

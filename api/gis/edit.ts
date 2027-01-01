@@ -1,10 +1,11 @@
+import { cekKolom, cekBentuk } from '../_lib/gis-validation.js';
 import { createSql } from '../_lib/db.js';
 import { getQuery, readBody, requireUser, serverError } from '../_lib/auth.js';
 import { ensureGisTables } from '../_lib/gis-schema.js';
 import {
   JENIS_AREA,
   mapImportProperties,
-  normalizeProperties,
+  normalizeProperties, patchDigitasi,
   validateGeometry,
   type TabelDigitasi,
 } from '../../artifacts/pdam-tracker/src/lib/digitasi.js';
@@ -356,7 +357,7 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
       return res.status(200).json({ ok: true });
     }
 
-    if (!TABEL[table]) return res.status(400).json({ ok: false, error: 'Tabel digitasi tidak diizinkan.' });
+    if (!Object.hasOwn(TABEL,table)) return res.status(400).json({ ok: false, error: 'Tabel digitasi tidak diizinkan.' });
     if (action === 'potong') {
       if (table !== 'gis_area') return res.status(400).json({ ok: false, error: 'Pemotongan hanya mendukung area.' });
       const id = Number(body.id);
@@ -364,6 +365,8 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
       if (!body.diubah_pada) return res.status(400).json({ ok: false, error: 'Waktu perubahan area wajib diisi.' });
       const blade = validateGeometry(body.garis, 'gis_pipa');
       if (blade.ok === false) return res.status(400).json({ ok: false, error: blade.error });
+      const salah = await cekBentuk(sql,[blade.geometry]);
+      if (salah) return res.status(400).json({ok:false,error:salah});
       const rows: any[] = await sql.query(`
         WITH current AS MATERIALIZED (
           SELECT * FROM gis_area WHERE id = $1
@@ -382,7 +385,10 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
           SELECT geom, row_number() OVER (ORDER BY ST_Area(geom::geography) DESC, ST_AsText(geom))::int AS part
           FROM split WHERE NOT ST_IsEmpty(geom)
         ),
-        part_count AS (SELECT count(*)::int AS total FROM parts),
+        part_count AS (
+          SELECT CASE WHEN count(*) > (SELECT ST_NumGeometries(geom) FROM old)
+            THEN count(*)::int ELSE 0 END AS total FROM parts
+        ),
         changed AS (
           UPDATE gis_area target
           SET geom = ST_Multi(parts.geom)::geometry(MultiPolygon,4326)
@@ -512,13 +518,19 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
     if (action === 'tambah' || action === 'ubah' || action === 'hapus') {
       const id = Number(body.id);
       if (action !== 'tambah' && (!Number.isInteger(id) || id < 1)) return res.status(400).json({ ok: false, error: 'ID fitur tidak valid.' });
-      const inputProperties = propertiUntukSimpan(table, body.properties);
+      const invalid = cekKolom(table, body.properties ?? {});
+      if (invalid) return res.status(400).json({ ok:false, error:invalid });
+      const inputProperties = action === 'ubah' ? patchDigitasi(table, body.properties ?? {}) : propertiUntukSimpan(table, body.properties);
       const geometryResult = body.geometry === undefined
         ? null
         : validateGeometry(body.geometry, table);
       if (geometryResult?.ok === false) return res.status(400).json({ ok: false, error: geometryResult.error });
       const geometry = geometryResult?.ok === true ? geometryResult.geometry : null;
       if (action === 'tambah' && !geometry) return res.status(400).json({ ok: false, error: 'Geometri wajib diisi.' });
+      if (geometry) {
+        const salah = await cekBentuk(sql,[geometry]);
+        if (salah) return res.status(400).json({ok:false,error:salah});
+      }
       const rawJenis = body.properties?.jenis;
       if (
         table === 'gis_area' &&
@@ -634,10 +646,11 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
       }
       if (geometry) patch.geom = geometry;
       if (!Object.keys(patch).length) return res.status(400).json({ ok: false, error: 'Tidak ada perubahan yang dikirim.' });
-      if (table === 'gis_area' && body.hindari_tumpang === true) {
+      if (table === 'gis_area' && geometry && body.hindari_tumpang === true) {
         const propertyEntries = Object.entries(patch).filter(([key]) => key !== 'geom');
         const propertyValues = propertyEntries.map(([key, value]) => key === 'atribut' ? JSON.stringify(value) : value);
-        const propertyAssignments = propertyEntries.map(([key], index) => `${key}=$${index + 3}${key === 'atribut' ? '::jsonb' : ''}`);
+        const propertyAssignments = propertyEntries.map(([key], index) => key === 'atribut'
+          ? `atribut=COALESCE(target.atribut,'{}'::jsonb) || $${index+3}::jsonb` : `${key}=$${index+3}`);
         const geometryIndex = propertyEntries.length + 3;
         const kindIndex = geometryIndex + 1;
         const userIdIndex = kindIndex + 1;
@@ -719,7 +732,9 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
           assignments.push(`geom=ST_SetSRID(ST_GeomFromGeoJSON($${pos}),4326)::geometry(${TABEL[table].geometry},4326)`);
           if (table === 'gis_pipa') assignments.push(`panjang_m=ST_Length(ST_SetSRID(ST_GeomFromGeoJSON($${pos}),4326)::geography)`);
         } else {
-          assignments.push(`${key}=$${pos}${key === 'atribut' ? '::jsonb' : ''}`);
+          assignments.push(key === 'atribut'
+            ? `atribut=COALESCE(target.atribut,'{}'::jsonb) || $${pos}::jsonb`
+            : `${key}=$${pos}`);
         }
       }
       const rows: any[] = await sql.query(`
@@ -759,6 +774,8 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
         if (checked.ok === false) throw new Error(checked.error);
         return { geometry: checked.geometry, properties: mapImportProperties(feature.properties) };
       });
+      const invalid = await cekBentuk(sql,features.map((f:any)=>f.geometry));
+      if(invalid)return res.status(400).json({ok:false,error:invalid});
       const rows: any[] = await sql.query(`
         WITH source AS (
           SELECT item, item->'properties' AS p
@@ -784,6 +801,8 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
     if (err instanceof Error && /harus berupa poligon|geometri|koordinat/i.test(err.message)) {
       return res.status(400).json({ ok: false, error: err.message });
     }
+    if (err?.code === '23505') return res.status(409).json({ok:false,error:'Kode aset sudah digunakan. Pilih kode lain atau kosongkan untuk membuat kode otomatis.'});
+    if (['22001','22003','22P02','23514'].includes(err?.code)) return res.status(400).json({ok:false,error:'Periksa panjang kode, angka dan jenis aset.'});
     return serverError(res, 'GIS digitasi gagal', err);
   }
 }
