@@ -44,7 +44,7 @@ function kategoriTitik(props: Record<string, unknown>): string {
 /** Atribut operasional valve dari tabel QGIS, hanya yang terisi. Kolom yang tidak ada di tabel dilewati. */
 function dataAset(info: Record<string,unknown> | null) {
   const hasil: Record<string,unknown> = {};
-  for(const k of ['status_aset','referensi_aset','kedalaman_cm','elevasi_m','nomor_seri','dma','meter_induk','induk_pipa']) {
+  for(const k of ['status_aset','referensi_aset','kedalaman_cm','elevasi_m','nomor_seri','dma','meter_induk','induk_pipa','pemeliharaan']) {
     if(info?.[k] != null) hasil[k] = info[k];
   }
   return hasil;

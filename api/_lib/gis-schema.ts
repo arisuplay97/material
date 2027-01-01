@@ -58,7 +58,7 @@ export async function ensureGisTables(sql: Sql) {
   await sql.query('ALTER TABLE gis_edit_log DROP CONSTRAINT IF EXISTS gis_edit_log_aksi_check');
   await sql.query(`
     ALTER TABLE gis_edit_log ADD CONSTRAINT gis_edit_log_aksi_check
-    CHECK (aksi IN ('tambah','ubah','hapus','impor','batal','potong','gabung'))
+    CHECK (aksi IN ('tambah','ubah','hapus','impor','batal','potong','gabung','sambung'))
   `);
   await sql.query(`
     CREATE OR REPLACE FUNCTION gis_set_updated_at() RETURNS trigger AS $$

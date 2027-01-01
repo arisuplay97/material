@@ -20,6 +20,12 @@ export function cekKolom(tabel: TabelDigitasi, input: Record<string, unknown> = 
     kode_kecamatan: 10,
     warna: 20,
     status: 30,
+    pemeliharaan: 2000,
+    referensi_aset: 120,
+    nomor_seri: 120,
+    dma: 120,
+    meter_induk: 120,
+    status_aset: 120,
   };
   for (const [key, max] of Object.entries(batas)) {
     if (String(input?.[key] ?? '').trim().length > max)
