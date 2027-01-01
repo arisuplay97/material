@@ -90,6 +90,7 @@ export interface MapLibrePrimaryMapProps {
   warnaPipa?: ModeWarnaPipa;
   /** Nama reservoir atau BPT yang pipanya sedang disorot. */
   sorotSumber?: string | null;
+  tebalPipa?: number;
   /** Dipanggil saat titik reservoir atau BPT diklik. */
   onSorotSumber?: (nama: string) => void;
   /** Dipanggil saat titik valve jaringan diklik, dengan kode dan namanya dari berkas. */
@@ -484,6 +485,7 @@ export default function MapLibrePrimaryMap({
   titikSumber,
   warnaPipa = 'bawaan',
   sorotSumber = null,
+  tebalPipa = 1.5,
   onSorotSumber,
   onKlikValve,
   barisSembunyi,
@@ -921,7 +923,7 @@ export default function MapLibrePrimaryMap({
               _idx: idx,
               _layerKey: layerKey,
               _color: color,
-              _weight: disorot ? weight + 1.5 : weight,
+              _weight: (disorot ? weight + 1 : weight) * tebalPipa / 2,
               _op: sorotSumber === null ? 0.92 : disorot ? 1 : 0.12,
             },
           });
@@ -962,7 +964,7 @@ export default function MapLibrePrimaryMap({
       qgisPipesGeoJson: { type: 'FeatureCollection' as const, features: pipeFeatures },
       qgisValvesGeoJson: { type: 'FeatureCollection' as const, features: valveFeatures },
     };
-  }, [qgisData, layerColors, getFeatureLayerKey, warnaPipa, sorotSumber, barisSembunyi, warnaBaris, statusReservoir]);
+  }, [qgisData, layerColors, getFeatureLayerKey, warnaPipa, tebalPipa, sorotSumber, barisSembunyi, warnaBaris, statusReservoir]);
 
   // Refs untuk akses data terkini saat event style.load terjadi
   const latestDataRef = useRef({
@@ -1349,7 +1351,7 @@ export default function MapLibrePrimaryMap({
           source: 'pdam-tautan-source',
           filter: ['==', ['get', 'j'], 'pipa'],
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#22D3EE', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 17, 8], 'line-opacity': 0.75 },
+          paint: { 'line-color': '#22D3EE', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 17, 4], 'line-opacity': 0.75 },
         });
       }
       if (!map.getLayer('pdam-tautan-kaki')) {
@@ -1684,6 +1686,18 @@ export default function MapLibrePrimaryMap({
         'pdam-gis-area-fill',
       ];
 
+      // Lebarkan bidang pilih tanpa menebalkan garis di peta.
+      const pilihDekat = (point: {x: number; y: number}, layers: string[]) => {
+        const tepat = map.queryRenderedFeatures([point.x, point.y], { layers });
+        const pipa = 'pdam-qgis-pipes-line';
+        if (!layers.includes(pipa) || (tepat.length && tepat[0].layer.id !== 'pdam-gis-area-fill')) return tepat;
+        for (const r of [2, 5]) {
+          const hasil = map.queryRenderedFeatures([[point.x-r, point.y-r], [point.x+r, point.y+r]], { layers: [pipa] });
+          if (hasil.length) return hasil;
+        }
+        return tepat;
+      };
+
       map.on('mousemove', (e: any) => {
         if (!styleReadyRef.current) return;
         const kursorAlat = map.getContainer().dataset.kursorAlat;
@@ -1694,7 +1708,7 @@ export default function MapLibrePrimaryMap({
               !id.startsWith('pdam-customers-') && Boolean(map.getLayer(id))
             ));
             const features = pickLayers.length > 0
-              ? map.queryRenderedFeatures(e.point, { layers: pickLayers })
+              ? pilihDekat(e.point, pickLayers)
               : [];
             map.getCanvas().style.cursor = features.length > 0 ? 'pointer' : '';
           } else if (!cursorManagedByTool) {
@@ -1706,7 +1720,7 @@ export default function MapLibrePrimaryMap({
         const availableLayers = interactiveLayers.filter((id) => Boolean(map.getLayer(id)));
         if (availableLayers.length === 0) return;
 
-        const features = map.queryRenderedFeatures(e.point, { layers: availableLayers });
+        const features = pilihDekat(e.point, availableLayers);
         if (!features || features.length === 0) {
           if (!cursorManagedByTool) map.getCanvas().style.cursor = '';
           hoverPopup.remove();
@@ -1810,7 +1824,7 @@ export default function MapLibrePrimaryMap({
         const availableLayers = interactiveLayers.filter((id) => Boolean(map.getLayer(id)));
         if (availableLayers.length === 0) return;
 
-        const features = map.queryRenderedFeatures(e.point, { layers: availableLayers });
+        const features = pilihDekat(e.point, availableLayers);
         if (!features || features.length === 0) return;
 
         const topFeature = features[0];

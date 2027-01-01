@@ -55,10 +55,18 @@ export async function ensureGisTables(sql: Sql) {
       sebelum JSONB, sesudah JSONB, dibatalkan_pada TIMESTAMPTZ
     )
   `);
-  await sql.query('ALTER TABLE gis_edit_log DROP CONSTRAINT IF EXISTS gis_edit_log_aksi_check');
   await sql.query(`
-    ALTER TABLE gis_edit_log ADD CONSTRAINT gis_edit_log_aksi_check
-    CHECK (aksi IN ('tambah','ubah','hapus','impor','batal','potong','gabung','sambung'))
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid='gis_edit_log'::regclass
+          AND conname='gis_edit_log_aksi_check' AND pg_get_constraintdef(oid) LIKE '%sambung%'
+      ) THEN
+        ALTER TABLE gis_edit_log DROP CONSTRAINT IF EXISTS gis_edit_log_aksi_check,
+          ADD CONSTRAINT gis_edit_log_aksi_check
+          CHECK (aksi IN ('tambah','ubah','hapus','impor','batal','potong','gabung','sambung'));
+      END IF;
+    END $$;
   `);
   await sql.query(`
     CREATE OR REPLACE FUNCTION gis_set_updated_at() RETURNS trigger AS $$

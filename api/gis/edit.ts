@@ -101,7 +101,11 @@ export async function handleGisEdit(req: any, res: any, sql: any, user: any) {
           return res.status(400).json({ok:false,error:'Pilih satu aset.'});
         const rows: any[] = await sql.query(`
           SELECT id, waktu, user_nama, tabel, fitur_ids, aksi, dibatalkan_pada,
-            COALESCE(sesudah->0->>'nama',sesudah->0->>'nama_jalur',sesudah->0->>'nama_aksesoris',
+            COALESCE(
+              CASE WHEN aksi='sambung' AND $1='gis_aksesoris' THEN
+                (SELECT a->>'nama_aksesoris' FROM jsonb_array_elements(sesudah) a WHERE a->>'peran'='alat' LIMIT 1)
+              END,
+              sesudah->0->>'nama',sesudah->0->>'nama_jalur',sesudah->0->>'nama_aksesoris',
               sebelum->0->>'nama',sebelum->0->>'nama_jalur',sebelum->0->>'nama_aksesoris',aksi) AS label
           FROM gis_edit_log
           WHERE $1::text='' OR (tabel=$1 AND fitur_ids @> ARRAY[$2::int])

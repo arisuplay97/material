@@ -251,7 +251,10 @@ export default function Nrw() {
   const analisis = href === '/nrw/analisis';
   const neraca = href === '/nrw/neraca';
   const [list, setList] = useState<Laporan[]>([]);
-  const [scope, setScope] = useState('');
+  const [scope, setScope] = useState(() => {
+    const wilayah = new URLSearchParams(window.location.search).get('wilayah');
+    return dma && wilayah ? 'DMA/' + wilayah.toLocaleLowerCase('id-ID') : '';
+  });
   const [bulan, setBulan] = useState('');
   const [dialog, setDialog] = useState<'baru' | 'impor' | 'edit' | 'lihat' | null>(null);
   const [error, setError] = useState('');

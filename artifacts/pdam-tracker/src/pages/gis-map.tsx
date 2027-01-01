@@ -452,6 +452,7 @@ interface QgisVectorLayerProps {
   hiddenLayers?: Set<string>;
   layerColors?: Record<string, string>;
   sorotSumber?: string | null;
+  tebalPipa: number;
 }
 
 export interface QgisLayerItem {
@@ -667,7 +668,7 @@ function skalaLebarPipa(zoom: number) {
   return 1;
 }
 
-function QgisVectorLayer({ active, data, hiddenLayers, layerColors, sorotSumber }: QgisVectorLayerProps) {
+function QgisVectorLayer({ active, data, hiddenLayers, layerColors, sorotSumber, tebalPipa }: QgisVectorLayerProps) {
   const map = useMap();
   const layerRef = useRef<L.GeoJSON | null>(null);
 
@@ -713,7 +714,7 @@ function QgisVectorLayer({ active, data, hiddenLayers, layerColors, sorotSumber 
         const disorot = sorotSumber !== null && sorotSumber !== undefined && sumberCocok(sorotSumber, sumber);
         return {
           color,
-          weight: (disorot ? baseWeight + 1.5 : baseWeight) * skalaLebarPipa(zoom),
+          weight: (disorot ? baseWeight + 1.5 : baseWeight) * skalaLebarPipa(zoom) * tebalPipa / 2,
           opacity: sorotSumber == null ? 0.92 : disorot ? 1 : 0.12,
           lineCap: 'round' as const,
           lineJoin: 'round' as const,
@@ -910,7 +911,7 @@ function QgisVectorLayer({ active, data, hiddenLayers, layerColors, sorotSumber 
         layerRef.current = null;
       }
     };
-  }, [active, data, map, hiddenLayers, layerColors, sorotSumber]);
+  }, [active, data, map, hiddenLayers, layerColors, sorotSumber, tebalPipa]);
 
   return null;
 }
@@ -1485,6 +1486,16 @@ function PetaSebaran() {
   const [legendTab, setLegendTab] = useState<'pipa' | 'valve' | 'wilayah'>('pipa');
   const tabLegenda = user?.tamu ? 'wilayah' : legendTab;
   const [warnaPipa, setWarnaPipa] = useState<ModeWarnaPipa>('bawaan');
+  const [tebalPipa, setTebalPipa] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem('gis.tebalPipa'));
+      if ([1, 1.5, 2].includes(n)) return n;
+    } catch {}
+    return 1.5;
+  });
+  useEffect(() => {
+    try { localStorage.setItem('gis.tebalPipa', String(tebalPipa)); } catch {}
+  }, [tebalPipa]);
   const [sorotSumber, setSorotSumber] = useState<string | null>(null);
   const handleSorotSumber = useCallback((nama: string) => {
     setSorotSumber((lama) => (lama === nama ? null : nama));
@@ -1799,7 +1810,7 @@ function PetaSebaran() {
   const [qgisSource, setQgisSource] = useState<string>('PostgreSQL / PostGIS');
 
   // Fetch QGIS data from PostGIS API first, with seamless fallback to public/qgis/jaringan_pipa.geojson
-  const fetchQgisData = useCallback(async (isManual = false) => {
+  const fetchQgisData = useCallback(async (isManual = false, dariDigitasi = false) => {
     if (!user || user.tamu) return;
     try {
       if (isManual) setQgisLoading(true);
@@ -1892,7 +1903,7 @@ function PetaSebaran() {
       }
       setQgisStats({ pipes, valves, dma });
 
-      if (isManual) {
+      if (isManual && !dariDigitasi) {
         toast.success(`Data QGIS berhasil disinkronkan (${pipes} jalur pipa, ${valves} aksesoris)`);
       }
     } catch (err: any) {
@@ -1919,8 +1930,8 @@ function PetaSebaran() {
     setPrintPrefill(null);
   }, []);
   const reloadQgisForTable = useCallback(async () => {
-    await fetchQgisData(true);
-  }, [fetchQgisData]);
+    await Promise.all([fetchQgisData(true, true), muatDistribusi(true)]);
+  }, [fetchQgisData, muatDistribusi]);
 
   // Initial QGIS data load
   useEffect(() => {
@@ -3459,7 +3470,7 @@ function PetaSebaran() {
             variant={digitasiPanelOpen ? 'default' : 'outline'}
             size="sm"
             onClick={() => ubahDigitasiPanel(!digitasiPanelOpen)}
-            className={`hidden lg:inline-flex w-8.5 h-8.5 p-0 rounded-lg ${digitasiPanelOpen ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-[#e4e4e7] dark:border-zinc-700 bg-white dark:bg-zinc-900'}`}
+            className={`inline-flex w-8.5 h-8.5 p-0 rounded-lg ${digitasiPanelOpen ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-[#e4e4e7] dark:border-zinc-700 bg-white dark:bg-zinc-900'}`}
             title={digitasiPanelOpen ? 'Tutup digitasi' : 'Digitasi (gambar & ubah objek)'}
             aria-label="Digitasi"
           >
@@ -3907,7 +3918,7 @@ function PetaSebaran() {
                           return (
                             <BarisLegendaJaringan
                               key={kunci}
-                              simbol={<span className="w-5 rounded" style={{ backgroundColor: warna, height: k.tebal }} />}
+                              simbol={<span className="w-5 rounded" style={{ backgroundColor: warna, height: k.tebal * tebalPipa / 2 }} />}
                               label={k.label}
                               ket={k.ket}
                               nilai={
@@ -4273,7 +4284,7 @@ function PetaSebaran() {
             barisSembunyi={barisSembunyi}
             warnaBaris={warnaBaris}
             warnaPipa={warnaPipa}
-            sorotSumber={sorotSumber}
+            sorotSumber={sorotSumber} tebalPipa={tebalPipa}
             onSorotSumber={handleSorotSumber}
             onKlikValve={setValveDipilih}
             isTilted={isTilted}
@@ -4361,6 +4372,7 @@ function PetaSebaran() {
           {user?.role === 'admin' && !user.tamu ? (
             <DigitasiPanel
               map={digitasiMap}
+              tebalPipa={tebalPipa} setTebalPipa={setTebalPipa}
               features={qgisFeatureList}
               featureClick={digitasiFeature}
               onFeatureClickHandled={() => setDigitasiFeature(null)}
@@ -4368,7 +4380,7 @@ function PetaSebaran() {
               semuaPelanggan={pelangganList}
               customerFilterLabel={filterPelanggan}
               wilayah={wilayahList}
-              valves={(distribusi?.valves ?? []).map((item: any) => ({ id: item.id, nama: item.nama_aksesoris || item.nama }))}
+              valves={(distribusi?.valves ?? []).map((item: any) => ({ id: item.id, nama: item.nama_aksesoris || item.nama, bakId:item.bakId, kodePeta:item.kodePeta }))}
               bak={(distribusi?.bak ?? []).map((item: any) => ({ id: item.id, nama: item.nama_bak || item.nama }))}
               onReload={reloadQgisForTable}
               onEditModeChange={setDigitasiEditMode}
@@ -4447,7 +4459,7 @@ function PetaSebaran() {
                 data={qgisMapData}
                 hiddenLayers={hiddenLayers}
                 layerColors={layerColors}
-                sorotSumber={sorotSumber}
+                sorotSumber={sorotSumber} tebalPipa={tebalPipa}
               />
 
               {showCustomerPoints && (
