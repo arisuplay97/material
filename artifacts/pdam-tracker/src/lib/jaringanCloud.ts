@@ -30,7 +30,7 @@ export async function muatJaringanCloud(): Promise<any | null> {
 
   if (tanda) {
     if (diMemori?.signature === tanda) return diMemori.json;
-    const simpanan = await idbGet<Simpanan>(KUNCI);
+    const simpanan = await idbGet<Simpanan>(KUNCI).catch(() => null);
     if (simpanan && simpanan.signature === tanda && simpanan.json) {
       diMemori = simpanan;
       return simpanan.json;
@@ -42,7 +42,8 @@ export async function muatJaringanCloud(): Promise<any | null> {
   const json = await res.json();
   if (json && typeof json.signature === 'string' && json.signature && Array.isArray(json.features) && json.features.length > 0) {
     diMemori = { signature: json.signature, json };
-    await idbSet(KUNCI, diMemori);
+    // Kegagalan cache lokal tidak boleh membatalkan data server yang sudah valid.
+    void idbSet(KUNCI, diMemori).catch((err) => console.warn('Cache jaringan tidak tersimpan', err));
   }
   return json;
 }

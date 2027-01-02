@@ -36,6 +36,8 @@ try {
   maplibregl.prewarm();
 } catch {}
 
+// Kanvas sementara hanya untuk daftar kecil. WebGL tetap memuat seluruh titik.
+const MAX_INSTANT_CANVAS_POINTS = 5000;
 const EMPTY_FEATURE_COLLECTION = {
   type: 'FeatureCollection' as const,
   features: [],
@@ -673,7 +675,14 @@ export default function MapLibrePrimaryMap({
   }, []);
 
   // ── 1. Bangun GeoJSON Ringan (Hanya Properti yang Dibutuhkan Peta) ──
+  const tampilSebaran = showCustomerPoints && !useCluster;
   const { allCustomerGeoJson, payloadMetrics } = useMemo(() => {
+    if (!tampilSebaran) {
+      return {
+        allCustomerGeoJson: EMPTY_FEATURE_COLLECTION,
+        payloadMetrics: { webglPayloadKb: 0, fullPayloadKb: 0, memorySavedPct: 0 },
+      };
+    }
     const t0 = performance.now();
     const features: any[] = [];
 
@@ -728,11 +737,11 @@ export default function MapLibrePrimaryMap({
       allCustomerGeoJson: collection,
       payloadMetrics: { webglPayloadKb, fullPayloadKb, memorySavedPct },
     };
-  }, [allCustomers, wilayahMap, distribusiPelanggan, spamPelanggan]);
+  }, [tampilSebaran, allCustomers, wilayahMap, distribusiPelanggan, spamPelanggan]);
 
   // ── 2. Bangun GeoJSON Terfilter HANYA Saat Mode Klaster Aktif (Hemat CPU/Worker Saat Mode Sebaran) ──
   const filteredCustomerGeoJson = useMemo(() => {
-    if (!useCluster) {
+    if (!useCluster || !showCustomerPoints) {
       return EMPTY_FEATURE_COLLECTION;
     }
     const features: any[] = [];
@@ -763,7 +772,7 @@ export default function MapLibrePrimaryMap({
       type: 'FeatureCollection' as const,
       features,
     };
-  }, [useCluster, filteredCustomers, wilayahMap, distribusiPelanggan, spamPelanggan]);
+  }, [useCluster, showCustomerPoints, filteredCustomers, wilayahMap, distribusiPelanggan, spamPelanggan]);
 
   // ── 3. Bangun GeoJSON Batas Wilayah Kecamatan, Zona DMA & Titik Pusat Dekade ──
   const { boundariesGeoJson, centroidsGeoJson } = useMemo(() => {
@@ -1094,6 +1103,7 @@ export default function MapLibrePrimaryMap({
       !map ||
       webglCustomerReadyRef.current ||
       !state.showCustomerPoints ||
+      filteredCustomersRef.current.length > MAX_INSTANT_CANVAS_POINTS ||
       state.useCluster
     ) {
       if (canvas.width > 0 && canvas.height > 0) {
@@ -2053,6 +2063,7 @@ export default function MapLibrePrimaryMap({
 
   // ── Pemantauan FPS Real-time & Pelaporan Metrik Performa ──
   useEffect(() => {
+    if (!onMetricsUpdate) return;
     let frameCount = 0;
     let lastTime = performance.now();
     let rafId: number;

@@ -49,6 +49,7 @@ import {
   type ModeWarnaPipa,
   LABEL_TANPA_DATA,
   bahanPipa,
+  lengkapiDiameterQgis,
   kelasPipa,
   kunciBarisPipa,
   kunciBarisTitik,
@@ -1313,6 +1314,19 @@ function BarisLegendaJaringan(p: {
   );
 }
 
+// Hitung ketika fitur pertama kali dibuka. Referensi baru pada data membuat cache baru.
+function sekali<T>(hitung: () => T): () => T {
+  let siap = false;
+  let nilai: T;
+  return () => {
+    if (!siap) {
+      nilai = hitung();
+      siap = true;
+    }
+    return nilai;
+  };
+}
+
 export default function GisMap() {
   const cari = useSearch();
   const params = new URLSearchParams(cari);
@@ -1454,9 +1468,6 @@ function PetaSebaran() {
 
   // Visibilitas layer Batas Wilayah Kecamatan & Centroid Dekade (default nonaktif agar peta bersih)
   const [showBoundaries, setShowBoundaries] = useState<boolean>(() => layerSettings.visibility.batas);
-
-  // Metrik Performa Peta (Waktu Render, Waktu Filter GPU, FPS, Penghematan Memori)
-  const [perfMetrics, setPerfMetrics] = useState<MapPerformanceMetrics | null>(null);
 
   // 3D Camera Tilt (Kamera Miring 3D)
   const [isTilted, setIsTilted] = useState<boolean>(false);
@@ -1810,15 +1821,6 @@ function PetaSebaran() {
       let dbEmptyNotice = '';
       let dbWasEmpty = false;
 
-      // Cek apakah ada file GeoJSON yang sebelumnya diunggah oleh pengguna di browser ini
-      let localGeoJson: any = null;
-      try {
-        const localSaved = localStorage.getItem('pdam_user_qgis_geojson');
-        if (localSaved) {
-          localGeoJson = JSON.parse(localSaved);
-        }
-      } catch {}
-
       try {
         const dbJson = await muatJaringanCloud();
         if (dbJson) {
@@ -1838,6 +1840,18 @@ function PetaSebaran() {
         }
       } catch {}
 
+      // Jangan mengurai salinan lokal jika jaringan sudah tersedia dari server.
+      let localGeoJson: any = null;
+      if (!json) {
+        try {
+          const saved = localStorage.getItem('pdam_user_qgis_geojson');
+          if (saved) {
+            localGeoJson = JSON.parse(saved);
+            if (Array.isArray(localGeoJson?.features)) lengkapiDiameterQgis(localGeoJson.features);
+          }
+        } catch {}
+      }
+
       // Jika database belum ada datanya, gunakan file GeoJSON yang diunggah pengguna (JANGAN timpa dengan dummy!)
       if (!json && localGeoJson && Array.isArray(localGeoJson.features) && localGeoJson.features.length > 0) {
         json = localGeoJson;
@@ -1856,6 +1870,7 @@ function PetaSebaran() {
           if (fileRes.ok) {
             const fileJson = await fileRes.json();
             if (fileJson && Array.isArray(fileJson.features) && fileJson.features.length > 0) {
+              lengkapiDiameterQgis(fileJson.features);
               json = fileJson;
               activeSource = 'Folder Cadangan (public/qgis)';
             }
@@ -1993,6 +2008,7 @@ function PetaSebaran() {
 
         // Jika file membawa garis pipa (misal: existing.geojson), perbarui layer pipa
         if (fileLines.length > 0) {
+          lengkapiDiameterQgis(fileLines);
           // Tandai metadata sumber layer dengan nama file persis
           fileLines.forEach((l: any) => {
             if (!l.properties) l.properties = {};
@@ -2262,7 +2278,12 @@ function PetaSebaran() {
   }, [qgisData]);
 
   // Perkiraan pipa yang melayani tiap pelanggan (pipa terdekat); taksiran dari jarak, bukan data sambungan rumah.
-  const perkiraanPelanggan = useMemo(() => {
+  const [bukaAset, setBukaAset] = useState(false);
+  const warnaEfektif = andaiValve ? 'distribusi' : colorBy;
+  const perluPerkiraan =
+    colorBy === 'spam' || warnaEfektif === 'distribusi' || Boolean(selectedCustomer) || bukaAset ||
+    activeGisTool === 'impact' || activeGisTool === 'print';
+  const bacaPerkiraan = useMemo(() => sekali(() => {
     if (jaringanAset.tempel.length === 0 || pelangganList.length === 0) return null;
     const hasil = tempelPelanggan(pelangganList.map((c) => ({ lat: c.latitude, lng: c.longitude })), jaringanAset.tempel);
     const perKode = new Map<string, Tempelan>();
@@ -2292,7 +2313,8 @@ function PetaSebaran() {
     }
     const legenda = Array.from(perSpam, ([nama, jumlah]) => ({ nama, jumlah, warna: palet.get(kunciNama(nama)) ?? WARNA_TANPA_DATA })).sort((a, b) => b.jumlah - a.jumlah);
     return { perKode, perSpam, hitung, warna, legenda };
-  }, [jaringanAset, pelangganList]);
+  }), [jaringanAset, pelangganList]);
+  const perkiraanPelanggan = perluPerkiraan ? bacaPerkiraan() : null;
 
   // Pipa terdekat pelanggan terpilih, untuk disorot di peta.
   const tautanPelanggan = useMemo(() => {
@@ -2315,7 +2337,6 @@ function PetaSebaran() {
     () => ringkasAset(jaringanAset.pipa, jaringanAset.titik, perkiraanPelanggan?.perSpam),
     [jaringanAset, perkiraanPelanggan],
   );
-  const [bukaAset, setBukaAset] = useState(false);
 
   /**
    * Status perkiraan untuk pelanggan di luar zona Master: mengikuti kondisi bak yang dikaitkan
@@ -4268,9 +4289,9 @@ function PetaSebaran() {
             basemapKey={basemapKey}
             maxNativeZoom={BASEMAPS[basemapKey].maxNativeZoom}
             useCluster={useCluster}
-            colorBy={andaiValve ? 'distribusi' : colorBy}
-            distribusiPelanggan={warnaPelangganDistribusi}
-            spamPelanggan={perkiraanPelanggan?.warna}
+            colorBy={warnaEfektif}
+            distribusiPelanggan={warnaEfektif === 'distribusi' ? warnaPelangganDistribusi : undefined}
+            spamPelanggan={warnaEfektif === 'spam' ? perkiraanPelanggan?.warna : undefined}
             tautanPelanggan={tautanPelanggan}
             sumber={tampilTitikMaster ? bakDiPeta.sumber : undefined}
             statusReservoir={bakDiPeta.reservoir}
@@ -4295,7 +4316,6 @@ function PetaSebaran() {
             pulseActive={pulseActive}
             selectedCustomer={selectedCustomer}
             onSelectCustomer={handleKlikTitik}
-            onMetricsUpdate={setPerfMetrics}
             getFeatureLayerKey={getFeatureLayerKey}
             onMapReady={setDigitasiMap}
             onFeatureClick={user?.role === 'admin' && !user.tamu && !activeGisTool ? handleGisFeatureClick : undefined}
@@ -4463,7 +4483,6 @@ function PetaSebaran() {
                   userRole={user?.role}
                   onSelectCustomer={handleKlikTitik}
                   useCluster={useCluster}
-                  onMetricsUpdate={setPerfMetrics}
                 />
               )}
             </MapContainer>

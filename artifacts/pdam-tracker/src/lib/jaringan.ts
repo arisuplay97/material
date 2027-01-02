@@ -84,6 +84,25 @@ export function bahanPipa(kandidat: unknown[]): string {
 
 export type KelasPipa = 'transmisi' | 'distribusi' | 'retikulasi';
 
+/** Salinan lokal saja. Ikuti satuan kolom diameter dan dia pada API gis/pipa. */
+export function lengkapiDiameterQgis(fitur: Array<{
+  geometry?: { type?: string } | null;
+  properties?: Record<string, unknown> | null;
+}>): void {
+  for (const f of fitur) {
+    if (f?.geometry?.type !== 'LineString' && f?.geometry?.type !== 'MultiLineString') continue;
+    const p = f.properties;
+    if (!p || typeof p !== 'object' || Number(p.diameter_mm) > 0) continue;
+    const raw = String(p.diameter ?? p.dia ?? '').trim().replace(',', '.');
+    const match = raw.match(/^(\d+(?:\.\d+)?)\s*(mm|in|inci|")?$/i);
+    if (!match) continue;
+    const nilai = Number(match[1]);
+    if (!Number.isFinite(nilai) || nilai <= 0) continue;
+    const inci = match[2] ? match[2].toLowerCase() !== 'mm' : nilai <= 48;
+    p.diameter_mm = Math.round(inci ? nilai * 25.4 : nilai);
+  }
+}
+
 /** Kelas pipa dari kolom kategori atau diameternya (mm). */
 export function kelasPipa(kategori: unknown, diameterMm: number): KelasPipa {
   const k = String(kategori ?? '').toLowerCase();

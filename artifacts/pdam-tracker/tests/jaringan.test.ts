@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bahanPipa, kelasPipa, kunciBarisPipa, kunciBarisTitik, LABEL_TANPA_DATA, WARNA_TANPA_DATA, kunciNama, kunciSumber, legendaPipa, petaWarna, sumberCocok, tempelPelanggan, ringkasAset, LABEL_BELUM_DIDATA } from '../src/lib/jaringan.ts';
+import { lengkapiDiameterQgis, bahanPipa, kelasPipa, kunciBarisPipa, kunciBarisTitik, LABEL_TANPA_DATA, WARNA_TANPA_DATA, kunciNama, kunciSumber, legendaPipa, petaWarna, sumberCocok, tempelPelanggan, ringkasAset, LABEL_BELUM_DIDATA } from '../src/lib/jaringan.ts';
 
 test('kunciNama: mengabaikan huruf besar, spasi, dan tanda baca', () => {
   assert.equal(kunciNama('TN II & AB'), 'tniiab');
@@ -131,4 +131,19 @@ test('ringkasAset: per SPAM, bahan, kondisi, dan kolom kosong tidak ditebak', ()
   assert.deepEqual(r.kosong, { spam: 1, bahan: 1, kondisi: 2, tahun: 2 });
   assert.equal(r.ruas, 3);
   assert.equal(r.km, 4);
+});
+
+test('impor pipa lokal menyamakan inci QGIS, mempertahankan mm dan mengabaikan aksesori', () => {
+  const data: Array<Record<string, unknown>> = [
+    { diameter: '12' }, { diameter: '1,5' }, { dia: '0,75' }, { diameter: '4' },
+    { diameter: '4', diameter_mm: 63 }, { diameter: '250' }, { diameter: '32 mm' }, { diameter: '-' },
+  ];
+  const fitur = data.map((properties, i) => ({
+    geometry: { type: i % 2 ? 'MultiLineString' : 'LineString' }, properties,
+  }));
+  const valve = { geometry: { type: 'Point' }, properties: { diameter: '4' } };
+  lengkapiDiameterQgis([...fitur, valve, { geometry: null }]);
+  lengkapiDiameterQgis(fitur);
+  assert.deepEqual(data.map(p => p.diameter_mm), [305, 38, 19, 102, 63, 250, 32, undefined]);
+  assert.deepEqual(valve.properties, { diameter: '4' });
 });
